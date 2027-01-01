@@ -1,0 +1,155 @@
+# End-to-end BitNet b1.58 Transformer FFN Block in pure S3 (v1.4.0).
+#
+# Architecture (faithful to BitNet b1.58 with ReLU^2 gating and residual):
+#   1. RMSNorm on hidden state x: &[f64] (deterministic Newton-Raphson sqrt)
+#   2. Online AbsMax Activation Quantization into native S3 tryte ([-364, +364])
+#   3. 2-bit Packed BitNet Linear Projections (32 trits/i64 word, 0.25 B/weight):
+#      - W_gate (d_ff x d_model) and W_up (d_ff x d_model)
+#      Compiles to AVX2 2-bit on Linux x86-64 (.so) and W3C SIMD v128 on WebAssembly (.wasm).
+#   4. ReLU^2 Gating: mid[j] = max(0, gate[j])^2 * up[j]
+#   5. Online AbsMax Re-quantization of mid -> tryte ([-364, +364])
+#   6. 2-bit Packed BitNet Down Projection W_down (d_model x d_ff)
+#   7. Dequantization + Residual Connection: out[i] = x[i] + down[i]
+
+fn sqrt_newton(v: f64) -> f64:
+    if v <= 0.0:
+        return 0.0
+    mut g: f64 = 1.0
+    if v > 1.0:
+        g = v * 0.5
+    mut it: i64 = 0
+    while it < 28:
+        g = 0.5 * (g + v / g)
+        it = it + 1
+    return g
+
+fn quantize_abs_tryte(v_in: f64) -> i64:
+    mut v: f64 = v_in
+    if v >= 364.0:
+        return 364
+    mut q: i64 = 0
+    if v >= 256.0:
+        q = q + 256
+        v = v - 256.0
+    if v >= 128.0:
+        q = q + 128
+        v = v - 128.0
+    if v >= 64.0:
+        q = q + 64
+        v = v - 64.0
+    if v >= 32.0:
+        q = q + 32
+        v = v - 32.0
+    if v >= 16.0:
+        q = q + 16
+        v = v - 16.0
+    if v >= 8.0:
+        q = q + 8
+        v = v - 8.0
+    if v >= 4.0:
+        q = q + 4
+        v = v - 4.0
+    if v >= 2.0:
+        q = q + 2
+        v = v - 2.0
+    if v >= 1.0:
+        q = q + 1
+    return q
+
+export fn bitnet_rmsnorm(x: &[f64], gamma: &[f64], out: &mut [f64], d: i64, eps: f64) -> i64:
+    mut ss: f64 = 0.0
+    mut i: i64 = 0
+    while i < d:
+        v: f64 = x[i]
+        ss = ss + v * v
+        i = i + 1
+    inv_rms: f64 = 1.0 / sqrt_newton(ss / to_f64(d) + eps)
+    mut j: i64 = 0
+    while j < d:
+        out[j] = x[j] * inv_rms * gamma[j]
+        j = j + 1
+    return 0
+
+export fn bitnet_quantize_tryte(x: &[f64], q_out: &mut [tryte], d: i64) -> f64:
+    mut absmax: f64 = 0.0
+    mut i: i64 = 0
+    while i < d:
+        v: f64 = x[i]
+        mut av: f64 = v
+        if av < 0.0:
+            av = 0.0 - av
+        if av > absmax:
+            absmax = av
+        i = i + 1
+    if absmax <= 0.0:
+        mut z: i64 = 0
+        while z < d:
+            q_out[z] = 0
+            z = z + 1
+        return 0.0
+    inv_scale: f64 = 364.0 / absmax
+    mut j: i64 = 0
+    while j < d:
+        s: f64 = x[j] * inv_scale
+        if s >= 0.0:
+            qi: i64 = quantize_abs_tryte(s + 0.5)
+            q_out[j] = to_tryte(qi)
+        else:
+            qn: i64 = quantize_abs_tryte((0.0 - s) + 0.5)
+            q_out[j] = to_tryte(0 - qn)
+        j = j + 1
+    return absmax / 364.0
+
+export fn bitnet_linear_2b(w_packed: &[i64], x_q: &[tryte], y_acc: &mut [i64], rows: i64, cols: i64) -> i64:
+    words_per_row: i64 = cols / 32
+    mut r: i64 = 0
+    while r < rows:
+        mut acc: i64 = 0
+        wbase: i64 = r * words_per_row
+        mut k: i64 = 0
+        while k < words_per_row:
+            mut word: i64 = w_packed[wbase + k]
+            xbase: i64 = k * 32
+            mut b: i64 = 0
+            while b < 32:
+                code: i64 = i64_and(word, 3) - 1
+                acc = acc + code * to_i64(x_q[xbase + b])
+                word = i64_shr(word, 2)
+                b = b + 1
+            k = k + 1
+        y_acc[r] = acc
+        r = r + 1
+    return 0
+
+export fn bitnet_relu2_gate(gate_acc: &[i64], up_acc: &[i64], out: &mut [f64], d_ff: i64, scale_gate: f64, scale_up: f64) -> i64:
+    mut j: i64 = 0
+    while j < d_ff:
+        g: f64 = to_f64(gate_acc[j]) * scale_gate
+        if g > 0.0:
+            u: f64 = to_f64(up_acc[j]) * scale_up
+            out[j] = g * g * u
+        else:
+            out[j] = 0.0
+        j = j + 1
+    return 0
+
+export fn bitnet_residual_dequant(x: &[f64], down_acc: &[i64], out: &mut [f64], d_model: i64, scale_down: f64) -> i64:
+    mut i: i64 = 0
+    while i < d_model:
+        out[i] = x[i] + to_f64(down_acc[i]) * scale_down
+        i = i + 1
+    return 0
+
+export fn bitnet_ffn_block(x: &[f64], gamma: &[f64], w_gate: &[i64], w_up: &[i64], w_down: &[i64], out: &mut [f64], scratch_f64: &mut [f64], scratch_q: &mut [tryte], gate_acc: &mut [i64], up_acc: &mut [i64], d_model: i64, d_ff: i64, eps: f64, alpha_gate: f64, alpha_up: f64, alpha_down: f64) -> i64:
+    _s1: i64 = bitnet_rmsnorm(x, gamma, scratch_f64, d_model, eps)
+    scale_in: f64 = bitnet_quantize_tryte(scratch_f64, scratch_q, d_model)
+    _s2: i64 = bitnet_linear_2b(w_gate, scratch_q, gate_acc, d_ff, d_model)
+    _s3: i64 = bitnet_linear_2b(w_up, scratch_q, up_acc, d_ff, d_model)
+    _s4: i64 = bitnet_relu2_gate(gate_acc, up_acc, scratch_f64, d_ff, scale_in * alpha_gate, scale_in * alpha_up)
+    scale_mid: f64 = bitnet_quantize_tryte(scratch_f64, scratch_q, d_ff)
+    _s5: i64 = bitnet_linear_2b(w_down, scratch_q, gate_acc, d_model, d_ff)
+    _s6: i64 = bitnet_residual_dequant(x, gate_acc, out, d_model, scale_mid * alpha_down)
+    return 0
+
+fn main() -> i64:
+    return 0

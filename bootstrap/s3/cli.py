@@ -238,6 +238,12 @@ def _parser() -> argparse.ArgumentParser:
                 default=False,
                 help="allow 1-byte trit and 2-byte tryte slices in WebAssembly",
             )
+            p.add_argument(
+                "--wasm-simd",
+                action="store_true",
+                default=False,
+                help="enable W3C WebAssembly SIMD (v128) lowering for verified ternary/BitNet loops",
+            )
         if cmd == "inspect":
             p.add_argument(
                 "--emit",
@@ -446,11 +452,13 @@ def _build_wasm(args: argparse.Namespace, compilation: object, source: str) -> i
         return 2
     try:
         allow_packed = bool(getattr(args, "allow_packed_slices", False))
+        enable_simd = bool(getattr(args, "wasm_simd", False))
         artifact = compile_result_to_wasm(
             compilation,
             source,
             instruction_limit=fuel,
             allow_packed_slices=allow_packed,
+            enable_simd=enable_simd,
         )
     except WasmCoreError as error:
         if args.debug:

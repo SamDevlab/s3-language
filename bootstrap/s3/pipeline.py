@@ -102,7 +102,7 @@ class CompilationResult:
         return assembly.render()
 
 
-COMPILATION_CACHE_VERSION = "1.3.0"
+COMPILATION_CACHE_VERSION = "1.4.0"
 
 
 @dataclass(frozen=True, slots=True)
@@ -124,6 +124,7 @@ class _CompilationCacheKey:
     predictive_exact: bool = False
     predictive_small_t_cutoff: int | None = None
     allow_fp_reassociation: bool = False
+    enable_auto_vectorize: bool = True
 
 
 class CompilationCache:
@@ -190,6 +191,7 @@ def _compilation_cache_key(source: str, context: CompilationContext) -> _Compila
         bool(context.predictive_exact),
         context.predictive_small_t_cutoff,
         bool(context.allow_fp_reassociation),
+        bool(context.enable_auto_vectorize),
     )
 
 
@@ -201,6 +203,7 @@ def compile_source(
     predictive_exact: bool | None = None,
     predictive_small_t_cutoff: int | None = None,
     allow_fp_reassociation: bool = False,
+    enable_auto_vectorize: bool = True,
 ) -> CompilationResult:
     context = CompilationContext(
         optimization=optimization,
@@ -208,6 +211,7 @@ def compile_source(
         predictive_exact=resolve_predictive_exact_flag(predictive_exact),
         predictive_small_t_cutoff=predictive_small_t_cutoff,
         allow_fp_reassociation=bool(allow_fp_reassociation),
+        enable_auto_vectorize=bool(enable_auto_vectorize),
     )
     return _compile_source_with_context(source, context)
 
@@ -298,6 +302,7 @@ def _compile_source_with_context(
                 ir_program,
                 context.optimization,
                 allow_fp_reassociation=context.allow_fp_reassociation,
+                enable_auto_vectorize=context.enable_auto_vectorize,
             )
         else:
             ir_program = optimize_ir(
@@ -305,6 +310,7 @@ def _compile_source_with_context(
                 context.optimization,
                 preserve_memory_observability=preserve_memory_observability,
                 allow_fp_reassociation=context.allow_fp_reassociation,
+                enable_auto_vectorize=context.enable_auto_vectorize,
             )
             if context.predictive_exact:
                 from .predictive_native_lowering import apply_predictive_native_lowering

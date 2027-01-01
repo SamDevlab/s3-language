@@ -1120,14 +1120,22 @@ def _o1_passes(
     *,
     preserve_memory_observability: bool = False,
     allow_fp_reassociation: bool = False,
+    enable_auto_vectorize: bool = True,
 ) -> tuple[_FunctionPass, ...]:
-    auto_vec_pass = _FunctionPass(
-        "auto-vectorize-f64-avx2",
-        lambda function: _auto_vectorize_if_f64(
-            function,
-            allow_fp_reassociation=allow_fp_reassociation,
-            enable_avx2=True,
-        ),
+    auto_vec_passes: tuple[_FunctionPass, ...] = (
+        (
+            _FunctionPass(
+                "auto-vectorize-f64-avx2",
+                lambda function: _auto_vectorize_if_f64(
+                    function,
+                    allow_fp_reassociation=allow_fp_reassociation,
+                    enable_avx2=True,
+                ),
+            ),
+            _O1_PASSES[7],
+        )
+        if enable_auto_vectorize
+        else ()
     )
     if not preserve_memory_observability:
         return (
@@ -1142,8 +1150,7 @@ def _o1_passes(
             _FunctionPass("fold-constants-post-merge", _fold_constants),
             _O1_PASSES[5],
             _FunctionPass("deduplicate-entry-constants", _deduplicate_entry_constants),
-            auto_vec_pass,
-            _O1_PASSES[7],
+            *auto_vec_passes,
         )
     return (
         _O1_PASSES[1],
@@ -1157,8 +1164,7 @@ def _o1_passes(
         ),
         _O1_PASSES[4],
         _O1_PASSES[5],
-        auto_vec_pass,
-        _O1_PASSES[7],
+        *auto_vec_passes,
     )
 
 
@@ -1168,6 +1174,7 @@ def optimize_ir(
     *,
     preserve_memory_observability: bool = False,
     allow_fp_reassociation: bool = False,
+    enable_auto_vectorize: bool = True,
 ) -> IRModule:
     selected = OptimizationLevel.parse(level)
     verify_ir(module)
@@ -1178,6 +1185,7 @@ def optimize_ir(
         _o1_passes(
             preserve_memory_observability=preserve_memory_observability,
             allow_fp_reassociation=allow_fp_reassociation,
+            enable_auto_vectorize=enable_auto_vectorize,
         )
     ).run(module)
     if not preserve_memory_observability:
@@ -1186,6 +1194,7 @@ def optimize_ir(
             reopt_passes = _o1_passes(
                 preserve_memory_observability=False,
                 allow_fp_reassociation=allow_fp_reassociation,
+                enable_auto_vectorize=enable_auto_vectorize,
             )
             final_fns: list[IRFunction] = []
             for fn in inlined_module.functions:
@@ -1207,6 +1216,7 @@ def optimize_dynamic_ir(
     level: OptimizationLevel | str = OptimizationLevel.O0,
     *,
     allow_fp_reassociation: bool = False,
+    enable_auto_vectorize: bool = True,
 ) -> IRModule:
     """Run only transformations proven safe for dynamic/reference-bearing IR."""
     selected = OptimizationLevel.parse(level)
@@ -1220,30 +1230,33 @@ def optimize_dynamic_ir(
         mark_proven_vector_bounds_checks,
     )
 
-    optimized = replace(
-        module,
-        functions=tuple(
-            mark_proven_vector_bounds_checks(
-                _auto_vectorize_if_f64(
-                    _eliminate_dead_pure_instructions(
-                        _fold_constants(
-                            promote_scalar_memory_ir(
-                                _thread_jumps(
-                                    _remove_unreachable(
-                                        _fold_relational_memory_diamonds(
-                                            hoist_readonly_vector_length_queries(function)[0]
-                                        )
-                                    )
-                                )
+    def _opt_fn(function: IRFunction) -> IRFunction:
+        base = _eliminate_dead_pure_instructions(
+            _fold_constants(
+                promote_scalar_memory_ir(
+                    _thread_jumps(
+                        _remove_unreachable(
+                            _fold_relational_memory_diamonds(
+                                hoist_readonly_vector_length_queries(function)[0]
                             )
                         )
-                    ),
+                    )
+                )
+            )
+        )
+        if enable_auto_vectorize:
+            base = mark_proven_vector_bounds_checks(
+                _auto_vectorize_if_f64(
+                    base,
                     allow_fp_reassociation=allow_fp_reassociation,
                     enable_avx2=True,
                 )
             )
-            for function in module.functions
-        ),
+        return base
+
+    optimized = replace(
+        module,
+        functions=tuple(_opt_fn(function) for function in module.functions),
     )
     verify_ir(optimized)
     analyze_initialization(optimized)

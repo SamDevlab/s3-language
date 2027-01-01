@@ -5,7 +5,7 @@
   BitNet b1.58: pesos em {-1, 0, +1}, ativações inteiras) para `.so` (C-ABI, x86-64) e para
   `.wasm`, com resultado idêntico às referências. Critério e regra de decisão escritos antes
   de medir em [CRITERIO.md](CRITERIO.md).
-- **Estado:** medido em 2027-01-01; linha de base `v1.2.0` em [RELATORIO.md](RELATORIO.md) e campanha otimizada `v1.3.0` (`i64` 10×–11×, `trit`/`tryte` AVX2 65×–110×, BitNet 2-bit 48×–61× e WASM 4×–10× vs JS) em [RELATORIO_V130.md](RELATORIO_V130.md).
+- **Estado:** medido em 2027-01-01; linha de base `v1.2.0` em [RELATORIO.md](RELATORIO.md), campanha `v1.3.0` (`i64` 10×–11×, `trit`/`tryte` AVX2 65×–110×, BitNet 2-bit 48×–61×) em [RELATORIO_V130.md](RELATORIO_V130.md) e campanha `v1.4.0` (**WASM SIMD `v128`** `0,086 ms` / `96×` vs JS + **bloco Transformer BitNet b1.58** `943 tok/s` em WASM e `700 tok/s` em x86-64 AVX2) em [RELATORIO_V140.md](RELATORIO_V140.md).
 
 ## Arquivos
 
@@ -13,9 +13,11 @@
 |---|---|
 | `ternary_matvec.s3` | três exportações `i64`: `ternary_matvec_match`, `ternary_matvec_mul` e `ternary_matvec_scaled` (saída f64) |
 | `ternary_matvec_packed.s3` | exportações empacotadas `v1.3.0`: `ternary_matvec_packed_match`/`mul` (`&[trit]` × `&[tryte]`) e `ternary_matvec_bitnet2b` (2-bit, 32 trits por `i64`) |
-| `ternary_matvec.c` / `ternary_matvec_packed.c` | referências em C (`i64`, `int8`/`int16` e 2-bit BitNet) com a mesma C-ABI |
-| `campaign.py` / `campaign_v130.py` | compilam com a CLI oficial (`s3 ffi-build`, `s3 build-wasm`), conferem paridade e medem |
-| `bench_wasm.mjs` / `bench_wasm_v130.mjs` | rodam os `.wasm` contra JS `BigInt64Array` e JS `Number` no mesmo processo Node |
+| `bitnet_transformer_block.s3` | bloco Transformer FFN BitNet b1.58 ponta a ponta (`v1.4.0`): RMSNorm + quantização online `tryte` + projeções 2-bit Gate/Up/Down + ReLU² + residual |
+| `bitnet_block_py.py` | wrapper Python (`BitNetFFNBlockNative`, `compile_bitnet_block_wasm`, `pack_ternary_2bit`) |
+| `ternary_matvec.c` / `ternary_matvec_packed.c` / `bitnet_block_ref.c` | referências em C (`i64`, `int8`/`int16`, 2-bit BitNet e bloco FFN completo) com a mesma C-ABI |
+| `campaign.py` / `campaign_v130.py` / `campaign_v140.py` | compilam com a CLI oficial (`s3 ffi-build`, `s3 build-wasm --wasm-simd`), conferem paridade e medem |
+| `bench_wasm.mjs` / `bench_wasm_v130.mjs` / `bench_wasm_v140.mjs` | rodam os `.wasm` (escalar e `v128` SIMD) contra JS no mesmo processo Node |
 | `report.py` | transforma o `campaign.json` bruto nas tabelas do relatório |
 
 ## Como rodar

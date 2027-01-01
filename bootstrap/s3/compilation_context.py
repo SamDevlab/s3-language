@@ -15,3 +15,4 @@ class CompilationContext:
     predictive_exact: bool = False
     predictive_small_t_cutoff: int | None = None
     allow_fp_reassociation: bool = False
+    enable_auto_vectorize: bool = True
