@@ -344,6 +344,16 @@ def _analyze_header_iv(
     return (mem_i, init_const, init_reg, bound_reg, 1)
 
 
+def _block_defined_regs(block: AssemblyBlock) -> set[int]:
+    out: set[int] = set()
+    for ins in block.instructions:
+        if ins.opcode is AssemblyOpcode.TCALL:
+            out.update(ins.registers[: ins.result_width])
+        elif ins.opcode not in {AssemblyOpcode.TSTORE, AssemblyOpcode.TSSTORE} and not ins.is_terminator and ins.registers:
+            out.add(ins.registers[0])
+    return out
+
+
 def _proven_slice_ops_in_loop(
     function: AssemblyFunction,
     loop_blocks: set[str],
@@ -352,21 +362,90 @@ def _proven_slice_ops_in_loop(
     bound_reg: int,
     const_regs: dict[int, int],
     written_regs_in_loop: set[int],
-) -> tuple[set[tuple[str, int]], dict[int, int]]:
-    """Return (proven_sites, required_len_offsets) where each site needs bound_reg + off <= len_reg."""
+    written_mems_in_loop: set[int],
+    *,
+    preheader_lbl: str | None = None,
+) -> tuple[set[tuple[str, int]], dict[int, int], dict[tuple[int, int], int]]:
+    """Return (proven_sites, len_offsets, affine_len_reqs).
+
+    - ``len_offsets[len_reg] = req_off`` requires ``bound_reg + req_off <= len_reg``.
+    - ``affine_len_reqs[(len_reg, base_reg)] = req_off`` requires
+      ``0 <= base_reg <= len_reg`` and ``bound_reg + req_off <= len_reg - base_reg``
+      (proven via overflow-free preheader guards).
+    """
     block_map = {b.label: b for b in function.blocks}
+    reg_types = function.all_register_types
     proven: set[tuple[str, int]] = set()
     len_offsets: dict[int, int] = {}
+    affine_len_reqs: dict[tuple[int, int], int] = {}
+
+    # Collect registers proven initialized and available at the end of preheader:
+    # parameters, entry-block defs (dominates everything), and preheader defs.
+    safe_invariant_regs: set[int] = {p.register for p in function.parameters}
+    if function.blocks:
+        safe_invariant_regs.update(_block_defined_regs(function.blocks[0]))
+    preheader_mem_to_reg: dict[int, int] = {}
+    if preheader_lbl is not None and preheader_lbl in block_map:
+        pre_block = block_map[preheader_lbl]
+        safe_invariant_regs.update(_block_defined_regs(pre_block))
+        escaped_mems = {
+            ins.memory
+            for b in function.blocks
+            for ins in b.instructions
+            if ins.opcode in {AssemblyOpcode.TADDR, AssemblyOpcode.TAGGADDR} and ins.memory is not None
+        }
+        pre_stores: dict[int, list[int]] = {}
+        for ins in pre_block.instructions:
+            if (
+                ins.opcode is AssemblyOpcode.TSTORE
+                and ins.memory is not None
+                and len(ins.registers) == 2
+                and const_regs.get(ins.registers[0]) == 0
+                and ins.memory not in written_mems_in_loop
+                and ins.memory not in escaped_mems
+            ):
+                pre_stores.setdefault(ins.memory, []).append(ins.registers[1])
+        for m_idx, vals in pre_stores.items():
+            if len(vals) == 1 and vals[0] in safe_invariant_regs and reg_types.get(vals[0]) is AssemblyType.I64:
+                preheader_mem_to_reg[m_idx] = vals[0]
+
+    def _resolve_invariant_base(reg: int, local_invariants: dict[int, int]) -> int | None:
+        if reg in local_invariants:
+            return local_invariants[reg]
+        if (
+            reg not in written_regs_in_loop
+            and reg in safe_invariant_regs
+            and reg not in const_regs
+            and reg_types.get(reg) is AssemblyType.I64
+        ):
+            return reg
+        return None
 
     for lbl in loop_blocks:
         block = block_map[lbl]
         iv_regs: set[int] = set()
         iv_offsets: dict[int, int] = {}
+        affine_iv: dict[int, tuple[int, int]] = {}
+        local_invariants: dict[int, int] = {}
         neg_consts: dict[int, int] = {}
         for idx, ins in enumerate(block.instructions):
-            if ins.opcode is AssemblyOpcode.TLOAD and ins.memory == mem_i and const_regs.get(ins.registers[1]) == 0:
-                iv_regs.add(ins.registers[0])
-                iv_offsets[ins.registers[0]] = 0
+            if ins.opcode is AssemblyOpcode.TLOAD and len(ins.registers) == 2 and const_regs.get(ins.registers[1]) == 0:
+                dst = ins.registers[0]
+                if ins.memory == mem_i:
+                    iv_regs.add(dst)
+                    iv_offsets[dst] = 0
+                elif ins.memory in preheader_mem_to_reg:
+                    local_invariants[dst] = preheader_mem_to_reg[ins.memory]
+            elif ins.opcode is AssemblyOpcode.TMOV and len(ins.registers) == 2:
+                dst, src = ins.registers
+                if src in iv_offsets:
+                    iv_offsets[dst] = iv_offsets[src]
+                    if src in iv_regs:
+                        iv_regs.add(dst)
+                elif src in affine_iv:
+                    affine_iv[dst] = affine_iv[src]
+                elif src in local_invariants:
+                    local_invariants[dst] = local_invariants[src]
             elif ins.opcode is AssemblyOpcode.TINV and len(ins.registers) == 2 and ins.registers[1] in const_regs:
                 neg_consts[ins.registers[0]] = -const_regs[ins.registers[1]]
             elif ins.opcode is AssemblyOpcode.TADD and len(ins.registers) == 3:
@@ -379,18 +458,39 @@ def _proven_slice_ops_in_loop(
                     iv_offsets[dst] = neg_consts[rhs]
                 elif init_const is not None and rhs in iv_regs and lhs in neg_consts and 0 <= -neg_consts[lhs] <= init_const:
                     iv_offsets[dst] = neg_consts[lhs]
+                elif lhs in iv_offsets and iv_offsets[lhs] >= 0:
+                    base = _resolve_invariant_base(rhs, local_invariants)
+                    if base is not None:
+                        affine_iv[dst] = (base, iv_offsets[lhs])
+                elif rhs in iv_offsets and iv_offsets[rhs] >= 0:
+                    base = _resolve_invariant_base(lhs, local_invariants)
+                    if base is not None:
+                        affine_iv[dst] = (base, iv_offsets[rhs])
+                elif lhs in affine_iv and rhs in const_regs and const_regs[rhs] >= 0:
+                    base, off = affine_iv[lhs]
+                    affine_iv[dst] = (base, off + const_regs[rhs])
+                elif rhs in affine_iv and lhs in const_regs and const_regs[lhs] >= 0:
+                    base, off = affine_iv[rhs]
+                    affine_iv[dst] = (base, off + const_regs[lhs])
             elif ins.opcode in {AssemblyOpcode.TSLOAD, AssemblyOpcode.TSSTORE}:
                 if ins.opcode is AssemblyOpcode.TSLOAD:
                     _, _, len_reg, idx_reg = ins.registers
                 else:
                     _, len_reg, idx_reg, _ = ins.registers
-                if len_reg not in written_regs_in_loop and idx_reg in iv_offsets:
-                    off = iv_offsets[idx_reg]
-                    req_off = max(0, off)
-                    proven.add((lbl, idx))
-                    len_offsets[len_reg] = max(len_offsets.get(len_reg, 0), req_off)
+                if len_reg not in written_regs_in_loop:
+                    if idx_reg in iv_offsets:
+                        off = iv_offsets[idx_reg]
+                        req_off = max(0, off)
+                        proven.add((lbl, idx))
+                        len_offsets[len_reg] = max(len_offsets.get(len_reg, 0), req_off)
+                    elif idx_reg in affine_iv:
+                        base_reg, off = affine_iv[idx_reg]
+                        if off >= 0 and reg_types.get(len_reg) is AssemblyType.I64:
+                            proven.add((lbl, idx))
+                            key = (len_reg, base_reg)
+                            affine_len_reqs[key] = max(affine_len_reqs.get(key, 0), off)
 
-    return proven, len_offsets
+    return proven, len_offsets, affine_len_reqs
 
 
 def _version_single_loop(
@@ -436,7 +536,7 @@ def _version_single_loop(
     if reg_types.get(bound_reg) not in {AssemblyType.I64, AssemblyType.TRYTE}:
         return None
 
-    proven_sites, len_offsets = _proven_slice_ops_in_loop(
+    proven_sites, len_offsets, affine_len_reqs = _proven_slice_ops_in_loop(
         cur_fn,
         loop_blocks,
         mem_i,
@@ -444,13 +544,16 @@ def _version_single_loop(
         bound_reg,
         const_regs,
         written_regs_in_loop,
+        written_mems_in_loop,
+        preheader_lbl=preheader.label,
     )
-    if not proven_sites or not len_offsets:
+    if not proven_sites or (not len_offsets and not affine_len_reqs):
         return None
 
-    # Case A: Direct static proof (init_const >= 0, bound_reg == len_reg, req_off == 0)
+    # Case A: Direct static proof (init_const >= 0, bound_reg == len_reg, req_off == 0, no affine reqs)
     if (
-        init_const is not None
+        not affine_len_reqs
+        and init_const is not None
         and set(len_offsets.keys()) == {bound_reg}
         and len_offsets[bound_reg] == 0
     ):
@@ -470,6 +573,11 @@ def _version_single_loop(
     if reg_types.get(bound_reg) is not AssemblyType.I64:
         return None
     if any(reg_types.get(lr) is not AssemblyType.I64 for lr in len_offsets):
+        return None
+    if any(
+        reg_types.get(lr) is not AssemblyType.I64 or reg_types.get(br) is not AssemblyType.I64
+        for lr, br in affine_len_reqs
+    ):
         return None
 
     next_reg = max(reg_types, default=-1) + 1
@@ -543,15 +651,27 @@ def _version_single_loop(
     fast_header = header_lbl if keep_existing_as_fast else lbl_remap[header_lbl]
     slow_header = lbl_remap[header_lbl] if keep_existing_as_fast else header_lbl
 
-    guard_checks: list[tuple[str, int, int]] = []
+    # Guard kinds: (kind, reg_a, reg_b, param)
+    guard_checks: list[tuple[str, int, int, int]] = []
     if init_reg is not None:
-        guard_checks.append(("nonneg_start", init_reg, 0))
+        guard_checks.append(("nonneg", init_reg, 0, 0))
+    if affine_len_reqs:
+        guard_checks.append(("nonneg", bound_reg, 0, 0))
     for len_reg, req_off in sorted(len_offsets.items()):
-        guard_checks.append(("upper", len_reg, req_off))
+        guard_checks.append(("upper", len_reg, 0, req_off))
+    for (len_reg, base_reg), req_off in sorted(affine_len_reqs.items()):
+        guard_checks.append(("nonneg", base_reg, 0, 0))
+        guard_checks.append(("le_reg", base_reg, len_reg, 0))
+        rem_reg = alloc_reg(AssemblyType.I64)
+        if req_off > 0:
+            guard_checks.append(("affine_rem_ge_off", len_reg, base_reg, (rem_reg << 32) | req_off))
+            guard_checks.append(("affine_bound_le_rem_off", rem_reg, 0, req_off))
+        else:
+            guard_checks.append(("affine_bound_le_rem", len_reg, base_reg, rem_reg))
 
     guard_blocks: list[AssemblyBlock] = []
     guard_entry_lbl = f"__hp03_guard_{header_lbl}_0"
-    for g_idx, (kind, target_reg, param) in enumerate(guard_checks):
+    for g_idx, (kind, reg_a, reg_b, param) in enumerate(guard_checks):
         g_lbl = f"__hp03_guard_{header_lbl}_{g_idx}"
         next_lbl = (
             f"__hp03_guard_{header_lbl}_{g_idx + 1}"
@@ -560,22 +680,54 @@ def _version_single_loop(
         )
         g_insns: list[AssemblyInstruction] = []
         c_rel = alloc_reg(AssemblyType.TRIT)
-        if kind == "nonneg_start":
+        if kind == "nonneg":
             c_zero = alloc_reg(AssemblyType.I64)
             g_insns.append(AssemblyInstruction(AssemblyOpcode.TCONST, (c_zero,), immediate=0))
             g_insns.append(
-                AssemblyInstruction(AssemblyOpcode.TREL, (c_rel, c_zero, target_reg), immediate=3)
+                AssemblyInstruction(AssemblyOpcode.TREL, (c_rel, c_zero, reg_a), immediate=3)
             )
-        else:
-            cmp_lhs = bound_reg
+        elif kind == "le_reg":
+            g_insns.append(
+                AssemblyInstruction(AssemblyOpcode.TREL, (c_rel, reg_a, reg_b), immediate=3)
+            )
+        elif kind == "affine_bound_le_rem":
+            # Guaranteed 0 <= base (reg_b) <= len (reg_a) from preceding guards -> TNDIFF cannot overflow.
+            rem_r = param
+            g_insns.append(AssemblyInstruction(AssemblyOpcode.TNDIFF, (rem_r, reg_a, reg_b)))
+            g_insns.append(
+                AssemblyInstruction(AssemblyOpcode.TREL, (c_rel, bound_reg, rem_r), immediate=3)
+            )
+        elif kind == "affine_rem_ge_off":
+            rem_r = param >> 32
+            req_off = param & 0xFFFFFFFF
+            c_off = alloc_reg(AssemblyType.I64)
+            g_insns.append(AssemblyInstruction(AssemblyOpcode.TNDIFF, (rem_r, reg_a, reg_b)))
+            g_insns.append(AssemblyInstruction(AssemblyOpcode.TCONST, (c_off,), immediate=req_off))
+            g_insns.append(
+                AssemblyInstruction(AssemblyOpcode.TREL, (c_rel, c_off, rem_r), immediate=3)
+            )
+        elif kind == "affine_bound_le_rem_off":
+            # Preceding guard proved req_off <= rem (reg_a) -> TNDIFF cannot overflow.
+            c_off = alloc_reg(AssemblyType.I64)
+            rem2_r = alloc_reg(AssemblyType.I64)
+            g_insns.append(AssemblyInstruction(AssemblyOpcode.TCONST, (c_off,), immediate=param))
+            g_insns.append(AssemblyInstruction(AssemblyOpcode.TNDIFF, (rem2_r, reg_a, c_off)))
+            g_insns.append(
+                AssemblyInstruction(AssemblyOpcode.TREL, (c_rel, bound_reg, rem2_r), immediate=3)
+            )
+        else:  # "upper"
             if param > 0:
+                # Avoid bound_reg + param overflow by checking param <= len_reg first? Wait:
+                # check bound_reg <= len_reg - param when param <= len_reg.
                 c_off = alloc_reg(AssemblyType.I64)
                 sum_r = alloc_reg(AssemblyType.I64)
                 g_insns.append(AssemblyInstruction(AssemblyOpcode.TCONST, (c_off,), immediate=param))
                 g_insns.append(AssemblyInstruction(AssemblyOpcode.TADD, (sum_r, bound_reg, c_off)))
                 cmp_lhs = sum_r
+            else:
+                cmp_lhs = bound_reg
             g_insns.append(
-                AssemblyInstruction(AssemblyOpcode.TREL, (c_rel, cmp_lhs, target_reg), immediate=3)
+                AssemblyInstruction(AssemblyOpcode.TREL, (c_rel, cmp_lhs, reg_a), immediate=3)
             )
         g_insns.append(
             AssemblyInstruction(

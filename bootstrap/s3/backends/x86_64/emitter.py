@@ -31,6 +31,14 @@ from ...ir import (
     composite_vector_runtime_signature,
 )
 from .runtime import extract_runtime_symbol_references, render_runtime
+from .ternary_simd import (
+    emit_bitnet2b_kernel,
+    emit_dot_kernel,
+    match_bitnet2b_nested_loop,
+    match_hoisted_ternary_match_loop,
+    match_rotated_dot_loop,
+    render_ternary_simd_rodata,
+)
 from .allocation import AllocationPlan, analyze_allocation
 from .liveness import analyze_liveness, instruction_use_def
 from .residence import analyze_cross_block_residence
@@ -323,6 +331,7 @@ class X8664Emitter:
         self._budget_segment_counter = 0
         self._idiv_safe_label_seq = 0
         self._vec_cpu_cache_symbols: set[str] = set()
+        self._ternary_simd_rodata_flags: set[str] = set()
         self.failure_sites: list[FailureSite] = []
         self._failure_site_indexes: dict[
             tuple[str, str | None, str | None], int
@@ -398,6 +407,8 @@ class X8664Emitter:
         lines.extend(self._render_composite_vector_metadata())
         if self._budget_register_enabled:
             lines.extend(self._render_budget_state())
+        if self._ternary_simd_rodata_flags:
+            lines.extend(render_ternary_simd_rodata(self._ternary_simd_rodata_flags))
         if self._vec_cpu_cache_symbols:
             lines.append(".section .bss")
             for cap_sym in sorted(self._vec_cpu_cache_symbols):
@@ -1086,6 +1097,19 @@ class X8664Emitter:
                             slow_loop_lbl,
                         )
                     )
+                    if trip_hoist[2] == 2 and trip_hoist[3] == 1:
+                        dot_spec = match_rotated_dot_loop(self, function, cmp_ins, body_blk)
+                        if dot_spec is not None:
+                            lines.extend(
+                                emit_dot_kernel(
+                                    self,
+                                    layout,
+                                    dot_spec,
+                                    exit_mangled=mangle_block(function.name, exit_lbl),
+                                    scalar_fallback_mangled=body_mangled,
+                                    slow_budget_mangled=slow_loop_lbl,
+                                )
+                            )
                 deferred_cold.append(f"{slow_cond_lbl}:")
                 if w_c <= 0x7FFFFFFF:
                     deferred_cold.append(f"    add r15, {w_c}")
@@ -1222,6 +1246,27 @@ class X8664Emitter:
                             slow_loop_lbl,
                         )
                     )
+                    if trip_hoist[2] == 2 and trip_hoist[3] == 1:
+                        match_spec = match_hoisted_ternary_match_loop(
+                            self,
+                            function,
+                            cmp_ins,
+                            body_lbl,
+                            topo,
+                            latch_blk,
+                            block_by_label,
+                        )
+                        if match_spec is not None:
+                            lines.extend(
+                                emit_dot_kernel(
+                                    self,
+                                    layout,
+                                    match_spec,
+                                    exit_mangled=mangle_block(function.name, exit_lbl),
+                                    scalar_fallback_mangled=mangle_block(function.name, body_lbl),
+                                    slow_budget_mangled=slow_loop_lbl,
+                                )
+                            )
                 deferred_cold.append(f"{slow_cond_lbl}:")
                 if w_cond <= 0x7FFFFFFF:
                     deferred_cold.append(f"    add r15, {w_cond}")
@@ -1388,11 +1433,35 @@ class X8664Emitter:
                         deferred_cold.append(sline)
                 continue
 
+            bitnet2b_header_emitted = False
+            if self._compact_codegen and block.label in nat_loops_by_hdr:
+                bn2b_spec = match_bitnet2b_nested_loop(
+                    self,
+                    function,
+                    block,
+                    block_by_label,
+                    by_block,
+                )
+                if bn2b_spec is not None:
+                    cond_mangled = mangle_block(function.name, block.label)
+                    lines.append(f"{cond_mangled}:")
+                    lines.extend(
+                        emit_bitnet2b_kernel(
+                            self,
+                            layout,
+                            bn2b_spec,
+                            exit_mangled=mangle_block(function.name, bn2b_spec.exit_label),
+                            scalar_header_mangled=cond_mangled,
+                        )
+                    )
+                    bitnet2b_header_emitted = True
+
             if block.label in rotated_multiblock_headers:
                 body_lbl, w_c = rotated_multiblock_headers[block.label]
                 cmp_ins, br_ins = block.instructions
                 cond_mangled = mangle_block(function.name, block.label)
-                lines.append(f"{cond_mangled}:")
+                if not bitnet2b_header_emitted:
+                    lines.append(f"{cond_mangled}:")
                 slow_cond_id = self._budget_segment_counter
                 self._budget_segment_counter += 1
                 slow_cond_lbl = f".L__s3_budget_{slow_cond_id}_slow"
@@ -1495,7 +1564,8 @@ class X8664Emitter:
                 )
                 continue
 
-            lines.append(f"{mangle_block(function.name, block.label)}:")
+            if not bitnet2b_header_emitted:
+                lines.append(f"{mangle_block(function.name, block.label)}:")
             next_lbl = next_emit_map.get(block.label)
             for segment in by_block.get(block.label, ()):
                 if (

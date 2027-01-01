@@ -58,7 +58,7 @@ flowchart LR
 
 ```text
 GitHub release          v1.0.0
-Python distribution     s3-bootstrap 1.2.0
+Python distribution     s3-bootstrap 1.3.0
 Source syntax default   0.6
 IR JSON                 0.6.0
 S3 Assembly             0.6.0

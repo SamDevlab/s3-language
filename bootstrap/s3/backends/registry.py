@@ -104,6 +104,7 @@ class LinuxX8664NativeAssemblyBackend:
         max_instructions: int = DEFAULT_MAX_INSTRUCTIONS,
         native_policy: NativeCodegenPolicy | str | None = None,
         instruction_budget_mode: InstructionBudgetMode | str | None = None,
+        selective_hp_cost_model: bool = False,
     ) -> str:
         from .x86_64 import X8664Backend
 
@@ -113,6 +114,7 @@ class LinuxX8664NativeAssemblyBackend:
             max_instructions=max_instructions,
             native_policy=native_policy,
             instruction_budget_mode=instruction_budget_mode,
+            selective_hp_cost_model=selective_hp_cost_model,
         ).generate(program)
 
 

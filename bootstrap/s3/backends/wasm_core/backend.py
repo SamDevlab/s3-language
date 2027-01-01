@@ -36,7 +36,7 @@ from bootstrap.s3.emulator import (
     DEFAULT_MAX_INSTRUCTIONS,
     DEFAULT_MAX_MEMORY_TRITS,
 )
-from bootstrap.s3.ir import IRBasicBlock
+from bootstrap.s3.ir import BITWISE_INTRINSIC_SIGNATURES, IRBasicBlock
 from bootstrap.s3.lexer import SyntaxMode
 from bootstrap.s3.numeric import I64_MAX
 from bootstrap.s3.optimizer import OptimizationLevel
@@ -65,6 +65,8 @@ _EIGHT_BYTE_TYPES = {Ty.I64, Ty.F64}
 # Host-provided slices (`&[T]` / `&mut [T]` parameters) live in linear memory
 # above the private activation arena, starting at the exported heap base.
 _SLICE_ELEMENT_TYPES = {Ty.I64, Ty.F64}
+_PACKED_SLICE_ELEMENT_TYPES = {Ty.TRIT, Ty.TRYTE, Ty.I64, Ty.F64}
+_BITWISE_INTRINSICS = frozenset(BITWISE_INTRINSIC_SIGNATURES.keys())
 _SLICE_HEAP_MAX_PAGES = 16_384  # 1 GiB ceiling for host slice data
 _HEAP_BASE_GLOBAL = 5
 _HEAP_BASE_EXPORT = "s3_heap_base"
@@ -102,13 +104,26 @@ def _f64_bits(value: float | int) -> int:
     return struct.unpack("<q", struct.pack("<d", float(value)))[0]
 
 
-def _slice_pairs(function: AssemblyFunction) -> dict[int, int]:
+def _slice_element_bytes(target: Ty | None) -> int:
+    if target is Ty.TRIT:
+        return 1
+    if target is Ty.TRYTE:
+        return 2
+    return 8
+
+
+def _slice_pairs(
+    function: AssemblyFunction,
+    *,
+    allow_packed_slices: bool = False,
+) -> dict[int, int]:
     """Map each slice-reference parameter register to its length register.
 
     The S3 C-ABI lowers ``&[T]`` to a reference register immediately followed
     by an i64 length parameter; the pair is the only form accepted here.
     """
 
+    allowed = _PACKED_SLICE_ELEMENT_TYPES if allow_packed_slices else _SLICE_ELEMENT_TYPES
     pairs: dict[int, int] = {}
     parameters = function.parameters
     for position, parameter in enumerate(parameters):
@@ -119,7 +134,7 @@ def _slice_pairs(function: AssemblyFunction) -> dict[int, int]:
                 f"function '{function.name}' parameter r{parameter.register} is a "
                 "scalar reference; only slice references are supported"
             )
-        if parameter.reference_target not in _SLICE_ELEMENT_TYPES:
+        if parameter.reference_target not in allowed:
             target = parameter.reference_target
             raise WasmUnsupportedType(
                 f"function '{function.name}' slice r{parameter.register} has element type "
@@ -389,6 +404,21 @@ class _LoopPlan:
     exit_join: str
 
 
+@dataclass(frozen=True, slots=True)
+class _NestedLoopNode:
+    header: str
+    members: frozenset[str]
+    exit_join: str
+    exit_trampolines: frozenset[str]
+    parent: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class _NestedLoopPlan:
+    loops_by_header: dict[str, _NestedLoopNode]
+    all_exit_trampolines: frozenset[str]
+
+
 @dataclass(slots=True)
 class _FunctionContext:
     function: AssemblyFunction
@@ -413,6 +443,15 @@ class _FunctionContext:
     frame_size: int
     activation_arena_bytes: int
     maximum_activation_frames: int
+    fuel_local: int = 0
+    fast_i32_base: int = 0
+    fast_i64_base: int = 0
+    nested_loops: _NestedLoopPlan | None = None
+    safe_reg_reads: frozenset[tuple[str, int, int]] = frozenset()
+    safe_mem_reads: frozenset[tuple[str, int, int]] = frozenset()
+    regs_needing_flags: frozenset[int] = frozenset()
+    mems_needing_flags: frozenset[int] = frozenset()
+    allow_packed_slices: bool = False
 
 
 class _Code:
@@ -879,6 +918,7 @@ def _validate_supported_subset(
     *,
     maximum_activation_frames: int,
     allow_i64_arrays: bool = False,
+    allow_packed_slices: bool = False,
 ) -> _ProgramMemoryLayout:
     functions = {function.name: function for function in program.functions}
     if len(functions) != len(program.functions):
@@ -902,7 +942,7 @@ def _validate_supported_subset(
             raise WasmUnsupportedType(
                 "experimental WebAssembly entry function 'main' must return one scalar"
             )
-        pairs = _slice_pairs(function)
+        pairs = _slice_pairs(function, allow_packed_slices=allow_packed_slices)
         for parameter in function.parameters:
             if parameter.type not in _SCALAR_TYPES and parameter.register not in pairs:
                 raise WasmUnsupportedType(
@@ -989,7 +1029,7 @@ def _validate_supported_subset(
         for instruction in function.instructions:
             if instruction.opcode is Op.TCALL:
                 callee = instruction.callee
-                if callee not in functions:
+                if callee not in functions and callee not in _BITWISE_INTRINSICS:
                     raise WasmUnsupportedOpcode(
                         f"function '{function.name}' calls unsupported external '{callee}'"
                     )
@@ -1111,20 +1151,385 @@ def _structured_return_tree(function: AssemblyFunction, cfg: ControlFlowGraph) -
     return visit(cfg.entry_name) and seen == reachable
 
 
+def _insn_read_write_regs(
+    instruction: AssemblyInstruction,
+) -> tuple[tuple[int, ...], tuple[int, ...]]:
+    op = instruction.opcode
+    if op is Op.TCALL:
+        return instruction.argument_registers, instruction.result_registers
+    if op in {Op.TSTORE, Op.TSSTORE, Op.TRET, Op.TBR3}:
+        return instruction.registers, ()
+    if op is Op.TJMP or not instruction.registers:
+        return (), ()
+    return instruction.registers[1:], (instruction.registers[0],)
+
+
+def _proven_initialized_reads(
+    function: AssemblyFunction,
+    cfg: ControlFlowGraph,
+    reachable: set[str],
+    promoted_memories: tuple[AssemblyMemoryObject, ...],
+) -> tuple[
+    frozenset[tuple[str, int, int]],
+    frozenset[tuple[str, int, int]],
+    frozenset[int],
+    frozenset[int],
+]:
+    """Forward dataflow over reachable blocks to prove definitely-initialized reads."""
+    blocks = {block.label: block for block in function.blocks}
+    entry = cfg.entry_name
+    promoted_ids = {m.index for m in promoted_memories}
+    immutable_promoted = {m.index for m in promoted_memories if not m.mutable}
+    param_regs = frozenset(p.register for p in function.parameters)
+    ordered = [b.label for b in function.blocks if b.label in reachable]
+
+    in_regs: dict[str, frozenset[int] | None] = {lbl: None for lbl in ordered}
+    out_regs: dict[str, frozenset[int] | None] = {lbl: None for lbl in ordered}
+    in_mems: dict[str, frozenset[int] | None] = {lbl: None for lbl in ordered}
+    out_mems: dict[str, frozenset[int] | None] = {lbl: None for lbl in ordered}
+
+    def _transfer(
+        lbl: str,
+        init_r: frozenset[int],
+        init_m: frozenset[int],
+    ) -> tuple[frozenset[int], frozenset[int]]:
+        cur_r = set(init_r)
+        cur_m = set(init_m)
+        for ins in blocks[lbl].instructions:
+            _, writes = _insn_read_write_regs(ins)
+            cur_r.update(writes)
+            if ins.opcode is Op.TSTORE and ins.memory in promoted_ids:
+                cur_m.add(ins.memory)
+        return frozenset(cur_r), frozenset(cur_m)
+
+    in_regs[entry] = param_regs
+    in_mems[entry] = frozenset()
+    changed = True
+    while changed:
+        changed = False
+        for lbl in ordered:
+            if lbl != entry:
+                preds = [p for p in cfg.nodes[lbl].predecessors if p in reachable and out_regs[p] is not None]
+                if not preds:
+                    continue
+                new_in_r = out_regs[preds[0]]
+                new_in_m = out_mems[preds[0]]
+                assert new_in_r is not None and new_in_m is not None
+                for p in preds[1:]:
+                    pr = out_regs[p]
+                    pm = out_mems[p]
+                    assert pr is not None and pm is not None
+                    new_in_r = new_in_r & pr
+                    new_in_m = new_in_m & pm
+                if new_in_r != in_regs[lbl] or new_in_m != in_mems[lbl]:
+                    in_regs[lbl] = new_in_r
+                    in_mems[lbl] = new_in_m
+                    changed = True
+            cur_in_r = in_regs[lbl]
+            cur_in_m = in_mems[lbl]
+            if cur_in_r is None or cur_in_m is None:
+                continue
+            new_out_r, new_out_m = _transfer(lbl, cur_in_r, cur_in_m)
+            if new_out_r != out_regs[lbl] or new_out_m != out_mems[lbl]:
+                out_regs[lbl] = new_out_r
+                out_mems[lbl] = new_out_m
+                changed = True
+
+    safe_reg_reads: set[tuple[str, int, int]] = set()
+    safe_mem_reads: set[tuple[str, int, int]] = set()
+    regs_needing_flags: set[int] = set()
+    mems_needing_flags: set[int] = set(immutable_promoted)
+
+    for lbl in ordered:
+        cur_r = set(in_regs[lbl] or ())
+        cur_m = set(in_mems[lbl] or ())
+        for idx, ins in enumerate(blocks[lbl].instructions):
+            reads, writes = _insn_read_write_regs(ins)
+            for r in reads:
+                if r in cur_r:
+                    safe_reg_reads.add((lbl, idx, r))
+                else:
+                    regs_needing_flags.add(r)
+            if ins.opcode is Op.TLOAD and ins.memory in promoted_ids:
+                if ins.memory in cur_m:
+                    safe_mem_reads.add((lbl, idx, ins.memory))
+                else:
+                    mems_needing_flags.add(ins.memory)
+            cur_r.update(writes)
+            if ins.opcode is Op.TSTORE and ins.memory in promoted_ids:
+                cur_m.add(ins.memory)
+
+    return (
+        frozenset(safe_reg_reads),
+        frozenset(safe_mem_reads),
+        frozenset(regs_needing_flags),
+        frozenset(mems_needing_flags),
+    )
+
+
+def _plan_nested_loops(
+    function: AssemblyFunction,
+    cfg: ControlFlowGraph,
+    dominators: DominatorTree,
+    loops: tuple[tuple[str, str, frozenset[str]], ...],
+    reachable: set[str],
+) -> _NestedLoopPlan | None:
+    """Plan a structured reducible loop tree when a function has >= 2 natural loops."""
+    if len(loops) < 2:
+        return None
+    blocks = {b.label: b for b in function.blocks}
+    by_header: dict[str, set[str]] = {}
+    for header, _latch, members in loops:
+        by_header.setdefault(header, set()).update(members)
+
+    headers = list(by_header.keys())
+    # Verify single entry per loop and strict nesting tree.
+    for h in headers:
+        mem = by_header[h]
+        for node in mem:
+            if node == h:
+                continue
+            for pred in cfg.nodes[node].predecessors:
+                if pred in reachable and pred not in mem:
+                    return None
+    for i, ha in enumerate(headers):
+        ma = by_header[ha]
+        for hb in headers[i + 1 :]:
+            mb = by_header[hb]
+            if not ma.isdisjoint(mb) and not (ma < mb or mb < ma):
+                return None
+
+    # Compute immediate parent for each loop header.
+    parent_map: dict[str, str | None] = {}
+    for h in headers:
+        mh = by_header[h]
+        enclosing = [p for p in headers if p != h and mh < by_header[p]]
+        parent_map[h] = min(enclosing, key=lambda p: len(by_header[p])) if enclosing else None
+
+    nodes: dict[str, _NestedLoopNode] = {}
+    all_trampolines: set[str] = set()
+    for h in headers:
+        mem = frozenset(by_header[h])
+        trampolines: set[str] = set()
+        destinations: set[str] = set()
+        for u in mem:
+            for v in cfg.nodes[u].successors:
+                if v in mem:
+                    continue
+                v_blk = blocks[v]
+                if len(v_blk.instructions) == 1 and v_blk.instructions[0].opcode is Op.TJMP:
+                    dest = v_blk.instructions[0].labels[0]
+                    trampolines.add(v)
+                    destinations.add(dest)
+                else:
+                    destinations.add(v)
+        if len(destinations) != 1:
+            return None
+        exit_join = next(iter(destinations))
+        if exit_join in mem:
+            return None
+        parent_h = parent_map[h]
+        if parent_h is not None and exit_join not in by_header[parent_h]:
+            return None
+        # Ensure trampolines are not entered from anywhere else except loop members.
+        for t in trampolines:
+            if any(p in reachable and p not in mem for p in cfg.nodes[t].predecessors):
+                return None
+        nodes[h] = _NestedLoopNode(
+            header=h,
+            members=mem,
+            exit_join=exit_join,
+            exit_trampolines=frozenset(trampolines),
+            parent=parent_h,
+        )
+        all_trampolines.update(trampolines)
+
+    plan = _NestedLoopPlan(nodes, frozenset(all_trampolines))
+    # Dry-run the structured region walker to prove the entire CFG lowers cleanly.
+    visited: set[str] = set()
+    if not _verify_structured_region(
+        cfg.entry_name, None, None, plan, blocks, cfg, reachable, visited, set()
+    ):
+        return None
+    if visited | plan.all_exit_trampolines != reachable:
+        return None
+    return plan
+
+
+def _level_postdominators(
+    start_nodes: Iterable[str],
+    stop: str | None,
+    active_loop: _NestedLoopNode | None,
+    plan: _NestedLoopPlan,
+    cfg: ControlFlowGraph,
+    reachable: set[str],
+) -> dict[str, set[str]]:
+    """Compute postdominators inside one loop nesting level (treating child loops as super-nodes)."""
+    scope = active_loop.members if active_loop is not None else reachable
+    # Build reduced successor map inside this loop level.
+    succs: dict[str, set[str]] = {}
+    level_nodes: set[str] = set()
+    stack = list(start_nodes)
+    while stack:
+        u = stack.pop()
+        if u in level_nodes or u not in scope:
+            continue
+        if stop is not None and u == stop:
+            level_nodes.add(u)
+            succs[u] = set()
+            continue
+        level_nodes.add(u)
+        child = plan.loops_by_header.get(u)
+        if child is not None and (active_loop is None or child.header != active_loop.header):
+            # Child loop reduces to single edge u -> child.exit_join
+            ej = child.exit_join
+            if ej in scope:
+                succs[u] = {ej}
+                stack.append(ej)
+            else:
+                succs[u] = set()
+            continue
+        out: set[str] = set()
+        for v in cfg.nodes[u].successors:
+            if active_loop is not None and (
+                v == active_loop.header
+                or v == active_loop.exit_join
+                or v in active_loop.exit_trampolines
+            ):
+                continue
+            if v in scope:
+                out.add(v)
+                stack.append(v)
+        succs[u] = out
+
+    all_n = set(level_nodes)
+    pdom: dict[str, set[str]] = {n: set(all_n) for n in level_nodes}
+    for n in level_nodes:
+        if not succs[n]:
+            pdom[n] = {n}
+    changed = True
+    while changed:
+        changed = False
+        for n in level_nodes:
+            s = succs[n]
+            if not s:
+                continue
+            inter: set[str] | None = None
+            for v in s:
+                inter = set(pdom[v]) if inter is None else (inter & pdom[v])
+            upd = {n} | (inter or set())
+            if upd != pdom[n]:
+                pdom[n] = upd
+                changed = True
+    return pdom
+
+
+def _classify_structured_target(
+    target: str,
+    stop: str | None,
+    active_loop: _NestedLoopNode | None,
+) -> tuple[str, int]:
+    """Return (kind, trampoline_cost) where kind in {'continue', 'break', 'stop', 'inner'}."""
+    if active_loop is not None:
+        if target == active_loop.header:
+            return "continue", 0
+        if target == active_loop.exit_join:
+            return "break", 0
+        if target in active_loop.exit_trampolines:
+            return "break", 1
+    if stop is not None and target == stop:
+        return "stop", 0
+    return "inner", 0
+
+
+def _verify_structured_region(
+    start: str,
+    stop: str | None,
+    active_loop: _NestedLoopNode | None,
+    plan: _NestedLoopPlan,
+    blocks: dict[str, AssemblyBlock],
+    cfg: ControlFlowGraph,
+    reachable: set[str],
+    visited: set[str],
+    active_path: set[str],
+) -> bool:
+    cur = start
+    path = set(active_path)
+    while cur is not None and cur != stop:
+        if cur in path:
+            return False
+        child = plan.loops_by_header.get(cur)
+        if child is not None and (active_loop is None or child.header != active_loop.header):
+            # Walk child loop body starting at child.header
+            if not _verify_structured_region(
+                child.header, None, child, plan, blocks, cfg, reachable, visited, set()
+            ):
+                return False
+            cur = child.exit_join
+            continue
+        path.add(cur)
+        visited.add(cur)
+        term = blocks[cur].instructions[-1]
+        if term.opcode is Op.TRET:
+            return True
+        if term.opcode is Op.TJMP:
+            target = term.labels[0]
+            kind, _ = _classify_structured_target(target, stop, active_loop)
+            if kind in {"continue", "break", "stop"}:
+                return True
+            cur = target
+            continue
+        if term.opcode is Op.TBR3:
+            arms = term.labels
+            classified = [_classify_structured_target(t, stop, active_loop) for t in arms]
+            inner_targets = [t for (k, _), t in zip(classified, arms) if k == "inner"]
+            unique_inner = list(dict.fromkeys(inner_targets))
+            if not unique_inner:
+                return True
+            if len(unique_inner) == 1:
+                # Single continuing inner arm (e.g. while header or guard with early exit)
+                cur = unique_inner[0]
+                continue
+            pdom = _level_postdominators(unique_inner, stop, active_loop, plan, cfg, reachable)
+            common = set(pdom.get(unique_inner[0], set()))
+            for t in unique_inner[1:]:
+                common &= pdom.get(t, set())
+            common.discard(cur)
+            if not common:
+                return False
+            join = max(common, key=lambda n: len(pdom.get(n, set())))
+            for t in unique_inner:
+                if not _verify_structured_region(
+                    t, join, active_loop, plan, blocks, cfg, reachable, visited, path
+                ):
+                    return False
+            if join == stop:
+                return True
+            cur = join
+            continue
+        return False
+    return True
+
+
 def _plan_function(
     function: AssemblyFunction,
     memories: tuple[_MemoryStorage, ...],
     *,
     activation_arena_bytes: int,
     maximum_activation_frames: int,
+    allow_packed_slices: bool = False,
 ) -> _FunctionContext:
     cfg = _to_cfg(function)
     dominators = DominatorTree.build(cfg)
     reachable = cfg.reachable_nodes()
     loops = _natural_loops(cfg, dominators)
     loop_plan = _single_natural_loop_plan(function, cfg, dominators, loops)
+    nested_plan: _NestedLoopPlan | None = None
     if loop_plan is not None:
         lowering = "native-natural-loop"
+    elif len(loops) >= 2:
+        nested_plan = _plan_nested_loops(function, cfg, dominators, loops, reachable)
+        lowering = "nested-natural-loops" if nested_plan is not None else "dispatcher"
     elif not loops and _is_linear_cfg(function, cfg):
         lowering = "linear"
     elif not loops and _structured_return_tree(function, cfg):
@@ -1134,6 +1539,10 @@ def _plan_function(
 
     labels = {block.label: index for index, block in enumerate(function.blocks)}
     parameter_registers = {item.register for item in function.parameters}
+    promoted_memories = tuple(item.memory for item in memories if item.promoted)
+    safe_reg_reads, safe_mem_reads, regs_needing_flags, mems_needing_flags = _proven_initialized_reads(
+        function, cfg, reachable, promoted_memories
+    )
     local_types: list[int] = []
     registers: dict[int, int] = {}
     register_flags: dict[int, int] = {}
@@ -1149,21 +1558,22 @@ def _plan_function(
             i for i, item in enumerate(function.parameters) if item.register == parameter.register
         )
     for register in sorted(function.all_register_types):
-        register_flags[register] = index
-        local_types.append(_VAL_I32)
-        index += 1
+        if register in regs_needing_flags:
+            register_flags[register] = index
+            local_types.append(_VAL_I32)
+            index += 1
     memory_values: dict[int, int] = {}
     memory_flags: dict[int, int] = {}
     memory_storage = {item.memory.index: item for item in memories}
-    promoted_memories = tuple(item.memory for item in memories if item.promoted)
     for memory in promoted_memories:
         memory_values[memory.index] = index
         local_types.append(_VAL_I64)
         index += 1
     for memory in promoted_memories:
-        memory_flags[memory.index] = index
-        local_types.append(_VAL_I32)
-        index += 1
+        if memory.index in mems_needing_flags:
+            memory_flags[memory.index] = index
+            local_types.append(_VAL_I32)
+            index += 1
     pc_local = index
     local_types.append(_VAL_I32)
     index += 1
@@ -1178,6 +1588,19 @@ def _plan_function(
     index += 1
     frame_base_local = index
     local_types.append(_VAL_I32)
+    index += 1
+    fuel_local = index
+    local_types.append(_VAL_I64)
+    index += 1
+    fast_i32_base = index
+    fast_i64_base = index
+    if nested_plan is not None:
+        # 3 i32 locals (w_ptr, x_ptr, end_ptr) + 3 i64 locals (saved_fuel_cost, saved_acc, aux)
+        local_types.extend((_VAL_I32, _VAL_I32, _VAL_I32))
+        index += 3
+        fast_i64_base = index
+        local_types.extend((_VAL_I64, _VAL_I64, _VAL_I64))
+        index += 3
     frame_size = max(
         (
             item.initialization_offset + item.memory.length
@@ -1213,6 +1636,15 @@ def _plan_function(
         frame_size,
         activation_arena_bytes,
         maximum_activation_frames,
+        fuel_local,
+        fast_i32_base,
+        fast_i64_base,
+        nested_plan,
+        safe_reg_reads,
+        safe_mem_reads,
+        regs_needing_flags,
+        mems_needing_flags,
+        allow_packed_slices,
     )
 
 
@@ -1252,9 +1684,18 @@ class _FunctionEmitter:
         self.functions = functions
         self.code = _Code()
         self.blocks = {block.label: block for block in self.function.blocks}
+        self._cur_block_label: str = ""
+        self._cur_insn_index: int = -1
+        self._slice_targets: dict[int, Ty] = {
+            p.register: p.reference_target
+            for p in self.function.parameters
+            if p.type is Ty.REFERENCE and p.reference_is_slice and p.reference_target is not None
+        }
 
     def emit(self) -> bytes:
         self._enter_activation()
+        self.code.global_get(0)
+        self.code.local_set(self.ctx.fuel_local)
         for storage in self.ctx.memory_storage.values():
             if storage.promoted:
                 continue
@@ -1267,16 +1708,22 @@ class _FunctionEmitter:
                 self.code.u32(0)  # alignment
                 self.code.u32(0)  # offset
         for parameter in self.function.parameters:
-            self.code.op(0x41)
-            self.code.i32(1)
-            self.code.local_set(self.ctx.register_flags[parameter.register])
+            if parameter.register in self.ctx.register_flags:
+                self.code.op(0x41)
+                self.code.i32(1)
+                self.code.local_set(self.ctx.register_flags[parameter.register])
             self._validate_value(parameter.register, parameter.type)
-        for reference, length in _slice_pairs(self.function).items():
+        for reference, length in _slice_pairs(
+            self.function, allow_packed_slices=self.ctx.allow_packed_slices
+        ).items():
             self._validate_slice_parameter(reference, length)
 
         if self.ctx.lowering == "native-natural-loop":
             assert self.ctx.loop is not None
             self._emit_native_loop(self.ctx.loop)
+        elif self.ctx.lowering == "nested-natural-loops":
+            assert self.ctx.nested_loops is not None
+            self._emit_nested_loops(self.ctx.nested_loops)
         elif self.ctx.lowering == "structured-conditional":
             self._emit_return_tree(self.ctx.cfg.entry_name, set())
         elif self.ctx.lowering == "linear":
@@ -1333,37 +1780,106 @@ class _FunctionEmitter:
         self.code.op(0x6B)  # i32.sub
         self.code.global_set(3)
 
-    def _fuel(self) -> None:
-        self.code.global_get(0)
-        self.code.op(0x50)  # i64.eqz
+    def _flush_fuel(self) -> None:
+        self.code.local_get(self.ctx.fuel_local)
+        self.code.global_set(0)
+
+    def _emit_fuel_cost(self, cost: int) -> None:
+        if cost <= 0:
+            return
+        self.code.local_get(self.ctx.fuel_local)
+        if cost == 1:
+            self.code.op(0x50)  # i64.eqz
+        else:
+            self.code.op(0x42)
+            self.code.i64(cost)
+            self.code.op(0x54)  # i64.lt_u
 
         def exhausted() -> None:
+            self._flush_fuel()
             self.code.op(0x41)
             self.code.data.extend(_sleb(1))
             self.code.global_set(1)
             self.code.op(0x00)  # unreachable
 
         self.code.if_else(exhausted, lambda: None)
-        self.code.global_get(0)
+        self.code.local_get(self.ctx.fuel_local)
         self.code.op(0x42)
-        self.code.i64(1)
+        self.code.i64(cost)
         self.code.op(0x7D)  # i64.sub
-        self.code.global_set(0)
+        self.code.local_set(self.ctx.fuel_local)
+
+    def _emit_dynamic_fuel_cost(self) -> None:
+        """Consume an i64 fuel cost on top of the stack (stored via scratch_local)."""
+        self.code.local_set(self.ctx.scratch_local)
+        self.code.local_get(self.ctx.fuel_local)
+        self.code.local_get(self.ctx.scratch_local)
+        self.code.op(0x54)  # i64.lt_u
+
+        def exhausted() -> None:
+            self._flush_fuel()
+            self.code.op(0x41)
+            self.code.data.extend(_sleb(1))
+            self.code.global_set(1)
+            self.code.op(0x00)
+
+        self.code.if_else(exhausted, lambda: None)
+        self.code.local_get(self.ctx.fuel_local)
+        self.code.local_get(self.ctx.scratch_local)
+        self.code.op(0x7D)  # i64.sub
+        self.code.local_set(self.ctx.fuel_local)
+
+    def _fuel(self) -> None:
+        self._emit_fuel_cost(1)
+
+    def _emit_block_nonterminators(
+        self,
+        block: AssemblyBlock,
+        *,
+        include_terminator_fuel: bool = True,
+    ) -> None:
+        """Emit all non-terminators of ``block`` using segment-batched fuel checks."""
+        nonterms = block.instructions[:-1]
+        self._cur_block_label = block.label
+        start = 0
+        n = len(nonterms)
+        while start < n:
+            end = start
+            while end < n:
+                ins = nonterms[end]
+                if ins.opcode is Op.TCALL and ins.callee not in _BITWISE_INTRINSICS:
+                    end += 1
+                    break
+                end += 1
+            is_last_seg = end == n
+            seg_weight = (end - start) + (1 if (is_last_seg and include_terminator_fuel) else 0)
+            self._emit_fuel_cost(seg_weight)
+            for idx in range(start, end):
+                self._cur_insn_index = idx
+                self._emit_nonterminator(nonterms[idx], charge_fuel=False)
+            start = end
+        if n == 0 and include_terminator_fuel:
+            self._emit_fuel_cost(1)
+        self._cur_insn_index = len(block.instructions) - 1
 
     def _read_register(self, register: int) -> None:
-        flag = self.ctx.register_flags[register]
-        self.code.local_get(flag)
-        self.code.op(0x45)  # i32.eqz
-        self.code.if_else(lambda: self.code.op(0x00), lambda: None)
+        if (self._cur_block_label, self._cur_insn_index, register) not in self.ctx.safe_reg_reads:
+            flag = self.ctx.register_flags.get(register)
+            if flag is not None:
+                self.code.local_get(flag)
+                self.code.op(0x45)  # i32.eqz
+                self.code.if_else(lambda: self.code.op(0x00), lambda: None)
         self.code.local_get(self.ctx.registers[register])
 
     def _write_register(self, register: int, *, stack_value: bool = True) -> None:
         if stack_value:
             self.code.local_set(self.ctx.registers[register])
         self._validate_value(register, self.function.type_of(register))
-        self.code.op(0x41)
-        self.code.i32(1)
-        self.code.local_set(self.ctx.register_flags[register])
+        flag = self.ctx.register_flags.get(register)
+        if flag is not None:
+            self.code.op(0x41)
+            self.code.i32(1)
+            self.code.local_set(flag)
 
     def _validate_value(self, register: int, type_name: Ty | None) -> None:
         if type_name is None:
@@ -1401,16 +1917,18 @@ class _FunctionEmitter:
         self.code.if_else(lambda: self.code.op(0x00), lambda: None)
 
     def _trap_if(self) -> None:
-        """Consume an i32 condition and trap when it is non-zero."""
+        """Consume an i32 condition and trap when it is non-zero (flushing fuel on cold path)."""
 
-        self.code.if_else(lambda: self.code.op(0x00), lambda: None)
+        self.code.if_else(lambda: (self._flush_fuel(), self.code.op(0x00)), lambda: None)
 
     def _validate_slice_parameter(self, reference: int, length: int) -> None:
         """Check one host slice against the heap window before any access."""
 
         pointer_local = self.ctx.registers[reference]
         length_local = self.ctx.registers[length]
-        # 0 <= length <= 2**29 keeps length * 8 inside the 32-bit address space.
+        elem_bytes = _slice_element_bytes(self._slice_targets.get(reference))
+        shift = elem_bytes.bit_length() - 1
+        max_len = (1 << 32) // elem_bytes if elem_bytes < 8 else (1 << 29)
         self.code.local_get(length_local)
         self.code.op(0x42)
         self.code.i64(0)
@@ -1418,18 +1936,19 @@ class _FunctionEmitter:
         self._trap_if()
         self.code.local_get(length_local)
         self.code.op(0x42)
-        self.code.i64(1 << 29)
+        self.code.i64(max_len)
         self.code.op(0x55)  # i64.gt_s
         self._trap_if()
-        # Eight-byte aligned.
-        self.code.local_get(pointer_local)
-        self.code.op(0x42)
-        self.code.i64(7)
-        self.code.op(0x83)  # i64.and
-        self.code.op(0x42)
-        self.code.i64(0)
-        self.code.op(0x52)  # i64.ne
-        self._trap_if()
+        # Element-aligned.
+        if elem_bytes > 1:
+            self.code.local_get(pointer_local)
+            self.code.op(0x42)
+            self.code.i64(elem_bytes - 1)
+            self.code.op(0x83)  # i64.and
+            self.code.op(0x42)
+            self.code.i64(0)
+            self.code.op(0x52)  # i64.ne
+            self._trap_if()
         # Never inside the private activation arena or buffer ABI regions.
         self.code.local_get(pointer_local)
         self.code.global_get(_HEAP_BASE_GLOBAL)
@@ -1444,9 +1963,10 @@ class _FunctionEmitter:
         # The whole slice fits in the current linear memory.
         self.code.local_get(pointer_local)
         self.code.local_get(length_local)
-        self.code.op(0x42)
-        self.code.i64(3)
-        self.code.op(0x86)  # i64.shl
+        if shift > 0:
+            self.code.op(0x42)
+            self.code.i64(shift)
+            self.code.op(0x86)  # i64.shl
         self.code.op(0x7C)  # i64.add
         self.code.op(0x3F)  # memory.size
         self.code.u32(0)
@@ -1457,27 +1977,28 @@ class _FunctionEmitter:
         self.code.op(0x56)  # i64.gt_u
         self._trap_if()
 
-    def _emit_slice_address(self, reference: int, length: int, index: int) -> None:
-        """Push the i32 address of ``reference[index]`` after a bounds check."""
+    def _emit_slice_address(self, reference: int, length: int, index: int) -> Ty:
+        """Push the i32 address of ``reference[index]`` using a single unsigned bounds check."""
 
+        target = self._slice_targets.get(reference, Ty.I64)
+        elem_bytes = _slice_element_bytes(target)
+        shift = elem_bytes.bit_length() - 1
         self._read_register(index)
         self.code.local_set(self.ctx.scratch_local)
         self.code.local_get(self.ctx.scratch_local)
         self._read_register(length)
-        self.code.op(0x5A)  # i64.ge_s
-        self._trap_if()
-        self.code.local_get(self.ctx.scratch_local)
-        self.code.op(0x42)
-        self.code.i64(0)
-        self.code.op(0x53)  # i64.lt_s
+        # Since 0 <= length was validated at entry, index < 0 || index >= length <=> index >=_u length.
+        self.code.op(0x5A)  # i64.ge_u
         self._trap_if()
         self._read_register(reference)
         self.code.local_get(self.ctx.scratch_local)
-        self.code.op(0x42)
-        self.code.i64(3)
-        self.code.op(0x86)  # i64.shl
+        if shift > 0:
+            self.code.op(0x42)
+            self.code.i64(shift)
+            self.code.op(0x86)  # i64.shl
         self.code.op(0x7C)  # i64.add
         self.code.op(0xA7)  # i32.wrap_i64; validated against the heap window at entry
+        return target
 
     def _read_f64(self, register: int) -> None:
         self._read_register(register)
@@ -1515,8 +2036,14 @@ class _FunctionEmitter:
             )
         self._write_register(destination)
 
-    def _emit_nonterminator(self, instruction: AssemblyInstruction) -> None:
-        self._fuel()
+    def _emit_nonterminator(
+        self,
+        instruction: AssemblyInstruction,
+        *,
+        charge_fuel: bool = True,
+    ) -> None:
+        if charge_fuel:
+            self._fuel()
         op = instruction.opcode
         if op is Op.TCONST:
             destination = instruction.registers[0]
@@ -1594,17 +2121,33 @@ class _FunctionEmitter:
             self._write_register(destination)
         elif op is Op.TSLOAD:
             destination, reference, length, index = instruction.registers
-            self._emit_slice_address(reference, length, index)
-            self.code.op(0x29)  # i64.load: raw bits for i64 and f64 alike
-            self.code.u32(3)
+            target = self._emit_slice_address(reference, length, index)
+            if target is Ty.TRIT:
+                self.code.op(0x30)  # i64.load8_s
+                self.code.u32(0)
+            elif target is Ty.TRYTE:
+                self.code.op(0x32)  # i64.load16_s
+                self.code.u32(1)
+            else:
+                self.code.op(0x29)  # i64.load: raw bits for i64 and f64 alike
+                self.code.u32(3)
             self.code.u32(0)
             self._write_register(destination)
         elif op is Op.TSSTORE:
             reference, length, index, source = instruction.registers
-            self._emit_slice_address(reference, length, index)
+            target = self._emit_slice_address(reference, length, index)
             self._read_register(source)
-            self.code.op(0x37)  # i64.store
-            self.code.u32(3)
+            if target is Ty.TRIT:
+                self._validate_slot(self.ctx.registers[source], Ty.TRIT)
+                self.code.op(0x3C)  # i64.store8
+                self.code.u32(0)
+            elif target is Ty.TRYTE:
+                self._validate_slot(self.ctx.registers[source], Ty.TRYTE)
+                self.code.op(0x3E)  # i64.store16
+                self.code.u32(1)
+            else:
+                self.code.op(0x37)  # i64.store
+                self.code.u32(3)
             self.code.u32(0)
         elif op is Op.TMOV:
             source, destination = instruction.registers[1], instruction.registers[0]
@@ -1635,28 +2178,36 @@ class _FunctionEmitter:
             self._emit_checked_div(destination, left, right)
         elif op is Op.TCMP:
             destination, left, right = instruction.registers
+            # Branchless select(-1, select(1, 0, left > right), left < right)
+            self.code.op(0x42)
+            self.code.i64(-1)
+            self.code.op(0x42)
+            self.code.i64(1)
+            self.code.op(0x42)
+            self.code.i64(0)
+            self._read_register(left)
+            self._read_register(right)
+            self.code.op(0x55)  # i64.gt_s
+            self.code.op(0x1B)  # select
             self._read_register(left)
             self._read_register(right)
             self.code.op(0x53)  # i64.lt_s
-            self.code.if_else(
-                lambda: (self.code.op(0x42), self.code.i64(-1)),
-                lambda: self._emit_compare_positive(left, right),
-                result_type=_VAL_I64,
-            )
+            self.code.op(0x1B)  # select
             self._write_register(destination)
         elif op is Op.TREL:
             destination, left, right = instruction.registers
-            self._read_register(left)
-            self._read_register(right)
             compare_opcode = {0: 0x51, 1: 0x52, 2: 0x53, 3: 0x57, 4: 0x55, 5: 0x59}.get(instruction.immediate)
             if compare_opcode is None:
                 raise WasmUnsupportedOpcode(f"invalid TREL predicate {instruction.immediate!r}")
+            # Branchless select(-1, 0, cmp)
+            self.code.op(0x42)
+            self.code.i64(-1)
+            self.code.op(0x42)
+            self.code.i64(0)
+            self._read_register(left)
+            self._read_register(right)
             self.code.op(compare_opcode)
-            self.code.if_else(
-                lambda: (self.code.op(0x42), self.code.i64(-1)),
-                lambda: (self.code.op(0x42), self.code.i64(0)),
-                result_type=_VAL_I64,
-            )
+            self.code.op(0x1B)  # select
             self._write_register(destination)
         elif op is Op.TCALL:
             self._emit_call(instruction)
@@ -1723,14 +2274,35 @@ class _FunctionEmitter:
         self._read_register(right)
         self.code.op(0x7E)  # i64.mul
         self.code.local_set(self.ctx.scratch_local)
+        # Exact 32-bit signed-range fast path: if -2^31 <= left, right <= 2^31 - 1,
+        # |left * right| <= 2^62 < 2^63 - 1, so overflow is impossible without i64.div_s.
+        self._read_register(left)
+        self.code.op(0x42)
+        self.code.i64(0x80000000)
+        self.code.op(0x7C)  # i64.add
         self._read_register(right)
         self.code.op(0x42)
+        self.code.i64(0x80000000)
+        self.code.op(0x7C)  # i64.add
+        self.code.op(0x84)  # i64.or
+        self.code.op(0x42)
+        self.code.i64(32)
+        self.code.op(0x88)  # i64.shr_u
+        self.code.op(0x42)
         self.code.i64(0)
-        self.code.op(0x52)  # i64.ne
-        self.code.if_else(
-            lambda: self._emit_mul_overflow_check(left, right),
-            lambda: None,
-        )
+        self.code.op(0x52)  # i64.ne (slow path only when outside 32-bit signed range)
+
+        def slow_check() -> None:
+            self._read_register(right)
+            self.code.op(0x42)
+            self.code.i64(0)
+            self.code.op(0x52)  # i64.ne
+            self.code.if_else(
+                lambda: self._emit_mul_overflow_check(left, right),
+                lambda: None,
+            )
+
+        self.code.if_else(slow_check, lambda: None)
         self.code.local_get(self.ctx.scratch_local)
         self._write_register(destination)
 
@@ -1755,6 +2327,46 @@ class _FunctionEmitter:
 
     def _emit_call(self, instruction: AssemblyInstruction) -> None:
         callee = instruction.callee
+        if callee in _BITWISE_INTRINSICS:
+            dests = instruction.result_registers
+            args = instruction.argument_registers
+            if callee == "i64_and":
+                self._read_register(args[0])
+                self._read_register(args[1])
+                self.code.op(0x83)  # i64.and
+            elif callee == "i64_or":
+                self._read_register(args[0])
+                self._read_register(args[1])
+                self.code.op(0x84)  # i64.or
+            elif callee == "i64_xor":
+                self._read_register(args[0])
+                self._read_register(args[1])
+                self.code.op(0x85)  # i64.xor
+            elif callee == "i64_not":
+                self._read_register(args[0])
+                self.code.op(0x42)
+                self.code.i64(-1)
+                self.code.op(0x85)  # i64.xor
+            elif callee == "i64_ctz":
+                self._read_register(args[0])
+                self.code.op(0x7A)  # i64.ctz
+            elif callee in {"i64_shl", "i64_shr"}:
+                # S3 defines shift < 0 or shift >= 64 -> 0; select(0, val <<|>> shift, shift >=_u 64).
+                self.code.op(0x42)
+                self.code.i64(0)
+                self._read_register(args[0])
+                self._read_register(args[1])
+                self.code.op(0x86 if callee == "i64_shl" else 0x88)  # i64.shl / i64.shr_u
+                self._read_register(args[1])
+                self.code.op(0x42)
+                self.code.i64(64)
+                self.code.op(0x5A)  # i64.ge_u
+                self.code.op(0x1B)  # select
+            if dests:
+                self._write_register(dests[0])
+            else:
+                self.code.op(0x1A)
+            return
         if callee is None or callee not in self.function_indices:
             raise WasmUnsupportedOpcode(f"unsupported call target {callee!r}")
         callee_function = self.functions[callee]
@@ -1777,8 +2389,12 @@ class _FunctionEmitter:
                 raise WasmUnsupportedType(
                     f"TCALL argument r{register} does not match '{callee}' parameter type"
                 )
-        callee_pairs = _slice_pairs(callee_function)
-        caller_pairs = _slice_pairs(self.function)
+        callee_pairs = _slice_pairs(
+            callee_function, allow_packed_slices=self.ctx.allow_packed_slices
+        )
+        caller_pairs = _slice_pairs(
+            self.function, allow_packed_slices=self.ctx.allow_packed_slices
+        )
         caller_parameters = {item.register: item for item in self.function.parameters}
         for position, parameter in enumerate(callee_function.parameters):
             if parameter.register not in callee_pairs:
@@ -1805,8 +2421,11 @@ class _FunctionEmitter:
                     )
         for argument in instruction.argument_registers:
             self._read_register(argument)
+        self._flush_fuel()
         self.code.op(0x10)
         self.code.u32(self.function_indices[callee])
+        self.code.global_get(0)
+        self.code.local_set(self.ctx.fuel_local)
         if not destinations:
             for _ in callee_function.result_types:
                 self.code.op(0x1A)  # drop each value in the discarded result group
@@ -1825,10 +2444,12 @@ class _FunctionEmitter:
             if storage.promoted:
                 self._read_register(index_register)
                 self.code.op(0x1A)  # the validated static index is zero
-                flag = self.ctx.memory_flags[instruction.memory]
-                self.code.local_get(flag)
-                self.code.op(0x45)
-                self.code.if_else(lambda: self.code.op(0x00), lambda: None)
+                if (self._cur_block_label, self._cur_insn_index, instruction.memory) not in self.ctx.safe_mem_reads:
+                    flag = self.ctx.memory_flags.get(instruction.memory)
+                    if flag is not None:
+                        self.code.local_get(flag)
+                        self.code.op(0x45)
+                        self.code.if_else(lambda: self.code.op(0x00), lambda: None)
                 self.code.local_get(self.ctx.memory_values[instruction.memory])
                 self._write_register(destination)
                 return
@@ -1868,9 +2489,11 @@ class _FunctionEmitter:
                 self.code.if_else(lambda: self.code.op(0x00), lambda: None)
             self.code.local_get(self.ctx.registers[source_register])
             self.code.local_set(self.ctx.memory_values[instruction.memory])
-            self.code.op(0x41)
-            self.code.i32(1)
-            self.code.local_set(self.ctx.memory_flags[instruction.memory])
+            mflag = self.ctx.memory_flags.get(instruction.memory)
+            if mflag is not None:
+                self.code.op(0x41)
+                self.code.i32(1)
+                self.code.local_set(mflag)
             return
 
         self.code.local_set(self.ctx.scratch_local)
@@ -1946,9 +2569,12 @@ class _FunctionEmitter:
         self.code.i32(offset)
         self.code.op(0x6A)  # i32.add
 
-    def _emit_terminator(self, block: AssemblyBlock) -> None:
+    def _emit_terminator(self, block: AssemblyBlock, *, charge_fuel: bool = True) -> None:
+        self._cur_block_label = block.label
+        self._cur_insn_index = len(block.instructions) - 1
         instruction = block.instructions[-1]
-        self._fuel()
+        if charge_fuel:
+            self._fuel()
         if instruction.opcode is Op.TRET:
             self._emit_return_group(instruction)
         elif instruction.opcode is Op.TJMP:
@@ -1976,6 +2602,7 @@ class _FunctionEmitter:
                     f"TRET register r{register} has an incompatible result type"
                 )
             self._read_register(register)
+        self._flush_fuel()
         self._leave_activation()
         self.code.op(0x0F)
 
@@ -2014,13 +2641,11 @@ class _FunctionEmitter:
                 raise WasmUnsupportedControlFlow("linear lowering encountered a cycle")
             visited.add(current)
             block = self.blocks[current]
-            for instruction in block.instructions[:-1]:
-                self._emit_nonterminator(instruction)
+            self._emit_block_nonterminators(block, include_terminator_fuel=True)
             term = block.instructions[-1]
             if term.opcode is Op.TRET:
-                self._emit_terminator(block)
+                self._emit_terminator(block, charge_fuel=False)
                 return
-            self._fuel()
             current = term.labels[0]
 
     def _emit_return_tree(self, label: str, visited: set[str]) -> None:
@@ -2028,16 +2653,13 @@ class _FunctionEmitter:
             raise WasmUnsupportedControlFlow("structured branch tree contains a shared block")
         visited.add(label)
         block = self.blocks[label]
-        for instruction in block.instructions[:-1]:
-            self._emit_nonterminator(instruction)
+        self._emit_block_nonterminators(block, include_terminator_fuel=True)
         term = block.instructions[-1]
         if term.opcode is Op.TRET:
-            self._emit_terminator(block)
+            self._emit_terminator(block, charge_fuel=False)
         elif term.opcode is Op.TJMP:
-            self._fuel()
             self._emit_return_tree(term.labels[0], visited)
         elif term.opcode is Op.TBR3:
-            self._fuel()
             neg, zero, pos = term.labels
             self._emit_if3(
                 term.registers[0],
@@ -2058,24 +2680,20 @@ class _FunctionEmitter:
                 raise WasmUnsupportedControlFlow("native loop has no unique linear preheader")
             prefix_seen.add(current)
             block = self.blocks[current]
-            for instruction in block.instructions[:-1]:
-                self._emit_nonterminator(instruction)
+            self._emit_block_nonterminators(block, include_terminator_fuel=True)
             terminator = block.instructions[-1]
             if terminator.opcode is not Op.TJMP or len(terminator.labels) != 1:
                 raise WasmUnsupportedControlFlow("native loop preheader is not linear")
-            self._fuel()
             current = terminator.labels[0]
 
         def emit_loop_contents() -> None:
             def emit_body() -> None:
                 self._emit_condition_path(plan.header, plan.test_block, plan, set())
                 test_block = self.blocks[plan.test_block]
-                for instruction in test_block.instructions[:-1]:
-                    self._emit_nonterminator(instruction)
+                self._emit_block_nonterminators(test_block, include_terminator_fuel=True)
                 test_term = test_block.instructions[-1]
                 if test_term.opcode is not Op.TBR3:
                     raise WasmUnsupportedControlFlow("native loop test does not end in TBR3")
-                self._fuel()
                 routes = {target: (join, cost) for target, join, cost in plan.exit_routes}
                 labels = test_term.labels
 
@@ -2097,20 +2715,33 @@ class _FunctionEmitter:
                         self.code.branch("$loop_exit")
                     return route
 
-                self._emit_if3(
-                    test_term.registers[0],
-                    route_target(labels[0]),
-                    route_target(labels[1]),
-                    route_target(labels[2]),
-                )
+                # Collapse identical zero/positive exit routes into a single branch.
+                r1 = routes.get(labels[1])
+                r2 = routes.get(labels[2])
+                if (
+                    labels[0] == plan.body_entry
+                    and r1 is not None
+                    and r2 is not None
+                    and (r1[0] != labels[1]) == (r2[0] != labels[2])
+                ):
+                    self._read_register(test_term.registers[0])
+                    self.code.op(0x42)
+                    self.code.i64(0)
+                    self.code.op(0x53)  # i64.lt_s
+                    self.code.if_else(route_target(labels[0]), route_target(labels[1]))
+                else:
+                    self._emit_if3(
+                        test_term.registers[0],
+                        route_target(labels[0]),
+                        route_target(labels[1]),
+                        route_target(labels[2]),
+                    )
 
             def emit_body_after_test() -> None:
                 self.code.block("block", "$loop_body", emit_body)
                 for name in plan.body_blocks:
                     block = self.blocks[name]
-                    for instruction in block.instructions[:-1]:
-                        self._emit_nonterminator(instruction)
-                    self._fuel()  # the body's TJMP to the natural-loop header
+                    self._emit_block_nonterminators(block, include_terminator_fuel=True)
                 self.code.branch("$loop_header")
 
             self.code.block("block", "$loop_exit", lambda: self.code.block("loop", "$loop_header", emit_body_after_test))
@@ -2122,6 +2753,1170 @@ class _FunctionEmitter:
         if plan.exit_join not in suffix_reachable:
             raise WasmUnsupportedControlFlow("native loop continuation is unreachable")
         self._emit_dispatcher(suffix_reachable, plan.exit_join)
+
+    def _emit_nested_loops(self, plan: _NestedLoopPlan) -> None:
+        self._emit_structured_region(self.ctx.cfg.entry_name, None, None, plan)
+
+    def _emit_structured_region(
+        self,
+        start: str,
+        stop: str | None,
+        active_loop: _NestedLoopNode | None,
+        plan: _NestedLoopPlan,
+    ) -> None:
+        cur: str | None = start
+        while cur is not None and cur != stop:
+            child = plan.loops_by_header.get(cur)
+            if child is not None and (active_loop is None or child.header != active_loop.header):
+                exit_lbl = f"$nexit:{child.header}"
+                hdr_lbl = f"$nhdr:{child.header}"
+                fast_spec = self._match_fast_wasm_dot_loop(child, plan)
+                if fast_spec is not None:
+                    self.code.block(
+                        "block",
+                        exit_lbl,
+                        lambda c=child, hl=hdr_lbl, el=exit_lbl, fs=fast_spec: (
+                            self._emit_fast_wasm_dot_loop(fs, el),
+                            self.code.block(
+                                "loop",
+                                hl,
+                                lambda: self._emit_structured_region(c.header, None, c, plan),
+                            ),
+                        ),
+                    )
+                else:
+                    self.code.block(
+                        "block",
+                        exit_lbl,
+                        lambda c=child, hl=hdr_lbl: self.code.block(
+                            "loop",
+                            hl,
+                            lambda: self._emit_structured_region(c.header, None, c, plan),
+                        ),
+                    )
+                cur = child.exit_join
+                continue
+
+            block = self.blocks[cur]
+            self._emit_block_nonterminators(block, include_terminator_fuel=True)
+            term = block.instructions[-1]
+            if term.opcode is Op.TRET:
+                self._emit_terminator(block, charge_fuel=False)
+                return
+            if term.opcode is Op.TJMP:
+                target = term.labels[0]
+                kind, cost = _classify_structured_target(target, stop, active_loop)
+                if kind == "continue":
+                    assert active_loop is not None
+                    self.code.branch(f"$nhdr:{active_loop.header}")
+                    return
+                if kind == "break":
+                    assert active_loop is not None
+                    if cost:
+                        self._emit_fuel_cost(cost)
+                    self.code.branch(f"$nexit:{active_loop.header}")
+                    return
+                if kind == "stop":
+                    return
+                cur = target
+                continue
+            if term.opcode is Op.TBR3:
+                arms = term.labels
+                reg = term.registers[0]
+                classified = [_classify_structured_target(t, stop, active_loop) for t in arms]
+                inner_targets = [t for (k, _), t in zip(classified, arms) if k == "inner"]
+                unique_inner = list(dict.fromkeys(inner_targets))
+
+                def _emit_non_inner(kind: str, cost: int) -> None:
+                    if kind == "continue":
+                        assert active_loop is not None
+                        self.code.branch(f"$nhdr:{active_loop.header}")
+                    elif kind == "break":
+                        assert active_loop is not None
+                        if cost:
+                            self._emit_fuel_cost(cost)
+                        self.code.branch(f"$nexit:{active_loop.header}")
+
+                # Fast-path for canonical while header: neg -> body, zero & pos -> same loop exit!
+                if (
+                    classified[0][0] == "inner"
+                    and classified[1][0] == "break"
+                    and classified[2][0] == "break"
+                    and classified[1][1] == classified[2][1]
+                ):
+                    assert active_loop is not None
+                    # Check if block just computed TREL(reg, lhs, rhs, pred) with integer operands
+                    # so we can branch directly on the comparison instead of materializing -1/0.
+                    self._read_register(reg)
+                    self.code.op(0x42)
+                    self.code.i64(0)
+                    self.code.op(0x59)  # i64.ge_s (>= 0 means condition false -> exit loop)
+                    if classified[1][1]:
+                        self.code.if_else(
+                            lambda c=classified[1][1], h=active_loop.header: (
+                                self._emit_fuel_cost(c),
+                                self.code.branch(f"$nexit:{h}"),
+                            ),
+                            lambda: None,
+                        )
+                    else:
+                        self.code.branch_if(f"$nexit:{active_loop.header}")
+                    cur = arms[0]
+                    continue
+
+                if not unique_inner:
+                    if classified[1] == classified[2]:
+                        self._read_register(reg)
+                        self.code.op(0x42)
+                        self.code.i64(0)
+                        self.code.op(0x53)
+                        self.code.if_else(
+                            lambda k=classified[0][0], c=classified[0][1]: _emit_non_inner(k, c),
+                            lambda k=classified[1][0], c=classified[1][1]: _emit_non_inner(k, c),
+                        )
+                    else:
+                        self._emit_if3(
+                            reg,
+                            lambda k=classified[0][0], c=classified[0][1]: _emit_non_inner(k, c),
+                            lambda k=classified[1][0], c=classified[1][1]: _emit_non_inner(k, c),
+                            lambda k=classified[2][0], c=classified[2][1]: _emit_non_inner(k, c),
+                        )
+                    return
+
+                if len(unique_inner) == 1:
+                    inner_t = unique_inner[0]
+
+                    def _arm_single(idx: int) -> Callable[[], None]:
+                        k, c = classified[idx]
+                        if k == "inner":
+                            return lambda: None
+                        return lambda: _emit_non_inner(k, c)
+
+                    if classified[1] == classified[2]:
+                        self._read_register(reg)
+                        self.code.op(0x42)
+                        self.code.i64(0)
+                        self.code.op(0x53)
+                        self.code.if_else(_arm_single(0), _arm_single(1))
+                    else:
+                        self._emit_if3(reg, _arm_single(0), _arm_single(1), _arm_single(2))
+                    cur = inner_t
+                    continue
+
+                # Multiple inner arms (e.g., if/else or 3-way match diamond): find convergence join.
+                pdom = _level_postdominators(
+                    unique_inner, stop, active_loop, plan, self.ctx.cfg, self.ctx.reachable
+                )
+                common = set(pdom.get(unique_inner[0], set()))
+                for t in unique_inner[1:]:
+                    common &= pdom.get(t, set())
+                common.discard(cur)
+                if not common:
+                    raise WasmUnsupportedControlFlow(
+                        f"structured TBR3 in '{cur}' has no verified convergence point"
+                    )
+                join = max(common, key=lambda n: len(pdom.get(n, set())))
+
+                if (
+                    all(k == "inner" for k, _ in classified)
+                    and len(set(arms)) == 3
+                    and self._try_emit_branchless_ternary_diamond(reg, arms, join)
+                ):
+                    if join == stop:
+                        return
+                    cur = join
+                    continue
+
+                def _arm_diamond(idx: int) -> Callable[[], None]:
+                    k, c = classified[idx]
+                    t = arms[idx]
+                    if k == "inner":
+                        return lambda tgt=t, jn=join: self._emit_structured_region(
+                            tgt, jn, active_loop, plan
+                        )
+                    return lambda kk=k, cc=c: _emit_non_inner(kk, cc)
+
+                if classified[1] == classified[2] and arms[1] == arms[2]:
+                    self._read_register(reg)
+                    self.code.op(0x42)
+                    self.code.i64(0)
+                    self.code.op(0x53)
+                    self.code.if_else(_arm_diamond(0), _arm_diamond(1))
+                else:
+                    self._emit_if3(reg, _arm_diamond(0), _arm_diamond(1), _arm_diamond(2))
+                if join == stop:
+                    return
+                cur = join
+                continue
+            raise WasmUnsupportedControlFlow(f"unsupported terminator in '{cur}'")
+
+    def _try_emit_branchless_ternary_diamond(
+        self,
+        cmp_reg: int,
+        arms: tuple[str, ...],
+        join: str,
+    ) -> bool:
+        """Lower 3-way ternary acc -=/+ x[j] diamond to branchless Wasm `select`."""
+        neg_blk = self.blocks[arms[0]]
+        zero_blk = self.blocks[arms[1]]
+        pos_blk = self.blocks[arms[2]]
+        for blk in (neg_blk, zero_blk, pos_blk):
+            if not blk.instructions or blk.instructions[-1].opcode is not Op.TJMP or blk.instructions[-1].labels[0] != join:
+                return False
+        if len(neg_blk.instructions) != len(pos_blk.instructions):
+            return False
+
+        def _parse_acc_arm(blk: AssemblyBlock, expected_op: Op):
+            insns = blk.instructions[:-1]
+            # Allowed: TCONST(0), TLOAD(m_acc), TLOAD(m_j), TSLOAD(x), optional TCVT(->i64),
+            # TNDIFF/TADD(acc, x), TSTORE(m_acc)
+            tload_mems: dict[int, int] = {}
+            tcvt_src: dict[int, int] = {}
+            x_load: AssemblyInstruction | None = None
+            arith: AssemblyInstruction | None = None
+            acc_store: AssemblyInstruction | None = None
+            for ins in insns:
+                op = ins.opcode
+                if op is Op.TCONST:
+                    continue
+                if op is Op.TLOAD and ins.memory is not None:
+                    tload_mems[ins.registers[0]] = ins.memory
+                elif op is Op.TSLOAD:
+                    if x_load is not None:
+                        return None
+                    x_load = ins
+                elif op is Op.TCVT and self.function.type_of(ins.registers[0]) is Ty.I64:
+                    tcvt_src[ins.registers[0]] = ins.registers[1]
+                elif op is expected_op:
+                    if arith is not None:
+                        return None
+                    arith = ins
+                elif op is Op.TSTORE and ins.memory is not None:
+                    if acc_store is not None:
+                        return None
+                    acc_store = ins
+                else:
+                    return None
+            if x_load is None or arith is None or acc_store is None:
+                return None
+            m_acc = acc_store.memory
+            if m_acc not in self.ctx.memory_values or m_acc in self.ctx.memory_flags:
+                return None
+            if acc_store.registers[1] != arith.registers[0]:
+                return None
+            if tload_mems.get(arith.registers[1]) != m_acc:
+                return None
+            x_op = tcvt_src.get(arith.registers[2], arith.registers[2])
+            if x_op != x_load.registers[0]:
+                return None
+            x_ref, x_len, j_reg = x_load.registers[1], x_load.registers[2], x_load.registers[3]
+            m_j = tload_mems.get(j_reg)
+            if m_j is None or m_j not in self.ctx.memory_values or m_j in self.ctx.memory_flags:
+                return None
+            # Ensure no written register is read outside this arm (temp registers only)
+            return m_acc, m_j, x_ref, x_len
+
+        neg_info = _parse_acc_arm(neg_blk, Op.TNDIFF)
+        pos_info = _parse_acc_arm(pos_blk, Op.TADD)
+        if neg_info is None or pos_info is None or neg_info != pos_info:
+            return False
+        m_acc, m_j, x_ref, x_len = neg_info
+
+        # Verify neutral arm only preserves m_acc (empty or TLOAD m_acc + TSTORE m_acc)
+        zero_insns = zero_blk.instructions[:-1]
+        z_loads: dict[int, int] = {}
+        for ins in zero_insns:
+            if ins.opcode is Op.TCONST:
+                continue
+            if ins.opcode is Op.TLOAD and ins.memory == m_acc:
+                z_loads[ins.registers[0]] = m_acc
+            elif ins.opcode is Op.TSTORE and ins.memory == m_acc and z_loads.get(ins.registers[1]) == m_acc:
+                continue
+            else:
+                return False
+
+        # Verify no temporary registers defined in neg/zero/pos are read outside those 3 blocks
+        arm_labels = set(arms)
+        arm_defs: set[int] = set()
+        for blk in (neg_blk, zero_blk, pos_blk):
+            for ins in blk.instructions[:-1]:
+                _, writes = _insn_read_write_regs(ins)
+                arm_defs.update(writes)
+        for blk in self.function.blocks:
+            if blk.label in arm_labels:
+                continue
+            for ins in blk.instructions:
+                reads, _ = _insn_read_write_regs(ins)
+                if arm_defs.intersection(reads):
+                    return False
+
+        # Emit exact dynamic fuel cost: select(w_arm, w_zero, cmp != 0)
+        w_arm = len(neg_blk.instructions)
+        w_zero = len(zero_blk.instructions)
+        if w_arm == w_zero:
+            self._emit_fuel_cost(w_arm)
+        else:
+            self.code.op(0x42)
+            self.code.i64(w_arm)
+            self.code.op(0x42)
+            self.code.i64(w_zero)
+            self.code.local_get(self.ctx.registers[cmp_reg])
+            self.code.op(0x42)
+            self.code.i64(0)
+            self.code.op(0x52)  # i64.ne
+            self.code.op(0x1B)  # select
+            self._emit_dynamic_fuel_cost()
+
+        acc_loc = self.ctx.memory_values[m_acc]
+        j_loc = self.ctx.memory_values[m_j]
+        ref_loc = self.ctx.registers[x_ref]
+        len_loc = self.ctx.registers[x_len]
+        cmp_loc = self.ctx.registers[cmp_reg]
+        x_val_loc = self.ctx.memory_value_local
+        delta_loc = self.ctx.scratch_local
+        target = self._slice_targets.get(x_ref, Ty.I64)
+        elem_bytes = _slice_element_bytes(target)
+        shift = elem_bytes.bit_length() - 1
+
+        def _fast_in_bounds() -> None:
+            # Load x[j] -> x_val_loc
+            self.code.local_get(ref_loc)
+            self.code.local_get(j_loc)
+            if shift > 0:
+                self.code.op(0x42)
+                self.code.i64(shift)
+                self.code.op(0x86)  # i64.shl
+            self.code.op(0x7C)  # i64.add
+            self.code.op(0xA7)  # i32.wrap_i64
+            if target is Ty.TRIT:
+                self.code.op(0x30)  # i64.load8_s
+                self.code.u32(0)
+            elif target is Ty.TRYTE:
+                self.code.op(0x32)  # i64.load16_s
+                self.code.u32(1)
+            else:
+                self.code.op(0x29)  # i64.load
+                self.code.u32(3)
+            self.code.u32(0)
+            self.code.local_set(x_val_loc)
+
+            def _exact_int64_min_path() -> None:
+                # Rare edge case x_val == INT64_MIN: handle cmp < 0 (sub) and cmp > 0 (add) exactly
+                self.code.local_get(cmp_loc)
+                self.code.op(0x42)
+                self.code.i64(0)
+                self.code.op(0x53)  # i64.lt_s
+                def _sub_min() -> None:
+                    # acc - INT64_MIN overflows iff acc >= 0
+                    self.code.local_get(acc_loc)
+                    self.code.op(0x42)
+                    self.code.i64(0)
+                    self.code.op(0x59)  # i64.ge_s
+                    self._trap_if()
+                    self.code.local_get(acc_loc)
+                    self.code.local_get(x_val_loc)
+                    self.code.op(0x7D)  # i64.sub
+                    self.code.local_set(acc_loc)
+                def _pos_min() -> None:
+                    self.code.local_get(cmp_loc)
+                    self.code.op(0x42)
+                    self.code.i64(0)
+                    self.code.op(0x55)  # i64.gt_s
+                    def _add_min() -> None:
+                        # acc + INT64_MIN overflows iff acc < 0
+                        self.code.local_get(acc_loc)
+                        self.code.op(0x42)
+                        self.code.i64(0)
+                        self.code.op(0x53)
+                        self._trap_if()
+                        self.code.local_get(acc_loc)
+                        self.code.local_get(x_val_loc)
+                        self.code.op(0x7C)
+                        self.code.local_set(acc_loc)
+                    self.code.if_else(_add_min, lambda: None)
+                self.code.if_else(_sub_min, _pos_min)
+
+            def _branchless_normal_path() -> None:
+                # delta = select(+x, select(-x, 0, cmp < 0), cmp > 0)
+                self.code.local_get(x_val_loc)
+                self.code.op(0x42)
+                self.code.i64(0)
+                self.code.local_get(x_val_loc)
+                self.code.op(0x7D)  # 0 - x
+                self.code.op(0x42)
+                self.code.i64(0)
+                self.code.local_get(cmp_loc)
+                self.code.op(0x42)
+                self.code.i64(0)
+                self.code.op(0x53)  # cmp < 0
+                self.code.op(0x1B)  # select(-x, 0, cmp < 0)
+                self.code.local_get(cmp_loc)
+                self.code.op(0x42)
+                self.code.i64(0)
+                self.code.op(0x55)  # cmp > 0
+                self.code.op(0x1B)  # select(+x, ..., cmp > 0)
+                self.code.local_set(delta_loc)
+                # Checked acc = acc + delta
+                self.code.local_get(acc_loc)
+                self.code.local_get(delta_loc)
+                self.code.op(0x7C)  # new_acc
+                self.code.local_set(x_val_loc)  # reuse x_val_loc for new_acc
+                # Overflow check: ((acc ^ new_acc) & (delta ^ new_acc)) < 0
+                self.code.local_get(acc_loc)
+                self.code.local_get(x_val_loc)
+                self.code.op(0x85)
+                self.code.local_get(delta_loc)
+                self.code.local_get(x_val_loc)
+                self.code.op(0x85)
+                self.code.op(0x83)
+                self.code.op(0x42)
+                self.code.i64(0)
+                self.code.op(0x53)
+                self._trap_if()
+                self.code.local_get(x_val_loc)
+                self.code.local_set(acc_loc)
+
+            if target is Ty.I64:
+                self.code.local_get(x_val_loc)
+                self.code.op(0x42)
+                self.code.i64(-(1 << 63))
+                self.code.op(0x51)  # i64.eq
+                self.code.if_else(_exact_int64_min_path, _branchless_normal_path)
+            else:
+                _branchless_normal_path()
+
+        def _oob_slow_path() -> None:
+            # Only traps if cmp != 0 (matching original semantics where neutral arm doesn't read x[j]).
+            self.code.local_get(cmp_loc)
+            self.code.op(0x42)
+            self.code.i64(0)
+            self.code.op(0x52)  # i64.ne
+            self._trap_if()
+
+        self.code.local_get(j_loc)
+        self.code.local_get(len_loc)
+        self.code.op(0x54)  # i64.lt_u
+        self.code.if_else(_fast_in_bounds, _oob_slow_path)
+        return True
+
+    def _match_fast_wasm_dot_loop(
+        self,
+        child: _NestedLoopNode,
+        plan: _NestedLoopPlan,
+    ) -> dict[str, object] | None:
+        """Recognize an innermost slice dot-product or 3-way ternary match loop for hoisted Wasm emission."""
+        # Must be a leaf loop (no nested child loops inside child.members)
+        if any(h != child.header and h in child.members for h in plan.loops_by_header):
+            return None
+        hdr = self.blocks[child.header]
+        if not hdr.instructions or hdr.instructions[-1].opcode is not Op.TBR3:
+            return None
+        hdr_br = hdr.instructions[-1]
+        body_lbl = hdr_br.labels[0]
+        if body_lbl not in child.members:
+            return None
+        exit1 = _classify_structured_target(hdr_br.labels[1], None, child)
+        exit2 = _classify_structured_target(hdr_br.labels[2], None, child)
+        if exit1[0] != "break" or exit2[0] != "break" or exit1[1] != exit2[1]:
+            return None
+        exit_tramp_cost = exit1[1]
+
+        # Parse header: TLOAD(m_j) < bound_reg (via TREL pred=2)
+        hdr_loads: dict[int, int] = {}
+        trel: AssemblyInstruction | None = None
+        for ins in hdr.instructions[:-1]:
+            if ins.opcode is Op.TLOAD and ins.memory is not None:
+                hdr_loads[ins.registers[0]] = ins.memory
+            elif ins.opcode is Op.TREL and ins.registers[0] == hdr_br.registers[0] and ins.immediate == 2:
+                trel = ins
+        if trel is None or len(trel.registers) != 3:
+            return None
+        j_r, bound_reg = trel.registers[1], trel.registers[2]
+        m_j = hdr_loads.get(j_r)
+        if m_j is None or m_j not in self.ctx.memory_values or m_j in self.ctx.memory_flags:
+            return None
+        if bound_reg not in self.ctx.registers or bound_reg in self.ctx.register_flags:
+            return None
+        # bound_reg must not be written inside the loop
+        for lbl in child.members:
+            for ins in self.blocks[lbl].instructions:
+                _, writes = _insn_read_write_regs(ins)
+                if bound_reg in writes:
+                    return None
+
+        # Verify no temporary registers defined inside child.members escape outside
+        loop_defs: set[int] = set()
+        for lbl in child.members:
+            for ins in self.blocks[lbl].instructions:
+                _, writes = _insn_read_write_regs(ins)
+                loop_defs.update(writes)
+        for blk in self.function.blocks:
+            if blk.label in child.members:
+                continue
+            for ins in blk.instructions:
+                reads, _ = _insn_read_write_regs(ins)
+                if loop_defs.intersection(reads):
+                    return None
+
+        # Helper to verify `m_j = m_j + 1` in a block
+        def _has_j_inc_by_1(blk: AssemblyBlock) -> bool:
+            consts: dict[int, int] = {}
+            loads: dict[int, int] = {}
+            inc_reg: int | None = None
+            stored = False
+            for ins in blk.instructions[:-1]:
+                if ins.opcode is Op.TCONST and isinstance(ins.immediate, int):
+                    consts[ins.registers[0]] = ins.immediate
+                elif ins.opcode is Op.TLOAD and ins.memory == m_j:
+                    loads[ins.registers[0]] = m_j
+                elif ins.opcode is Op.TADD and len(ins.registers) == 3:
+                    d, a, b = ins.registers
+                    if (a in loads and consts.get(b) == 1) or (b in loads and consts.get(a) == 1):
+                        inc_reg = d
+                elif ins.opcode is Op.TSTORE and ins.memory == m_j and ins.registers[1] == inc_reg:
+                    stored = True
+            return stored
+
+        # Case 1: 2-block mul loop (header + body)
+        if len(child.members) == 2:
+            body = self.blocks[body_lbl]
+            if body.instructions[-1].opcode is not Op.TJMP or body.instructions[-1].labels[0] != child.header:
+                return None
+            if not _has_j_inc_by_1(body):
+                return None
+            # Parse body: base + j, TSLOAD w, TSLOAD x, optional TCVT, TMUL, TADD m_acc, TSTORE m_acc
+            b_loads: dict[int, int] = {}
+            b_tadd: dict[int, tuple[int, int]] = {}
+            b_tcvt: dict[int, int] = {}
+            tsloads: list[AssemblyInstruction] = []
+            tmul: AssemblyInstruction | None = None
+            acc_add: AssemblyInstruction | None = None
+            acc_store: AssemblyInstruction | None = None
+            for ins in body.instructions[:-1]:
+                op = ins.opcode
+                if op is Op.TCONST:
+                    continue
+                if op is Op.TLOAD and ins.memory is not None:
+                    b_loads[ins.registers[0]] = ins.memory
+                elif op is Op.TADD and len(ins.registers) == 3:
+                    b_tadd[ins.registers[0]] = (ins.registers[1], ins.registers[2])
+                    if tmul is not None and tmul.registers[0] in ins.registers[1:]:
+                        acc_add = ins
+                elif op is Op.TSLOAD:
+                    tsloads.append(ins)
+                elif op is Op.TCVT and self.function.type_of(ins.registers[0]) is Ty.I64:
+                    b_tcvt[ins.registers[0]] = ins.registers[1]
+                elif op is Op.TMUL:
+                    if tmul is not None:
+                        return None
+                    tmul = ins
+                elif op is Op.TSTORE and ins.memory is not None:
+                    if ins.memory != m_j:
+                        if acc_store is not None:
+                            return None
+                        acc_store = ins
+                else:
+                    return None
+            if len(tsloads) != 2 or tmul is None or acc_add is None or acc_store is None:
+                return None
+            m_acc = acc_store.memory
+            if m_acc is None or m_acc == m_j or m_acc not in self.ctx.memory_values or m_acc in self.ctx.memory_flags:
+                return None
+            if acc_store.registers[1] != acc_add.registers[0]:
+                return None
+            other_acc = acc_add.registers[2] if acc_add.registers[1] == tmul.registers[0] else acc_add.registers[1]
+            if b_loads.get(other_acc) != m_acc:
+                return None
+            # Identify w (affine base + j) and x (direct j)
+            w_ld, x_ld = None, None
+            w_base_reg: int | None = None
+            w_base_mem: int | None = None
+            mul_ops = {b_tcvt.get(tmul.registers[1], tmul.registers[1]), b_tcvt.get(tmul.registers[2], tmul.registers[2])}
+            if {tsloads[0].registers[0], tsloads[1].registers[0]} != mul_ops:
+                return None
+            for ld in tsloads:
+                idx_r = ld.registers[3]
+                if b_loads.get(idx_r) == m_j:
+                    if x_ld is None:
+                        x_ld = ld
+                    else:
+                        w_ld = ld
+                elif idx_r in b_tadd:
+                    a, b = b_tadd[idx_r]
+                    if b_loads.get(a) == m_j:
+                        base_candidate = b
+                    elif b_loads.get(b) == m_j:
+                        base_candidate = a
+                    else:
+                        return None
+                    if base_candidate in b_loads:
+                        w_base_mem = b_loads[base_candidate]
+                        if w_base_mem not in self.ctx.memory_values or w_base_mem in self.ctx.memory_flags:
+                            return None
+                    elif base_candidate not in loop_defs and base_candidate not in self.ctx.register_flags:
+                        w_base_reg = base_candidate
+                    else:
+                        return None
+                    w_ld = ld
+                else:
+                    return None
+            if w_ld is None or x_ld is None:
+                return None
+            wt = self._slice_targets.get(w_ld.registers[1], Ty.I64)
+            xt = self._slice_targets.get(x_ld.registers[1], Ty.I64)
+            if (wt, xt) not in {(Ty.I64, Ty.I64), (Ty.TRIT, Ty.TRYTE)}:
+                return None
+            return {
+                "kind": "i64_mul" if wt is Ty.I64 else "trit_tryte_mul",
+                "m_j": m_j,
+                "m_acc": m_acc,
+                "bound_reg": bound_reg,
+                "w_ref": w_ld.registers[1],
+                "w_len": w_ld.registers[2],
+                "w_base_reg": w_base_reg,
+                "w_base_mem": w_base_mem,
+                "x_ref": x_ld.registers[1],
+                "x_len": x_ld.registers[2],
+                "w_cond": len(hdr.instructions),
+                "w_iter": len(hdr.instructions) + len(body.instructions),
+                "w_zero_slack": 0,
+                "exit_tramp_cost": exit_tramp_cost,
+            }
+
+        # Case 2: 6-block ternary match loop (header, body, neg, zero, pos, latch)
+        if len(child.members) == 6:
+            body = self.blocks[body_lbl]
+            if not body.instructions or body.instructions[-1].opcode is not Op.TBR3:
+                return None
+            arms = body.instructions[-1].labels
+            if len(set(arms)) != 3 or not all(a in child.members for a in arms):
+                return None
+            neg_blk, zero_blk, pos_blk = (self.blocks[a] for a in arms)
+            latches = {blk.instructions[-1].labels[0] for blk in (neg_blk, zero_blk, pos_blk) if blk.instructions and blk.instructions[-1].opcode is Op.TJMP}
+            if len(latches) != 1:
+                return None
+            latch_lbl = next(iter(latches))
+            if latch_lbl not in child.members:
+                return None
+            latch_blk = self.blocks[latch_lbl]
+            if latch_blk.instructions[-1].opcode is not Op.TJMP or latch_blk.instructions[-1].labels[0] != child.header:
+                return None
+            if not _has_j_inc_by_1(latch_blk):
+                return None
+            if len(neg_blk.instructions) != len(pos_blk.instructions):
+                return None
+            # Parse body: base + j, TSLOAD w, TCONST 0, TCMP(w, 0)
+            b_loads = {}
+            b_tadd = {}
+            b_consts: dict[int, int] = {}
+            w_ld = None
+            tcmp = None
+            for ins in body.instructions[:-1]:
+                op = ins.opcode
+                if op is Op.TCONST and isinstance(ins.immediate, int):
+                    b_consts[ins.registers[0]] = ins.immediate
+                elif op is Op.TLOAD and ins.memory is not None:
+                    b_loads[ins.registers[0]] = ins.memory
+                elif op is Op.TADD and len(ins.registers) == 3:
+                    b_tadd[ins.registers[0]] = (ins.registers[1], ins.registers[2])
+                elif op is Op.TSLOAD:
+                    if w_ld is not None:
+                        return None
+                    w_ld = ins
+                elif op is Op.TCMP and ins.registers[0] == body.instructions[-1].registers[0]:
+                    tcmp = ins
+                else:
+                    return None
+            if w_ld is None or tcmp is None or tcmp.registers[1] != w_ld.registers[0] or b_consts.get(tcmp.registers[2]) != 0:
+                return None
+            idx_r = w_ld.registers[3]
+            w_base_reg = None
+            w_base_mem = None
+            if b_loads.get(idx_r) == m_j:
+                pass
+            elif idx_r in b_tadd:
+                a, b = b_tadd[idx_r]
+                base_cand = b if b_loads.get(a) == m_j else (a if b_loads.get(b) == m_j else None)
+                if base_cand is None:
+                    return None
+                if base_cand in b_loads:
+                    w_base_mem = b_loads[base_cand]
+                    if w_base_mem not in self.ctx.memory_values or w_base_mem in self.ctx.memory_flags:
+                        return None
+                elif base_cand not in loop_defs and base_cand not in self.ctx.register_flags:
+                    w_base_reg = base_cand
+                else:
+                    return None
+            else:
+                return None
+
+            # Parse neg/pos arms (acc -= x[j], acc += x[j]) & zero arm
+            def _parse_arm(blk: AssemblyBlock, exp_op: Op):
+                lm, cvt = {}, {}
+                xld, ar, st = None, None, None
+                for ins in blk.instructions[:-1]:
+                    op = ins.opcode
+                    if op is Op.TCONST:
+                        continue
+                    if op is Op.TLOAD and ins.memory is not None:
+                        lm[ins.registers[0]] = ins.memory
+                    elif op is Op.TSLOAD:
+                        if xld is not None:
+                            return None
+                        xld = ins
+                    elif op is Op.TCVT and self.function.type_of(ins.registers[0]) is Ty.I64:
+                        cvt[ins.registers[0]] = ins.registers[1]
+                    elif op is exp_op:
+                        if ar is not None:
+                            return None
+                        ar = ins
+                    elif op is Op.TSTORE and ins.memory is not None:
+                        if st is not None:
+                            return None
+                        st = ins
+                    else:
+                        return None
+                if xld is None or ar is None or st is None:
+                    return None
+                m_acc_a = st.memory
+                if m_acc_a is None or m_acc_a == m_j or m_acc_a not in self.ctx.memory_values or m_acc_a in self.ctx.memory_flags:
+                    return None
+                if st.registers[1] != ar.registers[0] or lm.get(ar.registers[1]) != m_acc_a:
+                    return None
+                if cvt.get(ar.registers[2], ar.registers[2]) != xld.registers[0]:
+                    return None
+                if lm.get(xld.registers[3]) != m_j:
+                    return None
+                return m_acc_a, xld.registers[1], xld.registers[2]
+
+            ni = _parse_arm(neg_blk, Op.TNDIFF)
+            pi = _parse_arm(pos_blk, Op.TADD)
+            if ni is None or pi is None or ni != pi:
+                return None
+            m_acc, x_ref, x_len = ni
+            zl: dict[int, int] = {}
+            for ins in zero_blk.instructions[:-1]:
+                if ins.opcode is Op.TCONST:
+                    continue
+                if ins.opcode is Op.TLOAD and ins.memory == m_acc:
+                    zl[ins.registers[0]] = m_acc
+                elif ins.opcode is Op.TSTORE and ins.memory == m_acc and zl.get(ins.registers[1]) == m_acc:
+                    continue
+                else:
+                    return None
+            wt = self._slice_targets.get(w_ld.registers[1], Ty.I64)
+            xt = self._slice_targets.get(x_ref, Ty.I64)
+            if (wt, xt) not in {(Ty.I64, Ty.I64), (Ty.TRIT, Ty.TRYTE)}:
+                return None
+            w_arm = len(neg_blk.instructions)
+            w_zero = len(zero_blk.instructions)
+            return {
+                "kind": "i64_match" if wt is Ty.I64 else "trit_tryte_match",
+                "m_j": m_j,
+                "m_acc": m_acc,
+                "bound_reg": bound_reg,
+                "w_ref": w_ld.registers[1],
+                "w_len": w_ld.registers[2],
+                "w_base_reg": w_base_reg,
+                "w_base_mem": w_base_mem,
+                "x_ref": x_ref,
+                "x_len": x_len,
+                "w_cond": len(hdr.instructions),
+                "w_iter": len(hdr.instructions) + len(body.instructions) + max(w_arm, w_zero) + len(latch_blk.instructions),
+                "w_zero_slack": max(0, w_arm - w_zero),
+                "exit_tramp_cost": exit_tramp_cost,
+            }
+        return None
+
+    def _emit_fast_wasm_dot_loop(self, spec: dict[str, object], exit_lbl: str) -> None:
+        """Emit a pre-checked, pointer-bumped inner dot-product / ternary loop with exact fallback."""
+        kind = str(spec["kind"])
+        j_loc = self.ctx.memory_values[int(spec["m_j"])]
+        acc_loc = self.ctx.memory_values[int(spec["m_acc"])]
+        bnd_loc = self.ctx.registers[int(spec["bound_reg"])]
+        wref_loc = self.ctx.registers[int(spec["w_ref"])]
+        wlen_loc = self.ctx.registers[int(spec["w_len"])]
+        xref_loc = self.ctx.registers[int(spec["x_ref"])]
+        xlen_loc = self.ctx.registers[int(spec["x_len"])]
+        w_base_reg = spec["w_base_reg"]
+        w_base_mem = spec["w_base_mem"]
+        w_cond = int(spec["w_cond"])
+        w_iter = int(spec["w_iter"])
+        w_zero_slack = int(spec["w_zero_slack"])
+        exit_tramp_cost = int(spec["exit_tramp_cost"])
+
+        w_ptr = self.ctx.fast_i32_base
+        x_ptr = self.ctx.fast_i32_base + 1
+        end_ptr = self.ctx.fast_i32_base + 2
+        saved_cost = self.ctx.fast_i64_base
+        saved_acc = self.ctx.fast_i64_base + 1
+        aux_i64 = self.ctx.fast_i64_base + 2
+        tmp_i64 = self.ctx.scratch_local
+        val_i64 = self.ctx.memory_value_local
+
+        is_packed = kind.startswith("trit_tryte_")
+        is_match = kind.endswith("_match")
+        w_shift = 0 if is_packed else 3
+        x_shift = 1 if is_packed else 3
+        w_step = 1 if is_packed else 8
+        x_step = 2 if is_packed else 8
+
+        def _get_base() -> None:
+            if w_base_reg is not None:
+                self.code.local_get(self.ctx.registers[int(w_base_reg)])
+            elif w_base_mem is not None:
+                self.code.local_get(self.ctx.memory_values[int(w_base_mem)])
+            else:
+                self.code.op(0x42)
+                self.code.i64(0)
+
+        # Wrapper block $fskip: any failed guard branches to $fskip -> falls through to generic loop!
+        skip_lbl = f"$fskip:{exit_lbl}"
+        loop_lbl = f"$floop:{exit_lbl}"
+
+        def _emit_guarded_body() -> None:
+            # 1. Check 0 <= j < bound <= x_len
+            self.code.local_get(j_loc)
+            self.code.op(0x42)
+            self.code.i64(0)
+            self.code.op(0x53)  # j < 0
+            self.code.branch_if(skip_lbl)
+            self.code.local_get(j_loc)
+            self.code.local_get(bnd_loc)
+            self.code.op(0x59)  # j >= bound
+            self.code.branch_if(skip_lbl)
+            self.code.local_get(bnd_loc)
+            self.code.local_get(xlen_loc)
+            self.code.op(0x55)  # bound > x_len
+            self.code.branch_if(skip_lbl)
+            # 2. Check 0 <= base <= w_len and bound <= w_len - base
+            _get_base()
+            self.code.local_set(aux_i64)
+            self.code.local_get(aux_i64)
+            self.code.op(0x42)
+            self.code.i64(0)
+            self.code.op(0x53)  # base < 0
+            self.code.branch_if(skip_lbl)
+            self.code.local_get(aux_i64)
+            self.code.local_get(wlen_loc)
+            self.code.op(0x55)  # base > w_len
+            self.code.branch_if(skip_lbl)
+            self.code.local_get(bnd_loc)
+            self.code.local_get(wlen_loc)
+            self.code.local_get(aux_i64)
+            self.code.op(0x7D)  # w_len - base (overflow-free)
+            self.code.op(0x55)  # bound > w_len - base
+            self.code.branch_if(skip_lbl)
+            # 3. Compute n = bound - j (> 0); require n <= 2^30 (keeps fuel_cost overflow-free and trit*tryte overflow-free)
+            self.code.local_get(bnd_loc)
+            self.code.local_get(j_loc)
+            self.code.op(0x7D)
+            self.code.local_set(tmp_i64)  # tmp_i64 = n
+            self.code.local_get(tmp_i64)
+            self.code.op(0x42)
+            self.code.i64(1 << 30)
+            self.code.op(0x56)  # n >_u 2^30
+            self.code.branch_if(skip_lbl)
+            if is_packed:
+                # Require |acc| <= 2^60 so acc + sum(trit*tryte) is provably overflow-free!
+                self.code.local_get(acc_loc)
+                self.code.op(0x42)
+                self.code.i64(60)
+                self.code.op(0x87)  # i64.shr_s
+                self.code.op(0x42)
+                self.code.i64(1)
+                self.code.op(0x7C)  # +1 -> in {0, 1} iff -2^60 <= acc < 2^60
+                self.code.op(0x42)
+                self.code.i64(1)
+                self.code.op(0x56)  # >_u 1
+                self.code.branch_if(skip_lbl)
+            # 4. Exact worst-case fuel check: cost = n * w_iter + w_cond + exit_tramp_cost
+            self.code.local_get(tmp_i64)
+            self.code.op(0x42)
+            self.code.i64(w_iter)
+            self.code.op(0x7E)
+            self.code.op(0x42)
+            self.code.i64(w_cond + exit_tramp_cost)
+            self.code.op(0x7C)
+            self.code.local_set(saved_cost)
+            self.code.local_get(self.ctx.fuel_local)
+            self.code.local_get(saved_cost)
+            self.code.op(0x54)  # fuel <u cost -> let generic loop handle exact exhaustion!
+            self.code.branch_if(skip_lbl)
+            # Deduct worst-case fuel and save original acc (for exact overflow fallback on i64)
+            self.code.local_get(self.ctx.fuel_local)
+            self.code.local_get(saved_cost)
+            self.code.op(0x7D)
+            self.code.local_set(self.ctx.fuel_local)
+            self.code.local_get(acc_loc)
+            self.code.local_set(saved_acc)
+
+            # 5. Compute linear-memory i32 pointers once: w_ptr, x_ptr, end_ptr
+            self.code.local_get(wref_loc)
+            self.code.local_get(aux_i64)
+            self.code.local_get(j_loc)
+            self.code.op(0x7C)
+            if w_shift > 0:
+                self.code.op(0x42)
+                self.code.i64(w_shift)
+                self.code.op(0x86)
+            self.code.op(0x7C)
+            self.code.op(0xA7)  # i32.wrap_i64
+            self.code.local_set(w_ptr)
+
+            self.code.local_get(xref_loc)
+            self.code.local_get(j_loc)
+            if x_shift > 0:
+                self.code.op(0x42)
+                self.code.i64(x_shift)
+                self.code.op(0x86)
+            self.code.op(0x7C)
+            self.code.op(0xA7)
+            self.code.local_set(x_ptr)
+
+            self.code.local_get(xref_loc)
+            self.code.local_get(bnd_loc)
+            if x_shift > 0:
+                self.code.op(0x42)
+                self.code.i64(x_shift)
+                self.code.op(0x86)
+            self.code.op(0x7C)
+            self.code.op(0xA7)
+            self.code.local_set(end_ptr)
+
+            # aux_i64 tracks zero_count when w_zero_slack > 0 (for 100% exact remaining fuel!)
+            if w_zero_slack > 0:
+                self.code.op(0x42)
+                self.code.i64(0)
+                self.code.local_set(aux_i64)
+
+            ovf_lbl = f"$fovf:{exit_lbl}"
+
+            def _emit_inner_body() -> None:
+                if is_packed:
+                    # trit (i8) x tryte (i16) -> provably overflow-free! Zero checks in hot loop!
+                    # Load w (i32.load8_s) and x (i32.load16_s), compute i32 product, extend to i64!
+                    self.code.local_get(w_ptr)
+                    self.code.op(0x2C)  # i32.load8_s
+                    self.code.u32(0)
+                    self.code.u32(0)
+                    if is_match:
+                        # Clamp sign to {-1, 0, +1} via select (exact for any int8)
+                        self.code.local_set(self.ctx.memory_index_i32_local)
+                        if w_zero_slack > 0:
+                            self.code.local_get(aux_i64)
+                            self.code.local_get(self.ctx.memory_index_i32_local)
+                            self.code.op(0x45)  # i32.eqz
+                            self.code.op(0xAD)  # i64.extend_i32_u
+                            self.code.op(0x7C)
+                            self.code.local_set(aux_i64)
+                        # delta_i32 = select(x, select(-x, 0, w < 0), w > 0)
+                        self.code.local_get(x_ptr)
+                        self.code.op(0x2E)  # i32.load16_s
+                        self.code.u32(1)
+                        self.code.u32(0)
+                        self.code.local_set(self.ctx.pc_local)  # reuse pc_local (unused in nested-natural-loops!)
+                        self.code.local_get(self.ctx.pc_local)
+                        self.code.op(0x41)
+                        self.code.i32(0)
+                        self.code.local_get(self.ctx.pc_local)
+                        self.code.op(0x6B)  # 0 - x
+                        self.code.op(0x41)
+                        self.code.i32(0)
+                        self.code.local_get(self.ctx.memory_index_i32_local)
+                        self.code.op(0x41)
+                        self.code.i32(0)
+                        self.code.op(0x48)  # i32.lt_s
+                        self.code.op(0x1B)  # select
+                        self.code.local_get(self.ctx.memory_index_i32_local)
+                        self.code.op(0x41)
+                        self.code.i32(0)
+                        self.code.op(0x4A)  # i32.gt_s
+                        self.code.op(0x1B)  # select
+                        self.code.op(0xAC)  # i64.extend_i32_s
+                        self.code.local_get(acc_loc)
+                        self.code.op(0x7C)
+                        self.code.local_set(acc_loc)
+                    else:
+                        self.code.local_get(x_ptr)
+                        self.code.op(0x2E)  # i32.load16_s
+                        self.code.u32(1)
+                        self.code.u32(0)
+                        self.code.op(0x6C)  # i32.mul (max 128*32768 = 4M << 2^31)
+                        self.code.op(0xAC)  # i64.extend_i32_s
+                        self.code.local_get(acc_loc)
+                        self.code.op(0x7C)
+                        self.code.local_set(acc_loc)
+                elif not is_match:
+                    # i64 x i64 mul with fast 32-bit overflow check; overflow jumps to ovf_lbl -> exact slow loop!
+                    self.code.local_get(w_ptr)
+                    self.code.op(0x29)
+                    self.code.u32(3)
+                    self.code.u32(0)
+                    self.code.local_set(val_i64)  # w
+                    self.code.local_get(x_ptr)
+                    self.code.op(0x29)
+                    self.code.u32(3)
+                    self.code.u32(0)
+                    self.code.local_set(tmp_i64)  # x
+                    # Check 32-bit range: if outside 32-bit, fall back to exact generic loop
+                    self.code.local_get(val_i64)
+                    self.code.op(0x42)
+                    self.code.i64(0x80000000)
+                    self.code.op(0x7C)
+                    self.code.local_get(tmp_i64)
+                    self.code.op(0x42)
+                    self.code.i64(0x80000000)
+                    self.code.op(0x7C)
+                    self.code.op(0x84)
+                    self.code.op(0x42)
+                    self.code.i64(32)
+                    self.code.op(0x88)
+                    self.code.op(0x42)
+                    self.code.i64(0)
+                    self.code.op(0x52)
+                    self.code.branch_if(ovf_lbl)
+                    # prod = w * x (guaranteed overflow-free!)
+                    self.code.local_get(val_i64)
+                    self.code.local_get(tmp_i64)
+                    self.code.op(0x7E)
+                    self.code.local_set(val_i64)  # prod
+                    # new_acc = acc + prod
+                    self.code.local_get(acc_loc)
+                    self.code.local_get(val_i64)
+                    self.code.op(0x7C)
+                    self.code.local_set(tmp_i64)  # new_acc
+                    # Checked overflow: ((acc ^ new_acc) & (prod ^ new_acc)) < 0 -> ovf_lbl
+                    self.code.local_get(acc_loc)
+                    self.code.local_get(tmp_i64)
+                    self.code.op(0x85)
+                    self.code.local_get(val_i64)
+                    self.code.local_get(tmp_i64)
+                    self.code.op(0x85)
+                    self.code.op(0x83)
+                    self.code.op(0x42)
+                    self.code.i64(0)
+                    self.code.op(0x53)
+                    self.code.branch_if(ovf_lbl)
+                    self.code.local_get(tmp_i64)
+                    self.code.local_set(acc_loc)
+                else:
+                    # i64 x i64 branchless match with exact overflow & INT64_MIN fallback!
+                    self.code.local_get(w_ptr)
+                    self.code.op(0x29)
+                    self.code.u32(3)
+                    self.code.u32(0)
+                    self.code.local_set(val_i64)  # w
+                    if w_zero_slack > 0:
+                        self.code.local_get(aux_i64)
+                        self.code.local_get(val_i64)
+                        self.code.op(0x50)  # i64.eqz
+                        self.code.op(0xAD)  # i64.extend_i32_u
+                        self.code.op(0x7C)
+                        self.code.local_set(aux_i64)
+                    self.code.local_get(x_ptr)
+                    self.code.op(0x29)
+                    self.code.u32(3)
+                    self.code.u32(0)
+                    self.code.local_set(tmp_i64)  # x
+                    self.code.local_get(tmp_i64)
+                    self.code.op(0x42)
+                    self.code.i64(-(1 << 63))
+                    self.code.op(0x51)
+                    self.code.branch_if(ovf_lbl)
+                    # delta = select(+x, select(-x, 0, w < 0), w > 0)
+                    self.code.local_get(tmp_i64)
+                    self.code.op(0x42)
+                    self.code.i64(0)
+                    self.code.local_get(tmp_i64)
+                    self.code.op(0x7D)
+                    self.code.op(0x42)
+                    self.code.i64(0)
+                    self.code.local_get(val_i64)
+                    self.code.op(0x42)
+                    self.code.i64(0)
+                    self.code.op(0x53)
+                    self.code.op(0x1B)
+                    self.code.local_get(val_i64)
+                    self.code.op(0x42)
+                    self.code.i64(0)
+                    self.code.op(0x55)
+                    self.code.op(0x1B)
+                    self.code.local_set(val_i64)  # delta
+                    # new_acc = acc + delta
+                    self.code.local_get(acc_loc)
+                    self.code.local_get(val_i64)
+                    self.code.op(0x7C)
+                    self.code.local_set(tmp_i64)  # new_acc
+                    self.code.local_get(acc_loc)
+                    self.code.local_get(tmp_i64)
+                    self.code.op(0x85)
+                    self.code.local_get(val_i64)
+                    self.code.local_get(tmp_i64)
+                    self.code.op(0x85)
+                    self.code.op(0x83)
+                    self.code.op(0x42)
+                    self.code.i64(0)
+                    self.code.op(0x53)
+                    self.code.branch_if(ovf_lbl)
+                    self.code.local_get(tmp_i64)
+                    self.code.local_set(acc_loc)
+
+                # Bump pointers and loop while x_ptr <u end_ptr
+                self.code.local_get(w_ptr)
+                self.code.op(0x41)
+                self.code.i32(w_step)
+                self.code.op(0x6A)
+                self.code.local_set(w_ptr)
+                self.code.local_get(x_ptr)
+                self.code.op(0x41)
+                self.code.i32(x_step)
+                self.code.op(0x6A)
+                self.code.local_set(x_ptr)
+                self.code.local_get(x_ptr)
+                self.code.local_get(end_ptr)
+                self.code.op(0x49)  # i32.lt_u
+                self.code.branch_if(loop_lbl)
+
+            if is_packed:
+                self.code.block("loop", loop_lbl, _emit_inner_body)
+                if w_zero_slack > 0:
+                    # Refund exact slack fuel for neutral arms
+                    self.code.local_get(self.ctx.fuel_local)
+                    self.code.local_get(aux_i64)
+                    self.code.op(0x42)
+                    self.code.i64(w_zero_slack)
+                    self.code.op(0x7E)
+                    self.code.op(0x7C)
+                    self.code.local_set(self.ctx.fuel_local)
+                self.code.local_get(bnd_loc)
+                self.code.local_set(j_loc)
+                self.code.branch(exit_lbl)
+            else:
+                def _run_and_commit() -> None:
+                    self.code.block("loop", loop_lbl, _emit_inner_body)
+                    if w_zero_slack > 0:
+                        self.code.local_get(self.ctx.fuel_local)
+                        self.code.local_get(aux_i64)
+                        self.code.op(0x42)
+                        self.code.i64(w_zero_slack)
+                        self.code.op(0x7E)
+                        self.code.op(0x7C)
+                        self.code.local_set(self.ctx.fuel_local)
+                    self.code.local_get(bnd_loc)
+                    self.code.local_set(j_loc)
+                    self.code.branch(exit_lbl)
+
+                self.code.block("block", ovf_lbl, _run_and_commit)
+                # Overflow / >32-bit fallback: restore exact pre-loop fuel and acc, fall through to generic loop!
+                self.code.local_get(self.ctx.fuel_local)
+                self.code.local_get(saved_cost)
+                self.code.op(0x7C)
+                self.code.local_set(self.ctx.fuel_local)
+                self.code.local_get(saved_acc)
+                self.code.local_set(acc_loc)
+
+        self.code.block("block", skip_lbl, _emit_guarded_body)
 
     def _emit_condition_path(
         self,
@@ -2141,35 +3936,33 @@ class _FunctionEmitter:
                 f"condition path enters unexpected block '{start}'"
             )
         block = self.blocks[start]
-        for instruction in block.instructions[:-1]:
-            self._emit_nonterminator(instruction)
+        self._emit_block_nonterminators(block, include_terminator_fuel=True)
         term = block.instructions[-1]
         if term.opcode is Op.TJMP:
-            self._fuel()
             self._emit_condition_path(term.labels[0], stop, plan, active)
             return
-        if term.opcode is not Op.TBR3:
-            raise WasmUnsupportedControlFlow("conditional region contains a non-branch terminator")
-        self._fuel()
-        region = plan.condition_blocks
-        pdom = _postdominators(region, stop, self.ctx.cfg)
-        arms = term.labels
-        common = set(pdom[arms[0]])
-        common.intersection_update(pdom[arms[1]])
-        common.intersection_update(pdom[arms[2]])
-        candidates = common - {start}
-        if not candidates:
-            raise WasmUnsupportedControlFlow(
-                f"TBR3 in '{start}' has no verified convergence point"
-            )
-        join = max(candidates, key=lambda item: len(pdom[item]))
+        if term.opcode is Op.TBR3:
+            region = plan.condition_blocks
+            pdom = _postdominators(region, stop, self.ctx.cfg)
+            arms = term.labels
+            common = set(pdom[arms[0]])
+            common.intersection_update(pdom[arms[1]])
+            common.intersection_update(pdom[arms[2]])
+            candidates = common - {start}
+            if not candidates:
+                raise WasmUnsupportedControlFlow(
+                    f"TBR3 in '{start}' has no verified convergence point"
+                )
+            join = max(candidates, key=lambda item: len(pdom[item]))
 
-        def arm(target: str) -> Callable[[], None]:
-            return lambda: self._emit_condition_path(target, join, plan, active)
+            def arm(target: str) -> Callable[[], None]:
+                return lambda: self._emit_condition_path(target, join, plan, active)
 
-        self._emit_if3(term.registers[0], arm(arms[0]), arm(arms[1]), arm(arms[2]))
-        if join != stop:
-            self._emit_condition_path(join, stop, plan, active)
+            self._emit_if3(term.registers[0], arm(arms[0]), arm(arms[1]), arm(arms[2]))
+            if join != stop:
+                self._emit_condition_path(join, stop, plan, active)
+            return
+        raise WasmUnsupportedControlFlow("conditional region contains a non-branch terminator")
 
     def _reachable_from(self, start: str) -> set[str]:
         visited: set[str] = set()
@@ -2219,10 +4012,8 @@ class _FunctionEmitter:
 
     def _emit_dispatch_case(self, label: str, ordered: list[str]) -> None:
         block = self.blocks[label]
-        for instruction in block.instructions[:-1]:
-            self._emit_nonterminator(instruction)
+        self._emit_block_nonterminators(block, include_terminator_fuel=True)
         term = block.instructions[-1]
-        self._fuel()
         if term.opcode is Op.TRET:
             self._emit_return_group(term)
             return
@@ -3103,6 +4894,7 @@ def compile_assembly_to_wasm(
     batch_buffer_encoding: str = "i64",
     max_batch_size: int = DEFAULT_MAX_BATCH_SIZE,
     allow_i64_arrays: bool = False,
+    allow_packed_slices: bool = False,
 ) -> ExperimentalWasmArtifact:
     """Compile verified S3 Assembly into deterministic experimental Wasm Core."""
 
@@ -3123,6 +4915,7 @@ def compile_assembly_to_wasm(
         program,
         maximum_activation_frames=maximum_activation_frames,
         allow_i64_arrays=allow_i64_arrays,
+        allow_packed_slices=allow_packed_slices,
     )
     fixed_names = _collect_buffer_names(fixed_buffer_function, fixed_buffer_functions)
     batch_names = _collect_buffer_names(batch_buffer_function, batch_buffer_functions)
@@ -3211,6 +5004,7 @@ def compile_assembly_to_wasm(
             memory_layout.by_function[function.name],
             activation_arena_bytes=memory_layout.activation_arena_bytes,
             maximum_activation_frames=memory_layout.maximum_activation_frames,
+            allow_packed_slices=allow_packed_slices,
         )
         for function in program.functions
     )
@@ -3222,7 +5016,10 @@ def compile_assembly_to_wasm(
         "s3_remaining_fuel",
     }
     heap_base: int | None = None
-    if any(_slice_pairs(function) for function in program.functions):
+    if any(
+        _slice_pairs(function, allow_packed_slices=allow_packed_slices)
+        for function in program.functions
+    ):
         heap_base = _align_up(max(cursor_offset, memory_layout.activation_arena_bytes), 8)
         if heap_base > MAX_ACTIVATION_ARENA_BYTES:
             raise WasmUnsupportedType("slice heap base exceeds the signed i32 range")
@@ -3346,6 +5143,7 @@ def compile_source_to_wasm(
     batch_buffer_encoding: str = "i64",
     max_batch_size: int = DEFAULT_MAX_BATCH_SIZE,
     allow_i64_arrays: bool = False,
+    allow_packed_slices: bool = False,
 ) -> ExperimentalWasmArtifact:
     """Run the official source → verified IR → Assembly → Wasm pipeline."""
 
@@ -3363,6 +5161,7 @@ def compile_source_to_wasm(
         batch_buffer_encoding=batch_buffer_encoding,
         max_batch_size=max_batch_size,
         allow_i64_arrays=allow_i64_arrays,
+        allow_packed_slices=allow_packed_slices,
     )
 
 
@@ -3380,6 +5179,7 @@ def compile_result_to_wasm(
     batch_buffer_encoding: str = "i64",
     max_batch_size: int = DEFAULT_MAX_BATCH_SIZE,
     allow_i64_arrays: bool = False,
+    allow_packed_slices: bool = False,
 ) -> ExperimentalWasmArtifact:
     """Lower an existing ``compile_source`` result, so callers compile once."""
 
@@ -3407,18 +5207,21 @@ def compile_result_to_wasm(
         batch_buffer_encoding=batch_buffer_encoding,
         max_batch_size=max_batch_size,
         allow_i64_arrays=allow_i64_arrays,
+        allow_packed_slices=allow_packed_slices,
     )
 
 
 def wasm_build_manifest(
     artifact: ExperimentalWasmArtifact,
     program: AssemblyProgram,
+    *,
+    allow_packed_slices: bool = False,
 ) -> dict[str, object]:
     """Describe a built module for hosts: exports, host types and slice ABI."""
 
     functions: list[dict[str, object]] = []
     for function in program.functions:
-        pairs = _slice_pairs(function)
+        pairs = _slice_pairs(function, allow_packed_slices=allow_packed_slices)
         lengths = set(pairs.values())
         parameters: list[dict[str, object]] = []
         for parameter in function.parameters:

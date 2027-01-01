@@ -153,7 +153,7 @@ def test_playground_wasm_compilation_o0_o1_compare_and_ui_surfaces() -> None:
     assert "playground.compare_o0_o1" in index_html
     assert "Copiar link" in index_html
     assert "docs.html" in index_html
-    assert "S3 v1.2.0" in docs_html
+    assert "S3 v1.3.0" in docs_html
 
 
 @pytest.mark.s3_fast

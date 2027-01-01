@@ -22,6 +22,7 @@ def _generate_native_assembly(
     max_instructions: int = DEFAULT_MAX_INSTRUCTIONS,
     native_policy: NativeCodegenPolicy | str | None = None,
     instruction_budget_mode: InstructionBudgetMode | str | None = None,
+    selective_hp_cost_model: bool = False,
 ) -> str:
     return _generate_native_assembly_with_registry(
         program,
@@ -30,6 +31,7 @@ def _generate_native_assembly(
         max_instructions=max_instructions,
         native_policy=native_policy,
         instruction_budget_mode=instruction_budget_mode,
+        selective_hp_cost_model=selective_hp_cost_model,
         registry=create_builtin_backend_registry(),
     )
 
@@ -42,6 +44,7 @@ def _generate_native_assembly_with_registry(
     max_instructions: int,
     native_policy: NativeCodegenPolicy | str | None = None,
     instruction_budget_mode: InstructionBudgetMode | str | None = None,
+    selective_hp_cost_model: bool = False,
     registry: BackendRegistry,
 ) -> str:
     provider = registry.get_native_assembly(LINUX_X86_64_TARGET.name)
@@ -54,6 +57,8 @@ def _generate_native_assembly_with_registry(
         kwargs["native_policy"] = native_policy
     if instruction_budget_mode is not None:
         kwargs["instruction_budget_mode"] = instruction_budget_mode
+    if selective_hp_cost_model:
+        kwargs["selective_hp_cost_model"] = True
     return provider.generate(
         program,
         **kwargs,

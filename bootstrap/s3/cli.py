@@ -19,6 +19,7 @@ from .backends.x86_64 import (
     NativeToolchain,
     generate_native_assembly,
 )
+from .backends.x86_64.instruction_budget import InstructionBudgetMode
 from .codegen import CodegenError
 from .diagnostics import (
     Diagnostic,
@@ -64,6 +65,7 @@ _SOURCE_SYNTAX_MODES = {
     "0.6": SyntaxMode.V0_6,
 }
 _NATIVE_POLICY_VALUES = tuple(policy.value for policy in NativeCodegenPolicy)
+_INSTRUCTION_BUDGET_MODE_VALUES = tuple(mode.value for mode in InstructionBudgetMode)
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -230,6 +232,12 @@ def _parser() -> argparse.ArgumentParser:
                 metavar="PATH",
                 help="where to write the JSON build manifest (default: <output>.json)",
             )
+            p.add_argument(
+                "--allow-packed-slices",
+                action="store_true",
+                default=False,
+                help="allow 1-byte trit and 2-byte tryte slices in WebAssembly",
+            )
         if cmd == "inspect":
             p.add_argument(
                 "--emit",
@@ -257,6 +265,18 @@ def _parser() -> argparse.ArgumentParser:
                 choices=_NATIVE_POLICY_VALUES,
                 default=argparse.SUPPRESS,
                 help="native code-generation policy",
+            )
+            p.add_argument(
+                "--instruction-budget-mode",
+                choices=_INSTRUCTION_BUDGET_MODE_VALUES,
+                default=InstructionBudgetMode.PER_INSTRUCTION.value,
+                help="native logical-instruction budget mode (default: per-instruction)",
+            )
+            p.add_argument(
+                "--selective-hp",
+                action="store_true",
+                default=False,
+                help="enable selective high-performance native passes (HP-02/HP-03/HP-10)",
             )
     test_parser = subparsers.add_parser("test")
     test_parser.add_argument("manifest", type=Path, help="path to an s3-test.toml manifest")
@@ -425,7 +445,13 @@ def _build_wasm(args: argparse.Namespace, compilation: object, source: str) -> i
         print("s3: error: --fuel must be at least 1", file=sys.stderr)
         return 2
     try:
-        artifact = compile_result_to_wasm(compilation, source, instruction_limit=fuel)
+        allow_packed = bool(getattr(args, "allow_packed_slices", False))
+        artifact = compile_result_to_wasm(
+            compilation,
+            source,
+            instruction_limit=fuel,
+            allow_packed_slices=allow_packed,
+        )
     except WasmCoreError as error:
         if args.debug:
             raise
@@ -437,7 +463,9 @@ def _build_wasm(args: argparse.Namespace, compilation: object, source: str) -> i
         return 1
     output = args.output if args.output is not None else Path("build") / f"{args.source.stem}.wasm"
     manifest_path = args.manifest if args.manifest is not None else output.with_name(output.name + ".json")
-    manifest = wasm_build_manifest(artifact, compilation.assembly)
+    manifest = wasm_build_manifest(
+        artifact, compilation.assembly, allow_packed_slices=allow_packed
+    )
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_bytes(artifact.module_bytes)
     manifest_path.parent.mkdir(parents=True, exist_ok=True)
@@ -603,6 +631,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 max_frames=args.max_frames,
                 max_instructions=args.max_instructions,
                 native_policy=args.native_policy,
+                instruction_budget_mode=args.instruction_budget_mode,
+                selective_hp_cost_model=args.selective_hp,
             )
             if args.output is None:
                 print(native, end="")
@@ -616,6 +646,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 max_frames=args.max_frames,
                 max_instructions=args.max_instructions,
                 native_policy=args.native_policy,
+                instruction_budget_mode=args.instruction_budget_mode,
+                selective_hp_cost_model=args.selective_hp,
             )
             output = (
                 args.output
@@ -642,6 +674,12 @@ def main(argv: Sequence[str] | None = None) -> int:
                 keep_assembly=args.keep_assembly,
                 max_instructions=args.max_instructions,
                 native_policy=args.native_policy,
+                instruction_budget_mode=(
+                    None
+                    if args.instruction_budget_mode == InstructionBudgetMode.PER_INSTRUCTION.value
+                    else args.instruction_budget_mode
+                ),
+                selective_hp_cost_model=args.selective_hp,
                 optimization=optimization,
                 mode=mode,
             )
@@ -653,6 +691,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 max_frames=args.max_frames,
                 max_instructions=args.max_instructions,
                 native_policy=args.native_policy,
+                instruction_budget_mode=args.instruction_budget_mode,
+                selective_hp_cost_model=args.selective_hp,
             )
             toolchain = NativeToolchain.detect()
             if args.output is not None:

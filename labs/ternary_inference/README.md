@@ -5,16 +5,17 @@
   BitNet b1.58: pesos em {-1, 0, +1}, ativações inteiras) para `.so` (C-ABI, x86-64) e para
   `.wasm`, com resultado idêntico às referências. Critério e regra de decisão escritos antes
   de medir em [CRITERIO.md](CRITERIO.md).
-- **Estado:** medido em 2027-01-01; resultados em [RELATORIO.md](RELATORIO.md).
+- **Estado:** medido em 2027-01-01; linha de base `v1.2.0` em [RELATORIO.md](RELATORIO.md) e campanha otimizada `v1.3.0` (`i64` 10×–11×, `trit`/`tryte` AVX2 65×–110×, BitNet 2-bit 48×–61× e WASM 4×–10× vs JS) em [RELATORIO_V130.md](RELATORIO_V130.md).
 
 ## Arquivos
 
 | arquivo | papel |
 |---|---|
-| `ternary_matvec.s3` | três exportações: `ternary_matvec_match` (sem multiplicação, `match` ternário), `ternary_matvec_mul` e `ternary_matvec_scaled` (saída f64 com escala) |
-| `ternary_matvec.c` | referência em C com a mesma C-ABI |
-| `campaign.py` | compila com a CLI oficial (`s3 ffi-build`, `s3 build-wasm`), confere paridade e mede |
-| `bench_wasm.mjs` | roda o `.wasm` e um laço em JavaScript no mesmo processo Node |
+| `ternary_matvec.s3` | três exportações `i64`: `ternary_matvec_match`, `ternary_matvec_mul` e `ternary_matvec_scaled` (saída f64) |
+| `ternary_matvec_packed.s3` | exportações empacotadas `v1.3.0`: `ternary_matvec_packed_match`/`mul` (`&[trit]` × `&[tryte]`) e `ternary_matvec_bitnet2b` (2-bit, 32 trits por `i64`) |
+| `ternary_matvec.c` / `ternary_matvec_packed.c` | referências em C (`i64`, `int8`/`int16` e 2-bit BitNet) com a mesma C-ABI |
+| `campaign.py` / `campaign_v130.py` | compilam com a CLI oficial (`s3 ffi-build`, `s3 build-wasm`), conferem paridade e medem |
+| `bench_wasm.mjs` / `bench_wasm_v130.mjs` | rodam os `.wasm` contra JS `BigInt64Array` e JS `Number` no mesmo processo Node |
 | `report.py` | transforma o `campaign.json` bruto nas tabelas do relatório |
 
 ## Como rodar
