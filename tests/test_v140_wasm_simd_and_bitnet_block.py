@@ -309,7 +309,7 @@ def test_playground_v140_bitnet_block_demo_and_simd_surface(tmp_path: Path) -> N
     docs_html = (PLAYGROUND_DIR / "docs.html").read_text(encoding="utf-8")
     assert "demo-bitnet-block" in index_html
     assert "wasm-simd" in index_html
-    assert "S3 v1.4.0" in docs_html
+    assert "S3 v1.6.0" in docs_html
     assert "RELATORIO_V140" in (ROOT / "README.md").read_text(encoding="utf-8")
 
     m = re.search(r"const DEMO_BITNET_BLOCK_SOURCE = `([\s\S]*?)`;", index_html)

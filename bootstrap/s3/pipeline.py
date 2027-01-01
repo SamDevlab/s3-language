@@ -102,7 +102,7 @@ class CompilationResult:
         return assembly.render()
 
 
-COMPILATION_CACHE_VERSION = "1.5.0"
+COMPILATION_CACHE_VERSION = "1.6.0"
 
 
 @dataclass(frozen=True, slots=True)

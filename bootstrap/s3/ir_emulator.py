@@ -40,6 +40,7 @@ from .verifier import verify_ir
 from .numeric import (
     NumericError, NumericValue, checked_i64_add, checked_i64_sub, checked_i64_mul,
     checked_i64_div, checked_i64_neg, checked_i64_to_tryte,
+    checked_f64_trunc_i64,
     sqrt_f64, validate_f64, validate_i64,
 )
 
@@ -671,6 +672,8 @@ def _execute_dynamic_builtin(
     if name == "i64_ctz":
         u = int(args[0]) & 0xFFFFFFFFFFFFFFFF
         return 64 if u == 0 else (u & -u).bit_length() - 1
+    if name == "f64_trunc_i64":
+        return checked_f64_trunc_i64(args[0])
     if name == "sqrt":
         return sqrt_f64(args[0])
     if name == "host_capability_grant":

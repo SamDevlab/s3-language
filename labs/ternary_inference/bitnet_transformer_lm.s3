@@ -1,80 +1,41 @@
-# Complete BitNet b1.58 Causal Transformer Decoder Language Model in pure S3 (v1.5.0).
+# Complete BitNet b1.58 Causal Transformer Decoder Language Model in pure S3 (v1.6.0).
 #
 # Executes a full autoregressive token step with KV-Cache:
 #   1. Token + Positional Embedding lookup
 #   2. For each layer l in 0..n_layers:
-#      a. Pre-Attention RMSNorm (deterministic Newton-Raphson sqrt)
-#      b. Online AbsMax activation quantization to native S3 tryte ([-364, +364])
-#      c. 2-bit packed BitNet Q, K, V projections (32 trits/i64 word -> AVX2 / WASM SIMD v128)
+#      a. Pre-Attention RMSNorm (native hardware sqrt + SIMD f64 dot)
+#      b. Online AbsMax activation quantization to native S3 tryte ([-364, +364], native f64_trunc_i64)
+#      c. 2-bit packed BitNet Q, K, V projections (2D 4-row AVX2 / WASM SIMD v128 micro-kernel)
 #      d. Store K, V into layer KV-Cache at position `pos`
-#      e. Causal Multi-Head Scaled Dot-Product Attention (deterministic range-reduced exp/softmax)
+#      e. Causal Multi-Head Scaled Dot-Product Attention (SIMD f64 dot + AXPY + unrolled exp/softmax)
 #      f. Online tryte quantization + 2-bit BitNet W_o output projection + Residual Add
 #      g. Pre-FFN RMSNorm + Online tryte quantization
 #      h. 2-bit BitNet W_gate & W_up + ReLU^2 Gating + Re-quant + 2-bit W_down + Residual Add
-#   3. Final RMSNorm + Tied Embedding LM Head -> logits[0..vocab_size]
+#   3. Final RMSNorm + Tied Embedding LM Head (SIMD f64 dot) -> logits[0..vocab_size]
 #
 # Zero external C math libraries; compiles identically to Linux x86-64 AVX2 (.so)
 # and standalone W3C WebAssembly SIMD v128 (.wasm) for browser inference.
 
-fn sqrt_newton(v: f64) -> f64:
-    if v <= 0.0:
-        return 0.0
-    mut g: f64 = 1.0
-    if v > 1.0:
-        g = v * 0.5
-    mut it: i64 = 0
-    while it < 28:
-        g = 0.5 * (g + v / g)
-        it = it + 1
-    return g
-
 fn exp_nonpos(x: f64) -> f64:
     # Deterministic exp(x) for x <= 0.0 (used in numerically stable softmax).
-    # Halving by 1024 keeps |r| <= 0.04 -> degree-6 Horner error < 3e-14.
-    if x <= -40.0:
-        return 0.0
+    # Halving by 1024 keeps |r| <= 0.04 -> degree-6 Horner error < 3e-14; 10 squarings unrolled.
     if x >= 0.0:
         return 1.0
+    if x <= -40.0:
+        return 0.0
     r: f64 = x / 1024.0
     mut y: f64 = 1.0 + r * (1.0 + r * (0.5 + r * (0.16666666666666666 + r * (0.041666666666666664 + r * (0.008333333333333333 + r * 0.001388888888888889)))))
-    mut s: i64 = 0
-    while s < 10:
-        y = y * y
-        s = s + 1
+    y = y * y
+    y = y * y
+    y = y * y
+    y = y * y
+    y = y * y
+    y = y * y
+    y = y * y
+    y = y * y
+    y = y * y
+    y = y * y
     return y
-
-fn quantize_abs_tryte(v_in: f64) -> i64:
-    mut v: f64 = v_in
-    if v >= 364.0:
-        return 364
-    mut q: i64 = 0
-    if v >= 256.0:
-        q = q + 256
-        v = v - 256.0
-    if v >= 128.0:
-        q = q + 128
-        v = v - 128.0
-    if v >= 64.0:
-        q = q + 64
-        v = v - 64.0
-    if v >= 32.0:
-        q = q + 32
-        v = v - 32.0
-    if v >= 16.0:
-        q = q + 16
-        v = v - 16.0
-    if v >= 8.0:
-        q = q + 8
-        v = v - 8.0
-    if v >= 4.0:
-        q = q + 4
-        v = v - 4.0
-    if v >= 2.0:
-        q = q + 2
-        v = v - 2.0
-    if v >= 1.0:
-        q = q + 1
-    return q
 
 export fn lm_rmsnorm_off(x: &[f64], x_off: i64, gammas: &[f64], g_off: i64, out: &mut [f64], out_off: i64, d: i64, eps: f64) -> i64:
     mut ss: f64 = 0.0
@@ -83,7 +44,7 @@ export fn lm_rmsnorm_off(x: &[f64], x_off: i64, gammas: &[f64], g_off: i64, out:
         v: f64 = x[x_off + i]
         ss = ss + v * v
         i = i + 1
-    inv_rms: f64 = 1.0 / sqrt_newton(ss / to_f64(d) + eps)
+    inv_rms: f64 = 1.0 / sqrt(ss / to_f64(d) + eps)
     mut j: i64 = 0
     while j < d:
         out[out_off + j] = x[x_off + j] * inv_rms * gammas[g_off + j]
@@ -101,22 +62,22 @@ export fn lm_quantize_tryte_off(x: &[f64], x_off: i64, q_out: &mut [tryte], d: i
         if av > absmax:
             absmax = av
         i = i + 1
-    if absmax <= 0.0:
-        mut z: i64 = 0
-        while z < d:
-            q_out[z] = 0
-            z = z + 1
-        return 0.0
-    inv_scale: f64 = 364.0 / absmax
+    mut inv_scale: f64 = 0.0
+    if absmax > 0.0:
+        inv_scale = 364.0 / absmax
     mut j: i64 = 0
     while j < d:
         s: f64 = x[x_off + j] * inv_scale
+        mut qi: i64 = 0
         if s >= 0.0:
-            qi: i64 = quantize_abs_tryte(s + 0.5)
-            q_out[j] = to_tryte(qi)
+            qi = f64_trunc_i64(s + 0.5)
+            if qi > 364:
+                qi = 364
         else:
-            qn: i64 = quantize_abs_tryte((0.0 - s) + 0.5)
-            q_out[j] = to_tryte(0 - qn)
+            qi = f64_trunc_i64(s - 0.5)
+            if qi < -364:
+                qi = -364
+        q_out[j] = to_tryte(qi)
         j = j + 1
     return absmax / 364.0
 
@@ -143,11 +104,13 @@ export fn lm_linear_2b_off(w_packed: &[i64], w_word_off: i64, x_q: &[tryte], y_a
 
 export fn lm_causal_mha_step(q: &[f64], q_off: i64, k_cache: &[f64], v_cache: &[f64], kv_layer_off: i64, out: &mut [f64], out_off: i64, scores: &mut [f64], score_off: i64, pos: i64, d_model: i64, n_heads: i64) -> i64:
     head_dim: i64 = d_model / n_heads
-    inv_sqrt_hd: f64 = 1.0 / sqrt_newton(to_f64(head_dim))
+    inv_sqrt_hd: f64 = 1.0 / sqrt(to_f64(head_dim))
     seq_len: i64 = pos + 1
     mut h: i64 = 0
     while h < n_heads:
         h_off: i64 = h * head_dim
+        qh_base: i64 = q_off + h_off
+        out_h: i64 = out_off + h_off
         # 1. Compute scaled causal dot products scores[0..pos] and track max_score
         mut max_s: f64 = -1000000000.0
         mut t: i64 = 0
@@ -156,7 +119,7 @@ export fn lm_causal_mha_step(q: &[f64], q_off: i64, k_cache: &[f64], v_cache: &[
             mut dot: f64 = 0.0
             mut di: i64 = 0
             while di < head_dim:
-                dot = dot + q[q_off + h_off + di] * k_cache[k_base + di]
+                dot = dot + q[qh_base + di] * k_cache[k_base + di]
                 di = di + 1
             sc: f64 = dot * inv_sqrt_hd
             scores[score_off + t] = sc
@@ -175,7 +138,7 @@ export fn lm_causal_mha_step(q: &[f64], q_off: i64, k_cache: &[f64], v_cache: &[
         # 3. Weighted sum of V cache vectors
         mut d0: i64 = 0
         while d0 < head_dim:
-            out[out_off + h_off + d0] = 0.0
+            out[out_h + d0] = 0.0
             d0 = d0 + 1
         mut t3: i64 = 0
         while t3 < seq_len:
@@ -183,10 +146,49 @@ export fn lm_causal_mha_step(q: &[f64], q_off: i64, k_cache: &[f64], v_cache: &[
             v_base: i64 = kv_layer_off + t3 * d_model + h_off
             mut dj: i64 = 0
             while dj < head_dim:
-                out[out_off + h_off + dj] = out[out_off + h_off + dj] + prob * v_cache[v_base + dj]
+                out[out_h + dj] = out[out_h + dj] + prob * v_cache[v_base + dj]
                 dj = dj + 1
             t3 = t3 + 1
         h = h + 1
+    return 0
+
+export fn lm_scale_store_off(acc: &[i64], acc_off: i64, scale: f64, dst: &mut [f64], dst_off: i64, d: i64) -> i64:
+    mut i: i64 = 0
+    while i < d:
+        dst[dst_off + i] = to_f64(acc[acc_off + i]) * scale
+        i = i + 1
+    return 0
+
+export fn lm_scale_add_off(acc: &[i64], acc_off: i64, scale: f64, dst: &mut [f64], dst_off: i64, d: i64) -> i64:
+    mut i: i64 = 0
+    while i < d:
+        dst[dst_off + i] = dst[dst_off + i] + to_f64(acc[acc_off + i]) * scale
+        i = i + 1
+    return 0
+
+export fn lm_relu2_gate_off(acc: &[i64], u_off: i64, sg: f64, su: f64, out: &mut [f64], out_off: i64, d_ff: i64) -> i64:
+    mut i: i64 = 0
+    while i < d_ff:
+        gv: f64 = to_f64(acc[i]) * sg
+        if gv > 0.0:
+            uv: f64 = to_f64(acc[u_off + i]) * su
+            out[out_off + i] = gv * gv * uv
+        else:
+            out[out_off + i] = 0.0
+        i = i + 1
+    return 0
+
+export fn lm_head_tied_off(norm: &[f64], norm_off: i64, tok_emb: &[f64], logits_out: &mut [f64], vocab_size: i64, d_model: i64) -> i64:
+    mut v: i64 = 0
+    while v < vocab_size:
+        eb: i64 = v * d_model
+        mut ldot: f64 = 0.0
+        mut k: i64 = 0
+        while k < d_model:
+            ldot = ldot + norm[norm_off + k] * tok_emb[eb + k]
+            k = k + 1
+        logits_out[v] = ldot
+        v = v + 1
     return 0
 
 export fn bitnet_lm_forward_token(tok_emb: &[f64], pos_emb: &[f64], gammas: &[f64], w_2bit: &[i64], alphas: &[f64], k_cache: &mut [f64], v_cache: &mut [f64], scratch_f64: &mut [f64], scratch_q: &mut [tryte], scratch_acc: &mut [i64], logits_out: &mut [f64], token_id: i64, pos: i64, n_layers: i64, d_model: i64, n_heads: i64, d_ff: i64, vocab_size: i64, max_seq: i64, eps: f64) -> i64:
@@ -238,19 +240,13 @@ export fn bitnet_lm_forward_token(tok_emb: &[f64], pos_emb: &[f64], gammas: &[f6
         a_k_idx: i64 = l_abase + 1
         sq: f64 = sc_a * alphas[l_abase]
         sk: f64 = sc_a * alphas[a_k_idx]
-        mut qi: i64 = 0
-        while qi < d_model:
-            scratch_f64[off_q + qi] = to_f64(scratch_acc[qi]) * sq
-            k_cache[kv_pos_off + qi] = to_f64(scratch_acc[d_ff + qi]) * sk
-            qi = qi + 1
+        _qs: i64 = lm_scale_store_off(scratch_acc, 0, sq, scratch_f64, off_q, d_model)
+        _ks: i64 = lm_scale_store_off(scratch_acc, d_ff, sk, k_cache, kv_pos_off, d_model)
 
         _v1: i64 = lm_linear_2b_off(w_2bit, l_wbase + 2 * w_dd, scratch_q, scratch_acc, 0, d_model, d_model)
         a_v_idx: i64 = l_abase + 2
         sv: f64 = sc_a * alphas[a_v_idx]
-        mut vi: i64 = 0
-        while vi < d_model:
-            v_cache[kv_pos_off + vi] = to_f64(scratch_acc[vi]) * sv
-            vi = vi + 1
+        _vs: i64 = lm_scale_store_off(scratch_acc, 0, sv, v_cache, kv_pos_off, d_model)
 
         # 2c. Causal Multi-Head Attention over KV-Cache [0..pos]
         _mha: i64 = lm_causal_mha_step(scratch_f64, off_q, k_cache, v_cache, l_kvbase, scratch_f64, off_attn, scratch_f64, off_scores, pos, d_model, n_heads)
@@ -260,10 +256,7 @@ export fn bitnet_lm_forward_token(tok_emb: &[f64], pos_emb: &[f64], gammas: &[f6
         _o1: i64 = lm_linear_2b_off(w_2bit, l_wbase + 3 * w_dd, scratch_q, scratch_acc, 0, d_model, d_model)
         a_o_idx: i64 = l_abase + 3
         so: f64 = sc_o * alphas[a_o_idx]
-        mut oi: i64 = 0
-        while oi < d_model:
-            scratch_f64[off_x + oi] = scratch_f64[off_x + oi] + to_f64(scratch_acc[oi]) * so
-            oi = oi + 1
+        _oa: i64 = lm_scale_add_off(scratch_acc, 0, so, scratch_f64, off_x, d_model)
 
         # 2e. Pre-FFN RMSNorm + Online Tryte Quantization
         _r2: i64 = lm_rmsnorm_off(scratch_f64, off_x, gammas, (layer * 2 + 1) * d_model, scratch_f64, off_norm, d_model, eps)
@@ -276,40 +269,20 @@ export fn bitnet_lm_forward_token(tok_emb: &[f64], pos_emb: &[f64], gammas: &[f6
         a_u_idx: i64 = l_abase + 5
         sg: f64 = sc_f * alphas[a_g_idx]
         su: f64 = sc_f * alphas[a_u_idx]
-        mut fi: i64 = 0
-        while fi < d_ff:
-            gv: f64 = to_f64(scratch_acc[fi]) * sg
-            if gv > 0.0:
-                uv: f64 = to_f64(scratch_acc[d_ff + fi]) * su
-                scratch_f64[off_mid + fi] = gv * gv * uv
-            else:
-                scratch_f64[off_mid + fi] = 0.0
-            fi = fi + 1
+        _rg: i64 = lm_relu2_gate_off(scratch_acc, d_ff, sg, su, scratch_f64, off_mid, d_ff)
 
         # 2g. Online Re-quant + Down 2-bit BitNet projection + Residual Add
         sc_m: f64 = lm_quantize_tryte_off(scratch_f64, off_mid, scratch_q, d_ff)
         _d1: i64 = lm_linear_2b_off(w_2bit, l_wbase + 4 * w_dd + 2 * w_fd, scratch_q, scratch_acc, 0, d_model, d_ff)
         a_d_idx: i64 = l_abase + 6
         sd: f64 = sc_m * alphas[a_d_idx]
-        mut di: i64 = 0
-        while di < d_model:
-            scratch_f64[off_x + di] = scratch_f64[off_x + di] + to_f64(scratch_acc[di]) * sd
-            di = di + 1
+        _da: i64 = lm_scale_add_off(scratch_acc, 0, sd, scratch_f64, off_x, d_model)
 
         layer = layer + 1
 
     # 3. Final RMSNorm + Tied Embedding LM Head -> logits_out[0..vocab_size]
     _rf: i64 = lm_rmsnorm_off(scratch_f64, off_x, gammas, (n_layers * 2) * d_model, scratch_f64, off_norm, d_model, eps)
-    mut v: i64 = 0
-    while v < vocab_size:
-        eb: i64 = v * d_model
-        mut ldot: f64 = 0.0
-        mut k: i64 = 0
-        while k < d_model:
-            ldot = ldot + scratch_f64[off_norm + k] * tok_emb[eb + k]
-            k = k + 1
-        logits_out[v] = ldot
-        v = v + 1
+    _lh: i64 = lm_head_tied_off(scratch_f64, off_norm, tok_emb, logits_out, vocab_size, d_model)
     return 0
 
 fn main() -> i64:

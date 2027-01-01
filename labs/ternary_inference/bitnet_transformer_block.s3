@@ -63,7 +63,7 @@ export fn bitnet_rmsnorm(x: &[f64], gamma: &[f64], out: &mut [f64], d: i64, eps:
         v: f64 = x[i]
         ss = ss + v * v
         i = i + 1
-    inv_rms: f64 = 1.0 / sqrt_newton(ss / to_f64(d) + eps)
+    inv_rms: f64 = 1.0 / sqrt(ss / to_f64(d) + eps)
     mut j: i64 = 0
     while j < d:
         out[j] = x[j] * inv_rms * gamma[j]
@@ -81,22 +81,22 @@ export fn bitnet_quantize_tryte(x: &[f64], q_out: &mut [tryte], d: i64) -> f64:
         if av > absmax:
             absmax = av
         i = i + 1
-    if absmax <= 0.0:
-        mut z: i64 = 0
-        while z < d:
-            q_out[z] = 0
-            z = z + 1
-        return 0.0
-    inv_scale: f64 = 364.0 / absmax
+    mut inv_scale: f64 = 0.0
+    if absmax > 0.0:
+        inv_scale = 364.0 / absmax
     mut j: i64 = 0
     while j < d:
         s: f64 = x[j] * inv_scale
+        mut qi: i64 = 0
         if s >= 0.0:
-            qi: i64 = quantize_abs_tryte(s + 0.5)
-            q_out[j] = to_tryte(qi)
+            qi = f64_trunc_i64(s + 0.5)
+            if qi > 364:
+                qi = 364
         else:
-            qn: i64 = quantize_abs_tryte((0.0 - s) + 0.5)
-            q_out[j] = to_tryte(0 - qn)
+            qi = f64_trunc_i64(s - 0.5)
+            if qi < -364:
+                qi = -364
+        q_out[j] = to_tryte(qi)
         j = j + 1
     return absmax / 364.0
 

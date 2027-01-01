@@ -185,7 +185,7 @@ class FunctionBudgetPlan:
 def _barrier_type(instruction: AssemblyInstruction) -> str | None:
     opcode = instruction.opcode
     if opcode is AssemblyOpcode.TCALL:
-        if instruction.callee in BITWISE_INTRINSIC_SIGNATURES:
+        if instruction.callee in BITWISE_INTRINSIC_SIGNATURES or instruction.callee == "sqrt":
             return None
         return "call"
     if opcode in {AssemblyOpcode.TBR3, AssemblyOpcode.TJMP}:
