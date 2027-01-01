@@ -1,0 +1,108 @@
+name: Publish s3-bootstrap to PyPI
+
+on:
+  workflow_dispatch:
+  release:
+    types: [published]
+
+concurrency:
+  group: publish-pypi-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build and verify reproducible distributions
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install build and check tooling
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install "build>=1.2" "twine>=5"
+
+      - name: Build reproducible wheel and sdist twice
+        env:
+          SOURCE_DATE_EPOCH: "1700000000"
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          python -m build --wheel --sdist --outdir dist
+          python -m build --wheel --sdist --outdir dist-check
+          python - <<'PY'
+          from __future__ import annotations
+          import hashlib
+          import pathlib
+          import os
+          import tomllib
+
+          pyproject = tomllib.loads(pathlib.Path("pyproject.toml").read_text(encoding="utf-8"))
+          project = pyproject["project"]
+          assert project["name"] == "s3-bootstrap", f"Unexpected package name: {project['name']}"
+          version = project["version"]
+
+          tag = os.environ.get("RELEASE_TAG", "")
+          if tag:
+              expected_tag = f"v{version}"
+              assert tag == expected_tag, f"Release tag {tag!r} does not match pyproject.toml version {expected_tag!r}"
+
+          for suffix in ("*.whl", "*.tar.gz"):
+              a = next(pathlib.Path("dist").glob(suffix))
+              b = next(pathlib.Path("dist-check").glob(suffix))
+              ha = hashlib.sha256(a.read_bytes()).hexdigest()
+              hb = hashlib.sha256(b.read_bytes()).hexdigest()
+              assert ha == hb, f"Non-reproducible archive: {a.name} ({ha} != {hb})"
+              print(f"VERIFIED REPRODUCIBLE: {a.name} sha256={ha}")
+          PY
+        shell: bash
+
+      - name: Validate distribution metadata with twine
+        run: python -m twine check --strict dist/*
+
+      - name: Smoke-test installed wheel in a clean virtual environment
+        run: |
+          python -m venv .publish-smoke-venv
+          .publish-smoke-venv/bin/python -m pip install --upgrade pip
+          .publish-smoke-venv/bin/python -m pip install dist/*.whl
+          .publish-smoke-venv/bin/s3 --help >/dev/null
+          out="$(.publish-smoke-venv/bin/s3 run examples/tutorial/01-primeiro.s3)"
+          echo "$out"
+          echo "$out" | grep -q "program returned: 6"
+
+      - name: Upload verified distributions
+        uses: actions/upload-artifact@v4
+        with:
+          name: s3-bootstrap-dist
+          path: dist/
+          retention-days: 7
+
+  publish-pypi:
+    name: Publish to PyPI (OIDC Trusted Publisher)
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/p/s3-bootstrap
+    permissions:
+      id-token: write
+    steps:
+      - name: Download verified distributions
+        uses: actions/download-artifact@v4
+        with:
+          name: s3-bootstrap-dist
+          path: dist/
+
+      - name: Publish distributions to PyPI
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist/
