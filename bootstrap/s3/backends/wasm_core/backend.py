@@ -96,6 +96,9 @@ _SUPPORTED_OPS = {
 _VAL_I32 = 0x7F
 _VAL_I64 = 0x7E
 _VAL_F64 = 0x7C
+_VAL_V128 = 0x7B
+_BITNET2B_SHUF_CONST = bytes((0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3))
+_BITNET2B_MUL_CONST = struct.pack("<8H", 64, 16, 4, 1, 64, 16, 4, 1)
 
 
 def _f64_bits(value: float | int) -> int:
@@ -452,6 +455,8 @@ class _FunctionContext:
     regs_needing_flags: frozenset[int] = frozenset()
     mems_needing_flags: frozenset[int] = frozenset()
     allow_packed_slices: bool = False
+    enable_simd: bool = False
+    simd_v128_base: int = 0
 
 
 class _Code:
@@ -485,6 +490,81 @@ class _Code:
     def local_set(self, index: int) -> None:
         self.op(0x21)
         self.u32(index)
+
+    def local_tee(self, index: int) -> None:
+        self.op(0x22)
+        self.u32(index)
+
+    def simd(self, opcode: int) -> None:
+        self.op(0xFD)
+        self.u32(opcode)
+
+    def v128_const(self, raw16: bytes) -> None:
+        if len(raw16) != 16:
+            raise WasmCoreError("v128.const requires exactly 16 bytes")
+        self.simd(0x0C)
+        self.data.extend(raw16)
+
+    def v128_load(self, align: int, offset: int) -> None:
+        self.simd(0x00)
+        self.u32(align)
+        self.u32(offset)
+
+    def v128_load8x8_s(self, align: int, offset: int) -> None:
+        self.simd(0x01)
+        self.u32(align)
+        self.u32(offset)
+
+    def v128_load32_zero(self, align: int, offset: int) -> None:
+        self.simd(0x5C)
+        self.u32(align)
+        self.u32(offset)
+
+    def i8x16_swizzle(self) -> None:
+        self.simd(0x0E)
+
+    def i16x8_splat(self) -> None:
+        self.simd(0x10)
+
+    def i32x4_splat(self) -> None:
+        self.simd(0x11)
+
+    def i32x4_extract_lane(self, lane: int) -> None:
+        self.simd(0x1B)
+        self.op(lane)
+
+    def i16x8_eq(self) -> None:
+        self.simd(0x2D)
+
+    def v128_and(self) -> None:
+        self.simd(0x4E)
+
+    def i16x8_extend_low_i8x16_u(self) -> None:
+        self.simd(0x89)
+
+    def i16x8_extend_high_i8x16_u(self) -> None:
+        self.simd(0x8A)
+
+    def i16x8_shr_u(self) -> None:
+        self.simd(0x8D)
+
+    def i16x8_sub(self) -> None:
+        self.simd(0x91)
+
+    def i16x8_mul(self) -> None:
+        self.simd(0x95)
+
+    def i16x8_min_s(self) -> None:
+        self.simd(0x96)
+
+    def i16x8_max_s(self) -> None:
+        self.simd(0x98)
+
+    def i32x4_add(self) -> None:
+        self.simd(0xAE)
+
+    def i32x4_dot_i16x8_s(self) -> None:
+        self.simd(0xBA)
 
     def global_get(self, index: int) -> None:
         self.op(0x23)
@@ -753,6 +833,16 @@ def _single_natural_loop_plan(
     if cfg.nodes[header].predecessors - members and len(cfg.nodes[header].predecessors - members) > 1:
         return None
     blocks = {block.label: block for block in function.blocks}
+    pre_cur = cfg.entry_name
+    pre_seen: set[str] = set()
+    while pre_cur != header:
+        if pre_cur in pre_seen or pre_cur not in blocks:
+            return None
+        pre_seen.add(pre_cur)
+        pre_term = blocks[pre_cur].instructions[-1]
+        if pre_term.opcode is not Op.TJMP or len(pre_term.labels) != 1:
+            return None
+        pre_cur = pre_term.labels[0]
     latches = [
         name
         for name in members
@@ -1518,6 +1608,7 @@ def _plan_function(
     activation_arena_bytes: int,
     maximum_activation_frames: int,
     allow_packed_slices: bool = False,
+    enable_simd: bool = False,
 ) -> _FunctionContext:
     cfg = _to_cfg(function)
     dominators = DominatorTree.build(cfg)
@@ -1527,7 +1618,7 @@ def _plan_function(
     nested_plan: _NestedLoopPlan | None = None
     if loop_plan is not None:
         lowering = "native-natural-loop"
-    elif len(loops) >= 2:
+    elif len(loops) >= 1:
         nested_plan = _plan_nested_loops(function, cfg, dominators, loops, reachable)
         lowering = "nested-natural-loops" if nested_plan is not None else "dispatcher"
     elif not loops and _is_linear_cfg(function, cfg):
@@ -1594,13 +1685,18 @@ def _plan_function(
     index += 1
     fast_i32_base = index
     fast_i64_base = index
+    simd_v128_base = index
     if nested_plan is not None:
-        # 3 i32 locals (w_ptr, x_ptr, end_ptr) + 3 i64 locals (saved_fuel_cost, saved_acc, aux)
-        local_types.extend((_VAL_I32, _VAL_I32, _VAL_I32))
-        index += 3
+        # 4 i32 locals (w_ptr, x_ptr, end_ptr, chunk_end) + 3 i64 locals (saved_fuel_cost, saved_acc, aux)
+        local_types.extend((_VAL_I32, _VAL_I32, _VAL_I32, _VAL_I32))
+        index += 4
         fast_i64_base = index
         local_types.extend((_VAL_I64, _VAL_I64, _VAL_I64))
         index += 3
+        if enable_simd:
+            simd_v128_base = index
+            local_types.extend((_VAL_V128,) * 7)
+            index += 7
     frame_size = max(
         (
             item.initialization_offset + item.memory.length
@@ -1645,6 +1741,8 @@ def _plan_function(
         regs_needing_flags,
         mems_needing_flags,
         allow_packed_slices,
+        enable_simd,
+        simd_v128_base,
     )
 
 
@@ -2771,12 +2869,30 @@ class _FunctionEmitter:
                 exit_lbl = f"$nexit:{child.header}"
                 hdr_lbl = f"$nhdr:{child.header}"
                 fast_spec = self._match_fast_wasm_dot_loop(child, plan)
+                bitnet_spec = (
+                    self._match_fast_wasm_bitnet2b_loop(child, plan)
+                    if fast_spec is None and self.ctx.enable_simd
+                    else None
+                )
                 if fast_spec is not None:
                     self.code.block(
                         "block",
                         exit_lbl,
                         lambda c=child, hl=hdr_lbl, el=exit_lbl, fs=fast_spec: (
                             self._emit_fast_wasm_dot_loop(fs, el),
+                            self.code.block(
+                                "loop",
+                                hl,
+                                lambda: self._emit_structured_region(c.header, None, c, plan),
+                            ),
+                        ),
+                    )
+                elif bitnet_spec is not None:
+                    self.code.block(
+                        "block",
+                        exit_lbl,
+                        lambda c=child, hl=hdr_lbl, el=exit_lbl, bs=bitnet_spec: (
+                            self._emit_fast_wasm_bitnet2b_loop(bs, el),
                             self.code.block(
                                 "loop",
                                 hl,
@@ -3879,7 +3995,27 @@ class _FunctionEmitter:
                 self.code.branch_if(loop_lbl)
 
             if is_packed:
-                self.code.block("loop", loop_lbl, _emit_inner_body)
+                if self.ctx.enable_simd:
+                    self._emit_packed_simd_body(
+                        w_ptr,
+                        x_ptr,
+                        end_ptr,
+                        acc_loc,
+                        aux_i64,
+                        is_match=is_match,
+                        w_zero_slack=w_zero_slack,
+                        exit_lbl=exit_lbl,
+                    )
+                    # Scalar tail for remaining 0..15 elements
+                    self.code.local_get(x_ptr)
+                    self.code.local_get(end_ptr)
+                    self.code.op(0x49)  # x_ptr <u end_ptr
+                    self.code.if_else(
+                        lambda: self.code.block("loop", loop_lbl, _emit_inner_body),
+                        lambda: None,
+                    )
+                else:
+                    self.code.block("loop", loop_lbl, _emit_inner_body)
                 if w_zero_slack > 0:
                     # Refund exact slack fuel for neutral arms
                     self.code.local_get(self.ctx.fuel_local)
@@ -3915,6 +4051,789 @@ class _FunctionEmitter:
                 self.code.local_set(self.ctx.fuel_local)
                 self.code.local_get(saved_acc)
                 self.code.local_set(acc_loc)
+
+        self.code.block("block", skip_lbl, _emit_guarded_body)
+
+    def _emit_v128_i32x4_hsum_add_i64(self, v_loc: int, target_i64_loc: int) -> None:
+        """Add the 4 signed i32 lanes of v_loc into target_i64_loc."""
+        self.code.local_get(target_i64_loc)
+        for lane in range(4):
+            self.code.local_get(v_loc)
+            self.code.i32x4_extract_lane(lane)
+            self.code.op(0xAC)  # i64.extend_i32_s
+            self.code.op(0x7C)  # i64.add
+        self.code.local_set(target_i64_loc)
+
+    def _emit_packed_simd_body(
+        self,
+        w_ptr: int,
+        x_ptr: int,
+        end_ptr: int,
+        acc_loc: int,
+        aux_i64: int,
+        *,
+        is_match: bool,
+        w_zero_slack: int,
+        exit_lbl: str,
+    ) -> None:
+        """Emit chunked 16-wide W3C WASM SIMD v128 dot-product loop for &[trit] x &[tryte]."""
+        chunk_end = self.ctx.fast_i32_base + 3
+        rem_i32 = self.ctx.memory_index_i32_local
+        v_acc0 = self.ctx.simd_v128_base + 0
+        v_acc1 = self.ctx.simd_v128_base + 1
+        v_zcnt = self.ctx.simd_v128_base + 2
+        v_neg1 = self.ctx.simd_v128_base + 3
+        v_pos1 = self.ctx.simd_v128_base + 4
+        v_zero = self.ctx.simd_v128_base + 5
+        v_tmp = self.ctx.simd_v128_base + 6
+        count_zeros = is_match and w_zero_slack > 0
+
+        if is_match:
+            self.code.op(0x41)
+            self.code.i32(-1)
+            self.code.i16x8_splat()
+            self.code.local_set(v_neg1)
+            self.code.op(0x41)
+            self.code.i32(1)
+            self.code.i16x8_splat()
+            self.code.local_set(v_pos1)
+            if count_zeros:
+                self.code.op(0x41)
+                self.code.i32(0)
+                self.code.i16x8_splat()
+                self.code.local_set(v_zero)
+
+        chunk_lbl = f"$vchunk:{exit_lbl}"
+        vloop_lbl = f"$vloop:{exit_lbl}"
+
+        def _emit_half(w_off: int, x_off: int, acc_v: int) -> None:
+            self.code.local_get(w_ptr)
+            self.code.v128_load8x8_s(0, w_off)
+            if is_match:
+                self.code.local_get(v_neg1)
+                self.code.i16x8_max_s()
+                self.code.local_get(v_pos1)
+                self.code.i16x8_min_s()
+                if count_zeros:
+                    self.code.local_tee(v_tmp)
+                    self.code.local_get(v_zcnt)
+                    self.code.local_get(v_tmp)
+                    self.code.local_get(v_zero)
+                    self.code.i16x8_eq()
+                    self.code.i16x8_sub()
+                    self.code.local_set(v_zcnt)
+            self.code.local_get(x_ptr)
+            self.code.v128_load(1, x_off)
+            self.code.i32x4_dot_i16x8_s()
+            self.code.local_get(acc_v)
+            self.code.i32x4_add()
+            self.code.local_set(acc_v)
+
+        def _emit_vec_inner() -> None:
+            _emit_half(0, 0, v_acc0)
+            _emit_half(8, 16, v_acc1)
+            self.code.local_get(w_ptr)
+            self.code.op(0x41)
+            self.code.i32(16)
+            self.code.op(0x6A)
+            self.code.local_set(w_ptr)
+            self.code.local_get(x_ptr)
+            self.code.op(0x41)
+            self.code.i32(32)
+            self.code.op(0x6A)
+            self.code.local_tee(x_ptr)
+            self.code.local_get(chunk_end)
+            self.code.op(0x49)  # i32.lt_u
+            self.code.branch_if(vloop_lbl)
+
+        def _emit_chunk_loop() -> None:
+            # vec_rem = (end_ptr - x_ptr) & ~31; step = min_u(2048, vec_rem) (<= 1024 trytes, overflow-free!)
+            self.code.local_get(end_ptr)
+            self.code.local_get(x_ptr)
+            self.code.op(0x6B)  # i32.sub
+            self.code.op(0x41)
+            self.code.i32(-32)
+            self.code.op(0x71)  # i32.and
+            self.code.local_set(rem_i32)
+            self.code.op(0x41)
+            self.code.i32(2048)
+            self.code.local_get(rem_i32)
+            self.code.local_get(rem_i32)
+            self.code.op(0x41)
+            self.code.i32(2048)
+            self.code.op(0x4B)  # i32.gt_u
+            self.code.op(0x1B)  # select(2048, rem, rem > 2048)
+            self.code.local_get(x_ptr)
+            self.code.op(0x6A)
+            self.code.local_set(chunk_end)
+
+            self.code.op(0x41)
+            self.code.i32(0)
+            self.code.i32x4_splat()
+            self.code.local_tee(v_acc0)
+            self.code.local_set(v_acc1)
+            if count_zeros:
+                self.code.local_get(v_zero)
+                self.code.local_set(v_zcnt)
+
+            self.code.block("loop", vloop_lbl, _emit_vec_inner)
+
+            self.code.local_get(v_acc0)
+            self.code.local_get(v_acc1)
+            self.code.i32x4_add()
+            self.code.local_set(v_acc0)
+            self._emit_v128_i32x4_hsum_add_i64(v_acc0, acc_loc)
+
+            if count_zeros:
+                self.code.local_get(v_zcnt)
+                self.code.local_get(v_pos1)
+                self.code.i32x4_dot_i16x8_s()
+                self.code.local_set(v_zcnt)
+                self._emit_v128_i32x4_hsum_add_i64(v_zcnt, aux_i64)
+
+            self.code.local_get(end_ptr)
+            self.code.local_get(x_ptr)
+            self.code.op(0x6B)
+            self.code.op(0x41)
+            self.code.i32(32)
+            self.code.op(0x4F)  # i32.ge_u
+            self.code.branch_if(chunk_lbl)
+
+        # Only enter vector chunk loop when at least 16 elements (32 bytes of x) remain
+        self.code.local_get(end_ptr)
+        self.code.local_get(x_ptr)
+        self.code.op(0x6B)
+        self.code.op(0x41)
+        self.code.i32(32)
+        self.code.op(0x4F)
+        self.code.if_else(
+            lambda: self.code.block("loop", chunk_lbl, _emit_chunk_loop),
+            lambda: None,
+        )
+
+    def _match_fast_wasm_bitnet2b_loop(
+        self,
+        child: _NestedLoopNode,
+        plan: _NestedLoopPlan,
+    ) -> dict[str, object] | None:
+        """Recognize 2-bit packed BitNet k-loop (32 trits/i64 word) for WASM SIMD v128."""
+        sub_headers = [h for h in plan.loops_by_header if h != child.header and h in child.members]
+        if len(sub_headers) != 1:
+            return None
+        inner = plan.loops_by_header[sub_headers[0]]
+        if len(inner.members) != 2:
+            return None
+        if any(h != inner.header and h in inner.members for h in plan.loops_by_header):
+            return None
+
+        hdr_k = self.blocks[child.header]
+        if not hdr_k.instructions or hdr_k.instructions[-1].opcode is not Op.TBR3:
+            return None
+        hdr_k_br = hdr_k.instructions[-1]
+        body_k_lbl = hdr_k_br.labels[0]
+        if body_k_lbl not in child.members or body_k_lbl in inner.members:
+            return None
+        ek1 = _classify_structured_target(hdr_k_br.labels[1], None, child)
+        ek2 = _classify_structured_target(hdr_k_br.labels[2], None, child)
+        if ek1[0] != "break" or ek2[0] != "break" or ek1[1] != ek2[1]:
+            return None
+        exit_k_tramp_cost = ek1[1]
+
+        # Parse hdr_k: TLOAD(m_k) < bound_reg
+        hk_loads: dict[int, int] = {}
+        trel_k: AssemblyInstruction | None = None
+        for ins in hdr_k.instructions[:-1]:
+            if ins.opcode is Op.TLOAD and ins.memory is not None:
+                hk_loads[ins.registers[0]] = ins.memory
+            elif ins.opcode is Op.TREL and ins.registers[0] == hdr_k_br.registers[0] and ins.immediate == 2:
+                trel_k = ins
+        if trel_k is None or len(trel_k.registers) != 3:
+            return None
+        m_k = hk_loads.get(trel_k.registers[1])
+        bound_reg = trel_k.registers[2]
+        if m_k is None or m_k not in self.ctx.memory_values or m_k in self.ctx.memory_flags:
+            return None
+        if bound_reg not in self.ctx.registers or bound_reg in self.ctx.register_flags:
+            return None
+
+        # Verify no loop-defined register escapes and bound_reg is invariant
+        loop_defs: set[int] = set()
+        for lbl in child.members:
+            for ins in self.blocks[lbl].instructions:
+                _, writes = _insn_read_write_regs(ins)
+                if bound_reg in writes:
+                    return None
+                loop_defs.update(writes)
+        for blk in self.function.blocks:
+            if blk.label in child.members:
+                continue
+            for ins in blk.instructions:
+                reads, _ = _insn_read_write_regs(ins)
+                if loop_defs.intersection(reads):
+                    return None
+
+        # Parse body_k: word = w[wbase + k]; xbase = k * 32; b = 0; jmp inner.header
+        body_k = self.blocks[body_k_lbl]
+        if not body_k.instructions or body_k.instructions[-1].opcode is not Op.TJMP:
+            return None
+        if body_k.instructions[-1].labels[0] != inner.header:
+            return None
+        bk_consts: dict[int, int] = {}
+        bk_loads: dict[int, int] = {}
+        bk_tadd: dict[int, tuple[int, int]] = {}
+        bk_tmul: dict[int, tuple[int, int]] = {}
+        bk_mov: dict[int, int] = {}
+        w_ld: AssemblyInstruction | None = None
+        m_word: int | None = None
+        m_b: int | None = None
+        xbase_regs: set[int] = set()
+        for ins in body_k.instructions[:-1]:
+            op = ins.opcode
+            if op is Op.TCONST and isinstance(ins.immediate, int):
+                bk_consts[ins.registers[0]] = ins.immediate
+            elif op is Op.TLOAD and ins.memory is not None:
+                bk_loads[ins.registers[0]] = ins.memory
+            elif op is Op.TADD and len(ins.registers) == 3:
+                bk_tadd[ins.registers[0]] = (ins.registers[1], ins.registers[2])
+            elif op is Op.TMUL and len(ins.registers) == 3:
+                d, a, b = ins.registers
+                bk_tmul[d] = (a, b)
+                if (bk_loads.get(a) == m_k and bk_consts.get(b) == 32) or (
+                    bk_loads.get(b) == m_k and bk_consts.get(a) == 32
+                ):
+                    xbase_regs.add(d)
+            elif op is Op.TMOV and len(ins.registers) == 2:
+                d, s = ins.registers
+                bk_mov[d] = s
+                if s in xbase_regs:
+                    xbase_regs.add(d)
+            elif op is Op.TSLOAD:
+                if w_ld is not None:
+                    return None
+                w_ld = ins
+            elif op is Op.TSTORE and ins.memory is not None:
+                val_r = ins.registers[1]
+                if w_ld is not None and val_r == w_ld.registers[0] and m_word is None:
+                    m_word = ins.memory
+                elif bk_consts.get(val_r) == 0 and m_b is None:
+                    m_b = ins.memory
+                else:
+                    return None
+            else:
+                return None
+        if w_ld is None or m_word is None or m_b is None or not xbase_regs:
+            return None
+        if m_word not in self.ctx.memory_values or m_b not in self.ctx.memory_values:
+            return None
+        if len({m_k, m_word, m_b}) != 3:
+            return None
+        if self._slice_targets.get(w_ld.registers[1], Ty.I64) is not Ty.I64:
+            return None
+
+        # Extract w_base (optional) from w_ld index
+        idx_r = w_ld.registers[3]
+        w_base_reg: int | None = None
+        w_base_mem: int | None = None
+        if bk_loads.get(idx_r) == m_k:
+            pass
+        elif idx_r in bk_tadd:
+            a, b = bk_tadd[idx_r]
+            base_cand = b if bk_loads.get(a) == m_k else (a if bk_loads.get(b) == m_k else None)
+            if base_cand is None:
+                return None
+            if base_cand in bk_loads:
+                w_base_mem = bk_loads[base_cand]
+                if w_base_mem not in self.ctx.memory_values or w_base_mem in self.ctx.memory_flags:
+                    return None
+            elif base_cand not in loop_defs and base_cand not in self.ctx.register_flags:
+                w_base_reg = base_cand
+            else:
+                return None
+        else:
+            return None
+
+        # Parse inner header (hdr_b): TLOAD(m_b) < 32
+        hdr_b = self.blocks[inner.header]
+        if not hdr_b.instructions or hdr_b.instructions[-1].opcode is not Op.TBR3:
+            return None
+        hdr_b_br = hdr_b.instructions[-1]
+        body_b_lbl = hdr_b_br.labels[0]
+        if body_b_lbl not in inner.members or body_b_lbl == inner.header:
+            return None
+        eb1 = _classify_structured_target(hdr_b_br.labels[1], None, inner)
+        eb2 = _classify_structured_target(hdr_b_br.labels[2], None, inner)
+        if eb1[0] != "break" or eb2[0] != "break" or eb1[1] != eb2[1]:
+            return None
+        exit_b_tramp_cost = eb1[1]
+        hb_consts: dict[int, int] = {}
+        hb_loads: dict[int, int] = {}
+        trel_b: AssemblyInstruction | None = None
+        for ins in hdr_b.instructions[:-1]:
+            if ins.opcode is Op.TCONST and isinstance(ins.immediate, int):
+                hb_consts[ins.registers[0]] = ins.immediate
+            elif ins.opcode is Op.TLOAD and ins.memory is not None:
+                hb_loads[ins.registers[0]] = ins.memory
+            elif ins.opcode is Op.TREL and ins.registers[0] == hdr_b_br.registers[0] and ins.immediate == 2:
+                trel_b = ins
+            else:
+                return None
+        if trel_b is None or hb_loads.get(trel_b.registers[1]) != m_b or hb_consts.get(trel_b.registers[2]) != 32:
+            return None
+
+        # Parse inner body (body_b)
+        body_b = self.blocks[body_b_lbl]
+        if not body_b.instructions or body_b.instructions[-1].opcode is not Op.TJMP:
+            return None
+        if body_b.instructions[-1].labels[0] != inner.header:
+            return None
+        bb_consts: dict[int, int] = {}
+        bb_loads: dict[int, int] = {}
+        bb_tadd: dict[int, tuple[int, int]] = {}
+        bb_cvt: dict[int, int] = {}
+        code_regs: set[int] = set()
+        and_regs: set[int] = set()
+        shr_reg: int | None = None
+        x_ld: AssemblyInstruction | None = None
+        tmul: AssemblyInstruction | None = None
+        acc_add: AssemblyInstruction | None = None
+        m_acc: int | None = None
+        stored_word = False
+        stored_b = False
+        b_inc_reg: int | None = None
+        for ins in body_b.instructions[:-1]:
+            op = ins.opcode
+            if op is Op.TCONST and isinstance(ins.immediate, int):
+                bb_consts[ins.registers[0]] = ins.immediate
+            elif op is Op.TLOAD and ins.memory is not None:
+                bb_loads[ins.registers[0]] = ins.memory
+            elif op is Op.TCALL and ins.callee == "i64_and" and len(ins.registers) == 3:
+                d, a, b = ins.registers
+                if (bb_loads.get(a) == m_word and bb_consts.get(b) == 3) or (
+                    bb_loads.get(b) == m_word and bb_consts.get(a) == 3
+                ):
+                    and_regs.add(d)
+                else:
+                    return None
+            elif op is Op.TCALL and ins.callee == "i64_shr" and len(ins.registers) == 3:
+                d, a, b = ins.registers
+                if bb_loads.get(a) == m_word and bb_consts.get(b) == 2 and shr_reg is None:
+                    shr_reg = d
+                else:
+                    return None
+            elif op is Op.TNDIFF and len(ins.registers) == 3:
+                d, a, b = ins.registers
+                if a in and_regs and bb_consts.get(b) == 1:
+                    code_regs.add(d)
+                else:
+                    return None
+            elif op is Op.TMOV and len(ins.registers) == 2:
+                d, s = ins.registers
+                if s in code_regs:
+                    code_regs.add(d)
+                else:
+                    return None
+            elif op is Op.TADD and len(ins.registers) == 3:
+                d, a, b = ins.registers
+                bb_tadd[d] = (a, b)
+                if tmul is not None and tmul.registers[0] in (a, b):
+                    acc_add = ins
+                elif (bb_loads.get(a) == m_b and bb_consts.get(b) == 1) or (
+                    bb_loads.get(b) == m_b and bb_consts.get(a) == 1
+                ):
+                    b_inc_reg = d
+            elif op is Op.TSLOAD:
+                if x_ld is not None:
+                    return None
+                x_ld = ins
+            elif op is Op.TCVT and self.function.type_of(ins.registers[0]) is Ty.I64:
+                bb_cvt[ins.registers[0]] = ins.registers[1]
+            elif op is Op.TMUL and len(ins.registers) == 3:
+                if tmul is not None:
+                    return None
+                tmul = ins
+            elif op is Op.TSTORE and ins.memory is not None:
+                mem = ins.memory
+                val_r = ins.registers[1]
+                if mem == m_word and val_r == shr_reg:
+                    stored_word = True
+                elif mem == m_b and val_r == b_inc_reg:
+                    stored_b = True
+                elif acc_add is not None and val_r == acc_add.registers[0] and m_acc is None:
+                    m_acc = mem
+                else:
+                    return None
+            else:
+                return None
+
+        if (
+            x_ld is None
+            or tmul is None
+            or acc_add is None
+            or m_acc is None
+            or not stored_word
+            or not stored_b
+        ):
+            return None
+        if m_acc in {m_k, m_word, m_b} or m_acc not in self.ctx.memory_values or m_acc in self.ctx.memory_flags:
+            return None
+        if self._slice_targets.get(x_ld.registers[1], Ty.I64) is not Ty.TRYTE:
+            return None
+        # Verify x index is xbase + b
+        x_idx_pair = bb_tadd.get(x_ld.registers[3])
+        if x_idx_pair is None:
+            return None
+        xa, xb = x_idx_pair
+        if not ((xa in xbase_regs and bb_loads.get(xb) == m_b) or (xb in xbase_regs and bb_loads.get(xa) == m_b)):
+            return None
+        # Verify tmul multiplies code_reg and (optionally converted) x_ld
+        m1, m2 = tmul.registers[1], tmul.registers[2]
+        m1_raw = bb_cvt.get(m1, m1)
+        m2_raw = bb_cvt.get(m2, m2)
+        if not ((m1 in code_regs and m2_raw == x_ld.registers[0]) or (m2 in code_regs and m1_raw == x_ld.registers[0])):
+            return None
+        other_acc = acc_add.registers[2] if acc_add.registers[1] == tmul.registers[0] else acc_add.registers[1]
+        if bb_loads.get(other_acc) != m_acc:
+            return None
+
+        # Verify latch_k == inner.exit_join increments m_k by 1 and jumps back to child.header
+        latch_lbl = inner.exit_join
+        if latch_lbl not in child.members:
+            return None
+        latch_k = self.blocks[latch_lbl]
+        if not latch_k.instructions or latch_k.instructions[-1].opcode is not Op.TJMP:
+            return None
+        if latch_k.instructions[-1].labels[0] != child.header:
+            return None
+        lk_consts: dict[int, int] = {}
+        lk_loads: dict[int, int] = {}
+        k_inc_reg: int | None = None
+        k_stored = False
+        for ins in latch_k.instructions[:-1]:
+            if ins.opcode is Op.TCONST and isinstance(ins.immediate, int):
+                lk_consts[ins.registers[0]] = ins.immediate
+            elif ins.opcode is Op.TLOAD and ins.memory == m_k:
+                lk_loads[ins.registers[0]] = m_k
+            elif ins.opcode is Op.TADD and len(ins.registers) == 3:
+                d, a, b = ins.registers
+                if (a in lk_loads and lk_consts.get(b) == 1) or (b in lk_loads and lk_consts.get(a) == 1):
+                    k_inc_reg = d
+                else:
+                    return None
+            elif ins.opcode is Op.TSTORE and ins.memory == m_k and ins.registers[1] == k_inc_reg:
+                k_stored = True
+            else:
+                return None
+        if not k_stored:
+            return None
+
+        # Ensure child.members contains ONLY the verified blocks
+        allowed_members = {child.header, body_k_lbl, inner.header, body_b_lbl, latch_lbl} | set(inner.exit_trampolines)
+        if not child.members.issubset(allowed_members):
+            return None
+
+        w_iter = (
+            len(hdr_k.instructions)
+            + len(body_k.instructions)
+            + 32 * (len(hdr_b.instructions) + len(body_b.instructions))
+            + len(hdr_b.instructions)
+            + exit_b_tramp_cost
+            + len(latch_k.instructions)
+        )
+        w_exit = len(hdr_k.instructions) + exit_k_tramp_cost
+        return {
+            "m_k": m_k,
+            "m_acc": m_acc,
+            "m_word": m_word,
+            "m_b": m_b,
+            "bound_reg": bound_reg,
+            "w_ref": w_ld.registers[1],
+            "w_len": w_ld.registers[2],
+            "w_base_reg": w_base_reg,
+            "w_base_mem": w_base_mem,
+            "x_ref": x_ld.registers[1],
+            "x_len": x_ld.registers[2],
+            "w_iter": w_iter,
+            "w_exit": w_exit,
+        }
+
+    def _emit_fast_wasm_bitnet2b_loop(self, spec: dict[str, object], exit_lbl: str) -> None:
+        """Emit 32-trits/word W3C WASM SIMD v128 kernel for 2-bit packed BitNet with exact fallback."""
+        k_loc = self.ctx.memory_values[int(spec["m_k"])]
+        acc_loc = self.ctx.memory_values[int(spec["m_acc"])]
+        m_word = int(spec["m_word"])
+        m_b = int(spec["m_b"])
+        word_loc = self.ctx.memory_values[m_word]
+        b_loc = self.ctx.memory_values[m_b]
+        bnd_loc = self.ctx.registers[int(spec["bound_reg"])]
+        wref_loc = self.ctx.registers[int(spec["w_ref"])]
+        wlen_loc = self.ctx.registers[int(spec["w_len"])]
+        xref_loc = self.ctx.registers[int(spec["x_ref"])]
+        xlen_loc = self.ctx.registers[int(spec["x_len"])]
+        w_base_reg = spec["w_base_reg"]
+        w_base_mem = spec["w_base_mem"]
+        w_iter = int(spec["w_iter"])
+        w_exit = int(spec["w_exit"])
+
+        w_ptr = self.ctx.fast_i32_base + 0
+        x_ptr = self.ctx.fast_i32_base + 1
+        end_ptr = self.ctx.fast_i32_base + 2
+        chunk_end = self.ctx.fast_i32_base + 3
+        rem_i32 = self.ctx.memory_index_i32_local
+        saved_cost = self.ctx.fast_i64_base + 0
+        aux_i64 = self.ctx.fast_i64_base + 2
+        tmp_i64 = self.ctx.scratch_local
+
+        v_acc0 = self.ctx.simd_v128_base + 0
+        v_acc1 = self.ctx.simd_v128_base + 1
+        v_tmp = self.ctx.simd_v128_base + 2
+        v_shuf = self.ctx.simd_v128_base + 3
+        v_mul = self.ctx.simd_v128_base + 4
+        v_c3 = self.ctx.simd_v128_base + 5
+        v_c1 = self.ctx.simd_v128_base + 6
+
+        skip_lbl = f"$b2skip:{exit_lbl}"
+        chunk_lbl = f"$b2chunk:{exit_lbl}"
+        loop_lbl = f"$b2loop:{exit_lbl}"
+
+        def _get_base() -> None:
+            if w_base_reg is not None:
+                self.code.local_get(self.ctx.registers[int(w_base_reg)])
+            elif w_base_mem is not None:
+                self.code.local_get(self.ctx.memory_values[int(w_base_mem)])
+            else:
+                self.code.op(0x42)
+                self.code.i64(0)
+
+        def _emit_unpack_dot(extend_high: bool, x_off: int, acc_v: int) -> None:
+            self.code.local_get(v_tmp)
+            if extend_high:
+                self.code.i16x8_extend_high_i8x16_u()
+            else:
+                self.code.i16x8_extend_low_i8x16_u()
+            self.code.local_get(v_mul)
+            self.code.i16x8_mul()
+            self.code.op(0x41)
+            self.code.i32(6)
+            self.code.i16x8_shr_u()
+            self.code.local_get(v_c3)
+            self.code.v128_and()
+            self.code.local_get(v_c1)
+            self.code.i16x8_sub()
+            self.code.local_get(x_ptr)
+            self.code.v128_load(1, x_off)
+            self.code.i32x4_dot_i16x8_s()
+            self.code.local_get(acc_v)
+            self.code.i32x4_add()
+            self.code.local_set(acc_v)
+
+        def _emit_guarded_body() -> None:
+            # 1. Check 0 <= k < bound_k <= 2^25 and bound_k * 32 <= x_len
+            self.code.local_get(k_loc)
+            self.code.op(0x42)
+            self.code.i64(0)
+            self.code.op(0x53)  # k < 0
+            self.code.branch_if(skip_lbl)
+            self.code.local_get(k_loc)
+            self.code.local_get(bnd_loc)
+            self.code.op(0x59)  # k >= bound_k
+            self.code.branch_if(skip_lbl)
+            self.code.local_get(bnd_loc)
+            self.code.op(0x42)
+            self.code.i64(1 << 25)
+            self.code.op(0x56)  # bound_k >_u 2^25
+            self.code.branch_if(skip_lbl)
+            self.code.local_get(bnd_loc)
+            self.code.op(0x42)
+            self.code.i64(5)
+            self.code.op(0x86)  # bound_k << 5 == bound_k * 32
+            self.code.local_get(xlen_loc)
+            self.code.op(0x55)  # bound_k * 32 > x_len
+            self.code.branch_if(skip_lbl)
+            # 2. Check 0 <= wbase <= w_len and bound_k <= w_len - wbase
+            _get_base()
+            self.code.local_set(aux_i64)
+            self.code.local_get(aux_i64)
+            self.code.op(0x42)
+            self.code.i64(0)
+            self.code.op(0x53)
+            self.code.branch_if(skip_lbl)
+            self.code.local_get(aux_i64)
+            self.code.local_get(wlen_loc)
+            self.code.op(0x55)
+            self.code.branch_if(skip_lbl)
+            self.code.local_get(bnd_loc)
+            self.code.local_get(wlen_loc)
+            self.code.local_get(aux_i64)
+            self.code.op(0x7D)
+            self.code.op(0x55)
+            self.code.branch_if(skip_lbl)
+            # 3. Require |acc| <= 2^60 so accumulation is provably overflow-free
+            self.code.local_get(acc_loc)
+            self.code.op(0x42)
+            self.code.i64(60)
+            self.code.op(0x87)
+            self.code.op(0x42)
+            self.code.i64(1)
+            self.code.op(0x7C)
+            self.code.op(0x42)
+            self.code.i64(1)
+            self.code.op(0x56)
+            self.code.branch_if(skip_lbl)
+            # 4. Exact fuel check: cost = (bound_k - k) * w_iter + w_exit
+            self.code.local_get(bnd_loc)
+            self.code.local_get(k_loc)
+            self.code.op(0x7D)
+            self.code.local_set(tmp_i64)
+            self.code.local_get(tmp_i64)
+            self.code.op(0x42)
+            self.code.i64(w_iter)
+            self.code.op(0x7E)
+            self.code.op(0x42)
+            self.code.i64(w_exit)
+            self.code.op(0x7C)
+            self.code.local_set(saved_cost)
+            self.code.local_get(self.ctx.fuel_local)
+            self.code.local_get(saved_cost)
+            self.code.op(0x54)  # fuel <u cost
+            self.code.branch_if(skip_lbl)
+            self.code.local_get(self.ctx.fuel_local)
+            self.code.local_get(saved_cost)
+            self.code.op(0x7D)
+            self.code.local_set(self.ctx.fuel_local)
+
+            # 5. Compute linear-memory i32 pointers once: w_ptr (+8/word), x_ptr (+64/word), end_ptr
+            self.code.local_get(wref_loc)
+            self.code.local_get(aux_i64)
+            self.code.local_get(k_loc)
+            self.code.op(0x7C)
+            self.code.op(0x42)
+            self.code.i64(3)
+            self.code.op(0x86)
+            self.code.op(0x7C)
+            self.code.op(0xA7)
+            self.code.local_set(w_ptr)
+
+            self.code.local_get(xref_loc)
+            self.code.local_get(k_loc)
+            self.code.op(0x42)
+            self.code.i64(6)
+            self.code.op(0x86)
+            self.code.op(0x7C)
+            self.code.op(0xA7)
+            self.code.local_set(x_ptr)
+
+            self.code.local_get(xref_loc)
+            self.code.local_get(bnd_loc)
+            self.code.op(0x42)
+            self.code.i64(6)
+            self.code.op(0x86)
+            self.code.op(0x7C)
+            self.code.op(0xA7)
+            self.code.local_set(end_ptr)
+
+            # Hoist SIMD constants once outside loops
+            self.code.v128_const(_BITNET2B_SHUF_CONST)
+            self.code.local_set(v_shuf)
+            self.code.v128_const(_BITNET2B_MUL_CONST)
+            self.code.local_set(v_mul)
+            self.code.op(0x41)
+            self.code.i32(3)
+            self.code.i16x8_splat()
+            self.code.local_set(v_c3)
+            self.code.op(0x41)
+            self.code.i32(1)
+            self.code.i16x8_splat()
+            self.code.local_set(v_c1)
+
+            def _emit_inner() -> None:
+                # Low 4 bytes (trits 0..15)
+                self.code.local_get(w_ptr)
+                self.code.v128_load32_zero(2, 0)
+                self.code.local_get(v_shuf)
+                self.code.i8x16_swizzle()
+                self.code.local_set(v_tmp)
+                _emit_unpack_dot(False, 0, v_acc0)
+                _emit_unpack_dot(True, 16, v_acc1)
+                # High 4 bytes (trits 16..31)
+                self.code.local_get(w_ptr)
+                self.code.v128_load32_zero(2, 4)
+                self.code.local_get(v_shuf)
+                self.code.i8x16_swizzle()
+                self.code.local_set(v_tmp)
+                _emit_unpack_dot(False, 32, v_acc0)
+                _emit_unpack_dot(True, 48, v_acc1)
+
+                self.code.local_get(w_ptr)
+                self.code.op(0x41)
+                self.code.i32(8)
+                self.code.op(0x6A)
+                self.code.local_set(w_ptr)
+                self.code.local_get(x_ptr)
+                self.code.op(0x41)
+                self.code.i32(64)
+                self.code.op(0x6A)
+                self.code.local_tee(x_ptr)
+                self.code.local_get(chunk_end)
+                self.code.op(0x49)
+                self.code.branch_if(loop_lbl)
+
+            def _emit_chunks() -> None:
+                # Chunks of up to 4096 bytes of x (64 words = 2048 trits)
+                self.code.local_get(end_ptr)
+                self.code.local_get(x_ptr)
+                self.code.op(0x6B)
+                self.code.local_set(rem_i32)
+                self.code.op(0x41)
+                self.code.i32(4096)
+                self.code.local_get(rem_i32)
+                self.code.local_get(rem_i32)
+                self.code.op(0x41)
+                self.code.i32(4096)
+                self.code.op(0x4B)
+                self.code.op(0x1B)
+                self.code.local_get(x_ptr)
+                self.code.op(0x6A)
+                self.code.local_set(chunk_end)
+
+                self.code.op(0x41)
+                self.code.i32(0)
+                self.code.i32x4_splat()
+                self.code.local_tee(v_acc0)
+                self.code.local_set(v_acc1)
+
+                self.code.block("loop", loop_lbl, _emit_inner)
+
+                self.code.local_get(v_acc0)
+                self.code.local_get(v_acc1)
+                self.code.i32x4_add()
+                self.code.local_set(v_acc0)
+                self._emit_v128_i32x4_hsum_add_i64(v_acc0, acc_loc)
+
+                self.code.local_get(x_ptr)
+                self.code.local_get(end_ptr)
+                self.code.op(0x49)
+                self.code.branch_if(chunk_lbl)
+
+            self.code.block("loop", chunk_lbl, _emit_chunks)
+
+            # Commit exact post-loop state
+            self.code.local_get(bnd_loc)
+            self.code.local_set(k_loc)
+            self.code.op(0x42)
+            self.code.i64(0)
+            self.code.local_set(word_loc)
+            if m_word in self.ctx.memory_flags:
+                self.code.op(0x41)
+                self.code.i32(1)
+                self.code.local_set(self.ctx.memory_flags[m_word])
+            self.code.op(0x42)
+            self.code.i64(32)
+            self.code.local_set(b_loc)
+            if m_b in self.ctx.memory_flags:
+                self.code.op(0x41)
+                self.code.i32(1)
+                self.code.local_set(self.ctx.memory_flags[m_b])
+            self.code.branch(exit_lbl)
 
         self.code.block("block", skip_lbl, _emit_guarded_body)
 
@@ -4895,6 +5814,7 @@ def compile_assembly_to_wasm(
     max_batch_size: int = DEFAULT_MAX_BATCH_SIZE,
     allow_i64_arrays: bool = False,
     allow_packed_slices: bool = False,
+    enable_simd: bool = False,
 ) -> ExperimentalWasmArtifact:
     """Compile verified S3 Assembly into deterministic experimental Wasm Core."""
 
@@ -5005,6 +5925,7 @@ def compile_assembly_to_wasm(
             activation_arena_bytes=memory_layout.activation_arena_bytes,
             maximum_activation_frames=memory_layout.maximum_activation_frames,
             allow_packed_slices=allow_packed_slices,
+            enable_simd=enable_simd,
         )
         for function in program.functions
     )
@@ -5144,10 +6065,11 @@ def compile_source_to_wasm(
     max_batch_size: int = DEFAULT_MAX_BATCH_SIZE,
     allow_i64_arrays: bool = False,
     allow_packed_slices: bool = False,
+    enable_simd: bool = False,
 ) -> ExperimentalWasmArtifact:
     """Run the official source → verified IR → Assembly → Wasm pipeline."""
 
-    result = compile_source(source, optimization, mode=mode)
+    result = compile_source(source, optimization, mode=mode, enable_auto_vectorize=False)
     return compile_result_to_wasm(
         result,
         source,
@@ -5162,6 +6084,7 @@ def compile_source_to_wasm(
         max_batch_size=max_batch_size,
         allow_i64_arrays=allow_i64_arrays,
         allow_packed_slices=allow_packed_slices,
+        enable_simd=enable_simd,
     )
 
 
@@ -5180,12 +6103,23 @@ def compile_result_to_wasm(
     max_batch_size: int = DEFAULT_MAX_BATCH_SIZE,
     allow_i64_arrays: bool = False,
     allow_packed_slices: bool = False,
+    enable_simd: bool = False,
 ) -> ExperimentalWasmArtifact:
     """Lower an existing ``compile_source`` result, so callers compile once."""
 
     if result.ir is None or result.assembly is None:
         raise WasmUnsupportedControlFlow(
             "source compilation did not produce ordinary IR and Assembly artifacts"
+        )
+    if source and any(
+        reg_ty in {Ty.F64X2, Ty.F64X4}
+        for fn in result.assembly.functions
+        for reg_ty in fn.all_register_types.values()
+    ):
+        result = compile_source(
+            source,
+            OptimizationLevel.O1,
+            enable_auto_vectorize=False,
         )
     if not allow_i64_arrays:
         _reject_unsupported_i64_array_declarations(result.ast)
@@ -5208,6 +6142,7 @@ def compile_result_to_wasm(
         max_batch_size=max_batch_size,
         allow_i64_arrays=allow_i64_arrays,
         allow_packed_slices=allow_packed_slices,
+        enable_simd=enable_simd,
     )
 
 

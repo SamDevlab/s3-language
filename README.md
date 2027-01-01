@@ -7,9 +7,9 @@
 
 **S3 é uma linguagem experimental de sistemas baseada em ternário balanceado (`{-1, 0, +1}`)**, criada para explorar semântica explícita, aritmética *checked*, verificação forte do pipeline, geração nativa **Linux x86-64 / AVX2** e compilação **WebAssembly** no navegador.
 
-> **Release atual: S3 v1.3.0** — disponível no PyPI (`pip install s3-bootstrap`) e no [**Playground ao vivo (WebAssembly, sem servidor)**](https://samdevlab.github.io/s3-playground/) com botão 1-clique **Demo 1.58-bit**. O compilador de referência é escrito em Python; binários nativos ELF/`.so` e módulos `.wasm` gerados pelo S3 não dependem de Python para executar.
+> **Release atual: S3 v1.4.0** — disponível no PyPI (`pip install s3-bootstrap`) e no [**Playground ao vivo (WebAssembly SIMD `v128`, sem servidor)**](https://samdevlab.github.io/s3-playground/) com botões 1-clique **Demo 1.58-bit** e **BitNet Block**. O compilador de referência é escrito em Python; binários nativos ELF/`.so` e módulos `.wasm` gerados pelo S3 não dependem de Python para executar.
 
-> Comece pelo [tutorial do primeiro programa](docs/tutorial/primeiro-programa.md) (10 minutos), pelos [docs e benchmarks ao vivo](https://samdevlab.github.io/s3-playground/docs.html) ou pelo relatório completo de inferência ternária 1.58-bit em [labs/ternary_inference/RELATORIO_V130.md](labs/ternary_inference/RELATORIO_V130.md).
+> Comece pelo [tutorial do primeiro programa](docs/tutorial/primeiro-programa.md) (10 minutos), pelos [docs e benchmarks ao vivo](https://samdevlab.github.io/s3-playground/docs.html) ou pelos relatórios completos em [RELATORIO_V140.md](labs/ternary_inference/RELATORIO_V140.md) e [RELATORIO_V130.md](labs/ternary_inference/RELATORIO_V130.md).
 
 ## In 60 seconds (English)
 
@@ -21,9 +21,9 @@ and column, or are rejected at compile time.
 
 ```bash
 pip install s3-bootstrap
-s3 run examples/tutorial/02-funcoes.s3         # program returned: 21
-s3 build-wasm examples/tutorial/02-funcoes.s3  # standalone .wasm (no server)
-s3 run-native examples/tutorial/02-funcoes.s3  # native Linux x86-64 ELF
+s3 run examples/tutorial/02-funcoes.s3                                    # program returned: 21
+s3 build-wasm examples/tutorial/02-funcoes.s3 --wasm-simd                 # standalone .wasm (W3C SIMD v128)
+s3 run-native examples/tutorial/02-funcoes.s3                             # native Linux x86-64 ELF
 ```
 
 ```s3
@@ -37,20 +37,21 @@ fn main() -> tryte:
     return soma(dobro(10), 1)
 ```
 
-Try it immediately in the [**live browser playground**](https://samdevlab.github.io/s3-playground/) (1-click **Demo 1.58-bit**, compiles S3 to `.wasm` directly in your browser) or read the [10-minute tutorial](docs/tutorial/first-program.md) and [v1.3.0 ternary 1.58-bit benchmark report](labs/ternary_inference/RELATORIO_V130.md). The test suite runs on Python 3.11, 3.12 and 3.13.
+Try it immediately in the [**live browser playground**](https://samdevlab.github.io/s3-playground/) (1-click **Demo 1.58-bit** & **BitNet Block**, compiles S3 to `.wasm` directly in your browser) or read the [10-minute tutorial](docs/tutorial/first-program.md), [v1.4.0 WASM SIMD & BitNet Transformer report](labs/ternary_inference/RELATORIO_V140.md), and [v1.3.0 native report](labs/ternary_inference/RELATORIO_V130.md). The test suite runs on Python 3.11, 3.12 and 3.13.
 
-### Highlights in `v1.3.0` (measured, bit-exact parity)
+### Highlights in `v1.4.0` (measured, bit-exact / 1-ULP parity)
 
-On balanced-ternary 1.58-bit matrix-vector inference (`1024×1024` and `2048×2048`, 31 paired samples on AMD Ryzen 5 3400G Linux x86-64, 100% bit-exact parity with C/NumPy/JS and all runtime traps preserved; see [RELATORIO_V130.md](labs/ternary_inference/RELATORIO_V130.md)):
+On balanced-ternary 1.58-bit inference and an end-to-end **BitNet b1.58 Transformer FFN block** (`RMSNorm → Online Tryte Quantization → 2-bit Gate/Up → ReLU² → 2-bit Down → Residual`, 31 paired samples on AMD Ryzen 5 3400G Linux x86-64 / Node `v24.21.0`, exact parity & runtime traps preserved; see [RELATORIO_V140.md](labs/ternary_inference/RELATORIO_V140.md) and [RELATORIO_V130.md](labs/ternary_inference/RELATORIO_V130.md)):
 
-| Tier | `1024×1024` | `2048×2048` | Reference comparison |
+| Workload / Target | `1024²` / `d512→1024` | `2048²` / `d1024→2048` | Reference comparison |
 |---|---|---|---|
-| **Same `i64` layout** (`s3_i64_mul`) | `1.224 ms` | `5.067 ms` | **10.4×–11.0×** faster than `v1.2.0` default; **1.30×–1.50×** faster than GCC 13.3 `-O2`, up to **1.52×** vs NumPy |
-| **Native `&[trit]` × `&[tryte]` AVX2** (`s3_trit_match`/`mul`) | `0.173–0.196 ms` | `0.753–0.771 ms` | **65×–110×** faster than `v1.2.0`; **3.2×–4.3×** faster than GCC `-O3 -mavx2` packed |
-| **Real 2-bit packed BitNet** (`32 trits/i64`, 32× less RAM) | `0.209 ms` (`256 KB`) | `1.173 ms` (`1 MB`) | **48×–61×** faster than `v1.2.0`; **6.6×–7.6×** faster than GCC `-O3` 2-bit |
-| **WebAssembly Core** (Node V8, `wasm_s3_mul` / `trit_mul`) | `2.659 ms` / `1.268 ms` | `12.954 ms` / `6.467 ms` | **4.76×–9.99×** faster than JS `BigInt`; **1.55×–3.25×** faster than JS `Number`; `.wasm` `6.5 KB` |
+| **WASM SIMD `v128` `trit×tryte`** (`7.7 KB .wasm`) | **`0.086 ms`** | **`0.332 ms`** | **88.6×–96.3×** vs JS `BigInt`; **18.1×–18.6×** vs JS `Number`; **9.7×** vs scalar WASM |
+| **WASM SIMD `v128` BitNet 2-bit** (`32 trits/i64`) | **`0.115 ms`** (`256 KB`) | **`0.415 ms`** (`1 MB`) | **66.3×–77.2×** vs JS `BigInt`; **40.8×–44.7×** vs scalar WASM 2-bit |
+| **BitNet b1.58 FFN Block — WASM SIMD `v128`** (`18.9 KB`) | **`0.403 ms` (`2,483 tok/s`)** | **`1.061 ms` (`943 tok/s`)** | **4.86×–6.19×** vs JS 2-bit; **5.56×–8.23×** vs GCC `-O3`; **1.92×–2.51×** vs NumPy (`32×` less RAM) |
+| **BitNet b1.58 FFN Block — x86-64 AVX2** (`44.3 KB .so`) | **`0.466 ms` (`2,145 tok/s`)** | **`1.429 ms` (`700 tok/s`)** | **4.81×–6.11×** vs GCC `-O3`; **1.66×–1.86×** vs NumPy (`max_err <= 3.55e-15`) |
+| **Native `i64` / `&[trit]` / 2-bit AVX2** (`v1.3.0`) | `1.224` / `0.173` / `0.209 ms` | `5.067` / `0.753` / `1.173 ms` | **10.4×–110×** vs `v1.2.0` default; **1.3×–7.6×** vs GCC `-O2/-O3` |
 
-*Scope note:* these numbers apply to the measured kernels with explicit opt-in optimization flags (`--instruction-budget-mode loop-hybrid --selective-hp`). S3 remains an experimental language, not a general-purpose production replacement for C/Rust.
+*Scope note:* these numbers apply to the measured kernels with explicit opt-in optimization flags (`--instruction-budget-mode loop-hybrid --selective-hp` for native, `--allow-packed-slices --wasm-simd` for WebAssembly SIMD). S3 remains an experimental language, not a general-purpose production replacement for C/Rust.
 
 ## Pipeline
 
@@ -73,8 +74,8 @@ flowchart LR
 ## Estado estável
 
 ```text
-GitHub release          v1.3.0
-Python distribution     s3-bootstrap 1.3.0
+GitHub release          v1.4.0
+Python distribution     s3-bootstrap 1.4.0
 PyPI                    https://pypi.org/project/s3-bootstrap/
 Live Playground         https://samdevlab.github.io/s3-playground/
 Source syntax default   0.6
@@ -83,7 +84,7 @@ S3 Assembly             0.6.0
 Diagnostic schema       1.0.0
 Reference compiler      Python
 Primary native target   Linux x86-64 (ELF / C-ABI .so / AVX2)
-WebAssembly target      wasm32 (s3 build-wasm)
+WebAssembly target      wasm32 + W3C SIMD v128 (s3 build-wasm --wasm-simd)
 Full self-hosting       Deferred research
 ```
 
@@ -287,7 +288,7 @@ Veja também [`docs/selfhost/STATUS.md`](docs/selfhost/STATUS.md) e [`docs/selfh
 
 ## Evolução pós-v1.0.0
 
-Desde a base estável `v1.0.0`, o S3 evoluiu até a **`v1.3.0`** com ergonomia `V0_6` (`for`, `and`/`or`/`not`, operadores compostos), compilação **WebAssembly** de 1ª classe (`s3 build-wasm` + Playground ao vivo), kernels SIMD **AVX2/SSE2** e a suíte de **inferência ternária 1.58-bit / BitNet 2-bit** documentada em [`labs/ternary_inference/RELATORIO_V130.md`](labs/ternary_inference/RELATORIO_V130.md).
+Desde a base estável `v1.0.0`, o S3 evoluiu até a **`v1.4.0`** com ergonomia `V0_6` (`for`, `and`/`or`/`not`, operadores compostos), compilação **WebAssembly + W3C SIMD (`v128`)** de 1ª classe (`s3 build-wasm --wasm-simd` + Playground ao vivo), kernels SIMD **AVX2/SSE2**, inferência ternária **1.58-bit / BitNet 2-bit** e bloco **Transformer BitNet b1.58** ponta a ponta documentados em [`labs/ternary_inference/RELATORIO_V140.md`](labs/ternary_inference/RELATORIO_V140.md) e [`RELATORIO_V130.md`](labs/ternary_inference/RELATORIO_V130.md).
 
 ## Limitações atuais
 
@@ -319,6 +320,7 @@ stdlib/          biblioteca padrão em evolução
 
 - [Playground ao vivo (WebAssembly)](https://samdevlab.github.io/s3-playground/) & [Docs e Benchmarks](https://samdevlab.github.io/s3-playground/docs.html) — rode S3 e a **Demo 1.58-bit** direto no navegador;
 - [`docs/tutorial/primeiro-programa.md`](docs/tutorial/primeiro-programa.md) — tutorial do primeiro programa, em 10 minutos ([English](docs/tutorial/first-program.md));
+- [`labs/ternary_inference/RELATORIO_V140.md`](labs/ternary_inference/RELATORIO_V140.md) — campanha pareada `v1.4.0` (WebAssembly SIMD `v128` e bloco Transformer BitNet b1.58);
 - [`labs/ternary_inference/RELATORIO_V130.md`](labs/ternary_inference/RELATORIO_V130.md) — campanha pareada `v1.3.0` (nativo x86-64/AVX2, BitNet 2-bit e WebAssembly);
 - [`docs/releases/1.0.0.md`](docs/releases/1.0.0.md) — baseline da linha estável `1.x`;
 - [`docs/releasing-pypi.md`](docs/releasing-pypi.md) — build reproduzível e publicação no PyPI;
