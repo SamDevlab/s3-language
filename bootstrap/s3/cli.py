@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import importlib.metadata
 import json
 import platform
 import sys
@@ -68,6 +69,13 @@ _NATIVE_POLICY_VALUES = tuple(policy.value for policy in NativeCodegenPolicy)
 _INSTRUCTION_BUDGET_MODE_VALUES = tuple(mode.value for mode in InstructionBudgetMode)
 
 
+def _package_version() -> str:
+    try:
+        return importlib.metadata.version("s3-bootstrap")
+    except importlib.metadata.PackageNotFoundError:
+        return "1.5.0"
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = _ArgumentParser(
         prog="s3",
@@ -100,6 +108,11 @@ def _parser() -> argparse.ArgumentParser:
         choices=("0", "1"),
         default="0",
         help="IR optimization level (default: 0)",
+    )
+    parser.add_argument(
+        "--version",
+        action="version",
+        version=f"s3-bootstrap {_package_version()}",
     )
     parser.add_argument(
         "--diagnostic-format",
@@ -184,6 +197,30 @@ def _parser() -> argparse.ArgumentParser:
 
     subparsers.add_parser("doctor")
     subparsers.add_parser("targets")
+    demo_bitnet = subparsers.add_parser(
+        "demo-bitnet",
+        help="compile, verify, and benchmark S3's built-in 1.58-bit BitNet WASM SIMD (v128) kernel",
+    )
+    demo_bitnet.add_argument(
+        "--size",
+        type=int,
+        default=1024,
+        metavar="N",
+        help="square matrix dimension (multiple of 32, default: 1024)",
+    )
+    demo_bitnet.add_argument(
+        "--wasm-out",
+        type=Path,
+        default=None,
+        metavar="PATH",
+        help="optional output path to save the compiled WASM SIMD (.wasm) binary",
+    )
+    demo_bitnet.add_argument(
+        "--json",
+        action="store_true",
+        default=False,
+        help="print machine-readable JSON benchmark output",
+    )
 
     container = subparsers.add_parser(
         "container", help="inspect, plan, build, or run an S3 project container"
@@ -521,6 +558,15 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 0
         if args.command == "targets":
             _print_targets()
+            return 0
+        if args.command == "demo-bitnet":
+            from ._demo_bitnet import run_demo_bitnet
+
+            run_demo_bitnet(
+                size=args.size,
+                wasm_out=args.wasm_out,
+                as_json=args.json,
+            )
             return 0
         if args.command == "container":
             tooling = ProjectTooling(args.root)

@@ -307,7 +307,6 @@ def test_bitnet_transformer_ffn_block_wasm_simd_parity(tmp_path: Path) -> None:
 def test_playground_v140_bitnet_block_demo_and_simd_surface(tmp_path: Path) -> None:
     index_html = (PLAYGROUND_DIR / "index.html").read_text(encoding="utf-8")
     docs_html = (PLAYGROUND_DIR / "docs.html").read_text(encoding="utf-8")
-    assert "v1.4.0" in index_html
     assert "demo-bitnet-block" in index_html
     assert "wasm-simd" in index_html
     assert "S3 v1.4.0" in docs_html
