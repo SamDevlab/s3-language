@@ -1,26 +1,29 @@
 # S3
 
 [![Tests](https://github.com/SamDevlab/s3-language/actions/workflows/tests.yml/badge.svg)](https://github.com/SamDevlab/s3-language/actions/workflows/tests.yml)
+[![PyPI](https://img.shields.io/pypi/v/s3-bootstrap)](https://pypi.org/project/s3-bootstrap/)
+[![Playground](https://img.shields.io/badge/Playground-Live%20WebAssembly-1f6f5b)](https://samdevlab.github.io/s3-playground/)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
-**S3 é uma linguagem experimental de sistemas baseada em ternário balanceado**, criada para explorar semântica explícita, execução determinística, verificação forte do pipeline e geração nativa Linux x86-64.
+**S3 é uma linguagem experimental de sistemas baseada em ternário balanceado (`{-1, 0, +1}`)**, criada para explorar semântica explícita, aritmética *checked*, verificação forte do pipeline, geração nativa **Linux x86-64 / AVX2** e compilação **WebAssembly** no navegador.
 
-> A release estável atual é **S3 v1.0.0**. O compilador de referência é implementado em Python; programas nativos gerados pelo S3 não dependem de Python para executar.
+> **Release atual: S3 v1.3.0** — disponível no PyPI (`pip install s3-bootstrap`) e no [**Playground ao vivo (WebAssembly, sem servidor)**](https://samdevlab.github.io/s3-playground/) com botão 1-clique **Demo 1.58-bit**. O compilador de referência é escrito em Python; binários nativos ELF/`.so` e módulos `.wasm` gerados pelo S3 não dependem de Python para executar.
 
-> Comece pelo [tutorial do primeiro programa](docs/tutorial/primeiro-programa.md), que leva uns 10 minutos. O estado atual está em [docs/STATUS.md](docs/STATUS.md) e o roadmap em [docs/ROADMAP.md](docs/ROADMAP.md).
+> Comece pelo [tutorial do primeiro programa](docs/tutorial/primeiro-programa.md) (10 minutos), pelos [docs e benchmarks ao vivo](https://samdevlab.github.io/s3-playground/docs.html) ou pelo relatório completo de inferência ternária 1.58-bit em [labs/ternary_inference/RELATORIO_V130.md](labs/ternary_inference/RELATORIO_V130.md).
 
 ## In 60 seconds (English)
 
-S3 is an experimental systems language built on **balanced ternary**: every digit is -1, 0 or 1. Its reference
-compiler, written in Python, takes a program through a lexer, a typed IR, CFG/SSA and conservative optimizations, and
-then either runs it in an emulator or emits a native Linux x86-64 executable. Integers never wrap around silently:
-an overflow stops the program with the line and column, or is rejected at compile time.
+S3 is an experimental systems language built on **balanced ternary** (`{-1, 0, +1}`). Its reference compiler, written
+in Python, compiles S3 through a lexer, typed IR, verifier, CFG/SSA and conservative optimizations, then runs it in an
+emulator or emits **native Linux x86-64 ELF / `.so` (C-ABI + AVX2)** and **WebAssembly (`.wasm`)**. Integers never wrap
+around silently: overflow, division by zero, and out-of-bounds slice accesses trap deterministically with source line
+and column, or are rejected at compile time.
 
 ```bash
-git clone https://github.com/SamDevlab/s3-language.git && cd S3
-python -m venv .venv && source .venv/bin/activate
-python -m pip install .
-s3 run examples/tutorial/02-funcoes.s3        # program returned: 21
-s3 run-native examples/tutorial/02-funcoes.s3 # same result, from a native ELF
+pip install s3-bootstrap
+s3 run examples/tutorial/02-funcoes.s3         # program returned: 21
+s3 build-wasm examples/tutorial/02-funcoes.s3  # standalone .wasm (no server)
+s3 run-native examples/tutorial/02-funcoes.s3  # native Linux x86-64 ELF
 ```
 
 ```s3
@@ -34,9 +37,20 @@ fn main() -> tryte:
     return soma(dobro(10), 1)
 ```
 
-Next: the [10-minute tutorial](docs/tutorial/first-program.md), the [browser playground](tools/playground/README.md)
-(the compiler running in WebAssembly, no server), and the [project status](docs/STATUS.md). The test suite has more
-than 5,000 tests and runs on Python 3.11, 3.12 and 3.13.
+Try it immediately in the [**live browser playground**](https://samdevlab.github.io/s3-playground/) (1-click **Demo 1.58-bit**, compiles S3 to `.wasm` directly in your browser) or read the [10-minute tutorial](docs/tutorial/first-program.md) and [v1.3.0 ternary 1.58-bit benchmark report](labs/ternary_inference/RELATORIO_V130.md). The test suite runs on Python 3.11, 3.12 and 3.13.
+
+### Highlights in `v1.3.0` (measured, bit-exact parity)
+
+On balanced-ternary 1.58-bit matrix-vector inference (`1024×1024` and `2048×2048`, 31 paired samples on AMD Ryzen 5 3400G Linux x86-64, 100% bit-exact parity with C/NumPy/JS and all runtime traps preserved; see [RELATORIO_V130.md](labs/ternary_inference/RELATORIO_V130.md)):
+
+| Tier | `1024×1024` | `2048×2048` | Reference comparison |
+|---|---|---|---|
+| **Same `i64` layout** (`s3_i64_mul`) | `1.224 ms` | `5.067 ms` | **10.4×–11.0×** faster than `v1.2.0` default; **1.30×–1.50×** faster than GCC 13.3 `-O2`, up to **1.52×** vs NumPy |
+| **Native `&[trit]` × `&[tryte]` AVX2** (`s3_trit_match`/`mul`) | `0.173–0.196 ms` | `0.753–0.771 ms` | **65×–110×** faster than `v1.2.0`; **3.2×–4.3×** faster than GCC `-O3 -mavx2` packed |
+| **Real 2-bit packed BitNet** (`32 trits/i64`, 32× less RAM) | `0.209 ms` (`256 KB`) | `1.173 ms` (`1 MB`) | **48×–61×** faster than `v1.2.0`; **6.6×–7.6×** faster than GCC `-O3` 2-bit |
+| **WebAssembly Core** (Node V8, `wasm_s3_mul` / `trit_mul`) | `2.659 ms` / `1.268 ms` | `12.954 ms` / `6.467 ms` | **4.76×–9.99×** faster than JS `BigInt`; **1.55×–3.25×** faster than JS `Number`; `.wasm` `6.5 KB` |
+
+*Scope note:* these numbers apply to the measured kernels with explicit opt-in optimization flags (`--instruction-budget-mode loop-hybrid --selective-hp`). S3 remains an experimental language, not a general-purpose production replacement for C/Rust.
 
 ## Pipeline
 
@@ -50,23 +64,27 @@ flowchart LR
     F --> G[O0 / O1]
     G --> H[S3 Assembly]
     H --> I[Assembly Emulator]
-    H --> J[Linux x86-64 Backend]
-    J --> K[Native ELF]
+    H --> J[Linux x86-64 / AVX2 Backend]
+    H --> W[WebAssembly Core Backend]
+    J --> K[Native ELF / .so]
+    W --> M[Standalone .wasm]
 ```
 
 ## Estado estável
 
 ```text
-GitHub release          v1.0.0
+GitHub release          v1.3.0
 Python distribution     s3-bootstrap 1.3.0
+PyPI                    https://pypi.org/project/s3-bootstrap/
+Live Playground         https://samdevlab.github.io/s3-playground/
 Source syntax default   0.6
 IR JSON                 0.6.0
 S3 Assembly             0.6.0
 Diagnostic schema       1.0.0
 Reference compiler      Python
-Primary native target   Linux x86-64
+Primary native target   Linux x86-64 (ELF / C-ABI .so / AVX2)
+WebAssembly target      wasm32 (s3 build-wasm)
 Full self-hosting       Deferred research
-PyPI                    Not published
 ```
 
 A release `v1.0.0` foi congelada e certificada antes da publicação com um T4 full-lineage de `393/393`, além de matriz Python 3.11/3.12/3.13 e certificação Linux x86-64. Os detalhes ficam em [`docs/releases/1.0.0.md`](docs/releases/1.0.0.md) e nos relatórios de estabilização.
@@ -145,12 +163,20 @@ fn main() -> trit:
 
 ## Instalação
 
-O pacote ainda **não está publicado no PyPI**. Para usar a versão estável a partir do repositório:
+### Via PyPI (recomendado)
+
+```bash
+pip install s3-bootstrap
+s3 --help
+s3 run examples/tutorial/01-primeiro.s3
+s3 build-wasm examples/tutorial/01-primeiro.s3 -o primeiro.wasm
+```
+
+### A partir do código-fonte
 
 ```bash
 git clone https://github.com/SamDevlab/s3-language.git
-cd S3
-git checkout v1.0.0
+cd s3-language
 python -m venv .venv
 ```
 
@@ -203,6 +229,8 @@ s3 asm examples/first.s3 -O1
 s3 run examples/static_array.s3
 s3 build examples/first.s3 -o build/first
 s3 run-native examples/first.s3 -O1
+s3 build-wasm examples/tutorial/01-primeiro.s3 -o build/primeiro.wasm
+s3 ffi-build labs/ternary_inference/ternary_matvec_packed.s3 -O1 --instruction-budget-mode loop-hybrid --selective-hp -o build/ternary.so
 ```
 
 ## Testes e certificação
@@ -240,9 +268,7 @@ contabilidade nativa opcional. `PER_INSTRUCTION` continua sendo o modo padrão;
 nenhuma hipótese de desempenho de uma branch ou campanha histórica deve ser
 tratada como capacidade atual sem a revisão e a evidência correspondentes.
 
-A separação entre o núcleo do compilador e os laboratórios já está integrada.
-O [status](docs/STATUS.md) e o [roadmap](docs/ROADMAP.md) distinguem o que está
-integrado do que ainda está planejado.
+A separação entre o núcleo do compilador e os laboratórios já está integrada (veja [`labs/README.md`](labs/README.md)).
 
 ## Self-hosting
 
@@ -259,12 +285,9 @@ Uma futura retomada exige primeiro uma arquitetura genérica completa — `sourc
 
 Veja também [`docs/selfhost/STATUS.md`](docs/selfhost/STATUS.md) e [`docs/selfhost/FUTURE_ARCHITECTURE.md`](docs/selfhost/FUTURE_ARCHITECTURE.md).
 
-## Roadmap pós-v1.0.0
+## Evolução pós-v1.0.0
 
-O estado dos ciclos e as limitações conhecidas estão em
-[docs/STATUS.md](docs/STATUS.md) e [docs/ROADMAP.md](docs/ROADMAP.md). Desde
-2026-12-30 nenhum ciclo de engenharia está ativo; o foco é deixar o S3 fácil de
-instalar, aprender e experimentar.
+Desde a base estável `v1.0.0`, o S3 evoluiu até a **`v1.3.0`** com ergonomia `V0_6` (`for`, `and`/`or`/`not`, operadores compostos), compilação **WebAssembly** de 1ª classe (`s3 build-wasm` + Playground ao vivo), kernels SIMD **AVX2/SSE2** e a suíte de **inferência ternária 1.58-bit / BitNet 2-bit** documentada em [`labs/ternary_inference/RELATORIO_V130.md`](labs/ternary_inference/RELATORIO_V130.md).
 
 ## Limitações atuais
 
@@ -278,8 +301,7 @@ Limitações relevantes:
 - sem concorrência madura de linguagem;
 - sem backend completo certificado para Windows, macOS ou ARM64;
 - sem JIT;
-- full self-hosting não concluído;
-- PyPI ainda não publicado.
+- full self-hosting não concluído.
 
 ## Estrutura do repositório
 
@@ -295,13 +317,13 @@ stdlib/          biblioteca padrão em evolução
 
 ## Documentação
 
+- [Playground ao vivo (WebAssembly)](https://samdevlab.github.io/s3-playground/) & [Docs e Benchmarks](https://samdevlab.github.io/s3-playground/docs.html) — rode S3 e a **Demo 1.58-bit** direto no navegador;
 - [`docs/tutorial/primeiro-programa.md`](docs/tutorial/primeiro-programa.md) — tutorial do primeiro programa, em 10 minutos ([English](docs/tutorial/first-program.md));
-- [`docs/releases/1.0.0.md`](docs/releases/1.0.0.md) — release estável atual;
-- [`docs/STATUS.md`](docs/STATUS.md) — estado operacional atual e gates locais;
-- [`docs/ROADMAP.md`](docs/ROADMAP.md) — estado dos ciclos e próxima trilha;
+- [`labs/ternary_inference/RELATORIO_V130.md`](labs/ternary_inference/RELATORIO_V130.md) — campanha pareada `v1.3.0` (nativo x86-64/AVX2, BitNet 2-bit e WebAssembly);
+- [`docs/releases/1.0.0.md`](docs/releases/1.0.0.md) — baseline da linha estável `1.x`;
+- [`docs/releasing-pypi.md`](docs/releasing-pypi.md) — build reproduzível e publicação no PyPI;
 - [`labs/README.md`](labs/README.md) — laboratórios integrados e seus estados;
 - [`tools/check.py`](tools/check.py) — verificação local de core e laboratórios;
-- [`docs/archive.md`](docs/archive.md) — proveniência das evidências brutas arquivadas;
 - [`spec/`](spec/) — especificações normativas;
 - [`docs/decisions/`](docs/decisions/) — decisões arquiteturais;
 - [`docs/selfhost/STATUS.md`](docs/selfhost/STATUS.md) — política atual de self-hosting.
