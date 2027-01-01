@@ -1,0 +1,223 @@
+module s3_compact_native_rle
+
+fn valid_byte(value: tryte) -> trit:
+    match to_i64(value) <=> to_i64(0):
+        -1:
+            return 0
+        0:
+            return -1
+        1:
+            match to_i64(value) <=> to_i64(255):
+                -1:
+                    return -1
+                0:
+                    return -1
+                1:
+                    return 0
+
+fn validate_bytes(input: &[tryte]) -> trit:
+    mut index: i64 = 0
+    while index < len(input):
+        match valid_byte(input[index]) <=> -1:
+            -1:
+                return 0
+            0:
+                index = index + 1
+            1:
+                return 0
+    return -1
+
+export fn s3_native_rle_encode(input: &[tryte], output: &mut [tryte]) -> i64:
+    mut input_length: i64 = len(input)
+    mut max_block_length: i64 = 1048576
+    match input_length > max_block_length:
+        -1:
+            return -1
+        0:
+            match len(output) < input_length + to_i64(1):
+                -1:
+                    return -1
+                0:
+                    match validate_bytes(input):
+                        -1:
+                            match input_length < to_i64(4):
+                                -1:
+                                    output[0] = 0
+                                    mut raw_copy_index_1: i64 = 0
+                                    while raw_copy_index_1 < input_length:
+                                        output[raw_copy_index_1 + to_i64(1)] = input[raw_copy_index_1]
+                                        raw_copy_index_1 = raw_copy_index_1 + to_i64(1)
+                                    return input_length + to_i64(1)
+                                0:
+                                    mut write_index: i64 = 1
+                                    mut read_index: i64 = 0
+                                    output[0] = 1
+                                    while read_index < input_length:
+                                        mut value: tryte = input[read_index]
+                                        mut run_length: i64 = 1
+                                        mut probe: i64 = read_index + to_i64(1)
+                                        mut extending: trit = -1
+                                        while extending:
+                                            match probe < input_length:
+                                                -1:
+                                                    match input[probe] == value:
+                                                        -1:
+                                                            match run_length < to_i64(255):
+                                                                -1:
+                                                                    run_length = run_length + 1
+                                                                    probe = probe + 1
+                                                                0:
+                                                                    extending = 0
+                                                                1:
+                                                                    extending = 0
+                                                        0:
+                                                            extending = 0
+                                                        1:
+                                                            extending = 0
+                                                0:
+                                                    extending = 0
+                                                1:
+                                                    extending = 0
+                                        match write_index + to_i64(1) < input_length:
+                                            -1:
+                                                output[write_index] = to_tryte(run_length)
+                                                output[write_index + to_i64(1)] = value
+                                                write_index = write_index + to_i64(2)
+                                                read_index = probe
+                                            0:
+                                                output[0] = 0
+                                                mut raw_copy_index_2: i64 = 0
+                                                while raw_copy_index_2 < input_length:
+                                                    output[raw_copy_index_2 + to_i64(1)] = input[raw_copy_index_2]
+                                                    raw_copy_index_2 = raw_copy_index_2 + to_i64(1)
+                                                return input_length + to_i64(1)
+                                            1:
+                                                output[0] = 0
+                                                mut raw_copy_index_3: i64 = 0
+                                                while raw_copy_index_3 < input_length:
+                                                    output[raw_copy_index_3 + to_i64(1)] = input[raw_copy_index_3]
+                                                    raw_copy_index_3 = raw_copy_index_3 + to_i64(1)
+                                                return input_length + to_i64(1)
+                                    return write_index
+                                1:
+                                    output[0] = 0
+                                    mut raw_copy_index_4: i64 = 0
+                                    while raw_copy_index_4 < input_length:
+                                        output[raw_copy_index_4 + to_i64(1)] = input[raw_copy_index_4]
+                                        raw_copy_index_4 = raw_copy_index_4 + to_i64(1)
+                                    return input_length + to_i64(1)
+                        0:
+                            return -1
+                        1:
+                            return -1
+                1:
+                    return -1
+        1:
+            return -1
+
+export fn s3_native_rle_decode(codec_id: i64, payload: &[tryte], expected_length: i64, output: &mut [tryte]) -> i64:
+    mut payload_length: i64 = len(payload)
+    mut max_block_length: i64 = 1048576
+    match expected_length < to_i64(0):
+        -1:
+            return -1
+        0:
+            match expected_length > max_block_length:
+                -1:
+                    return -1
+                0:
+                    match len(output) < expected_length:
+                        -1:
+                            return -1
+                        0:
+                            match codec_id <=> 0:
+                                -1:
+                                    return -1
+                                0:
+                                    match payload_length <=> expected_length:
+                                        -1:
+                                            return -1
+                                        0:
+                                            match validate_bytes(payload):
+                                                -1:
+                                                    mut raw_index: i64 = 0
+                                                    while raw_index < expected_length:
+                                                        output[raw_index] = payload[raw_index]
+                                                        raw_index = raw_index + 1
+                                                    return expected_length
+                                                0:
+                                                    return -1
+                                                1:
+                                                    return -1
+                                        1:
+                                            return -1
+                                1:
+                                    match codec_id <=> 1:
+                                        -1:
+                                            return -1
+                                        0:
+                                            match payload_length >= to_i64(2):
+                                                -1:
+                                                    match payload_length < expected_length:
+                                                        -1:
+                                                            match payload_length - (payload_length / to_i64(2)) * to_i64(2) <=> to_i64(0):
+                                                                -1:
+                                                                    return -1
+                                                                0:
+                                                                    mut cursor: i64 = 0
+                                                                    mut produced: i64 = 0
+                                                                    while cursor < payload_length:
+                                                                        mut count: i64 = to_i64(payload[cursor])
+                                                                        mut value: tryte = payload[cursor + to_i64(1)]
+                                                                        match count > to_i64(0):
+                                                                            -1:
+                                                                                match valid_byte(value):
+                                                                                    -1:
+                                                                                        match produced + count <= expected_length:
+                                                                                            -1:
+                                                                                                mut repeat_index: i64 = 0
+                                                                                                while repeat_index < count:
+                                                                                                    output[produced + repeat_index] = value
+                                                                                                    repeat_index = repeat_index + to_i64(1)
+                                                                                                produced = produced + count
+                                                                                                cursor = cursor + to_i64(2)
+                                                                                            0:
+                                                                                                return -1
+                                                                                            1:
+                                                                                                return -1
+                                                                                    0:
+                                                                                        return -1
+                                                                                    1:
+                                                                                        return -1
+                                                                            0:
+                                                                                return -1
+                                                                            1:
+                                                                                return -1
+                                                                    match produced <=> expected_length:
+                                                                        -1:
+                                                                            return -1
+                                                                        0:
+                                                                            return expected_length
+                                                                        1:
+                                                                            return -1
+                                                                1:
+                                                                    return -1
+                                                        0:
+                                                            return -1
+                                                        1:
+                                                            return -1
+                                                0:
+                                                    return -1
+                                                1:
+                                                    return -1
+                                        1:
+                                            return -1
+                        1:
+                            return -1
+                1:
+                    return -1
+        1:
+            return -1
+
+fn main() -> i64:
+    return 0

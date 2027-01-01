@@ -1,0 +1,16 @@
+fn scalar_then_array(prefix: tryte, values: tryte[2]) -> tryte:
+    return prefix + values[0] + values[1]
+
+fn array_then_scalar(values: tryte[2], suffix: tryte) -> tryte:
+    return values[0] + values[1] + suffix
+
+fn two_arrays(left: tryte[2], right: tryte[3]) -> tryte:
+    return left[0] + left[1] + right[0] + right[2]
+
+fn main() -> tryte:
+    left: tryte[2] = [1, 2]
+    right: tryte[3] = [3, 4, 5]
+    first: tryte = scalar_then_array(6, left)
+    second: tryte = array_then_scalar(left, 7)
+    third: tryte = two_arrays(left, right)
+    return first + second + third

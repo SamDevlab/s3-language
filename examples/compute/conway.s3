@@ -1,0 +1,149 @@
+# S3 Compute V1: finite-boundary cellular automata over caller-owned i64 grids.
+# Cells are encoded as 0 (dead) and 1 (alive). Out-of-grid neighbors are dead.
+
+fn count_neighbors(current: &[i64], width: i64, height: i64, row: i64, column: i64) -> i64:
+    mut total: i64 = 0
+    mut neighbor_row: i64 = row - 1
+    while neighbor_row <= row + 1:
+        mut neighbor_column: i64 = column - 1
+        while neighbor_column <= column + 1:
+            match neighbor_row >= 0:
+                -1:
+                    match neighbor_row < height:
+                        -1:
+                            match neighbor_column >= 0:
+                                -1:
+                                    match neighbor_column < width:
+                                        -1:
+                                            total = total + current[neighbor_row * width + neighbor_column]
+                                        0:
+                                            total = total
+                                        1:
+                                            total = total
+                                0:
+                                    total = total
+                                1:
+                                    total = total
+                        0:
+                            total = total
+                        1:
+                            total = total
+                0:
+                    total = total
+                1:
+                    total = total
+            neighbor_column = neighbor_column + 1
+        neighbor_row = neighbor_row + 1
+    return total - current[row * width + column]
+
+fn next_life_state(cell: i64, neighbors: i64, highlife: i64) -> i64:
+    match cell == 1:
+        -1:
+            match neighbors == 2:
+                -1:
+                    return 1
+                0:
+                    match neighbors == 3:
+                        -1:
+                            return 1
+                        0:
+                            return 0
+                        1:
+                            return 0
+                1:
+                    return 0
+        0:
+            match neighbors == 3:
+                -1:
+                    return 1
+                0:
+                    match highlife == 1:
+                        -1:
+                            match neighbors == 6:
+                                -1:
+                                    return 1
+                                0:
+                                    return 0
+                                1:
+                                    return 0
+                        0:
+                            return 0
+                        1:
+                            return 0
+                1:
+                    return 0
+        1:
+            return 0
+
+fn step_rule(
+    current: &[i64],
+    width: i64,
+    height: i64,
+    next: &mut [i64],
+    highlife: i64
+) -> i64:
+    mut current_count: i64 = len(current)
+    mut output_count: i64 = len(next)
+
+    match width <= 0:
+        -1:
+            return 1
+        0:
+            match height <= 0:
+                -1:
+                    return 1
+                0:
+                    match width > current_count:
+                        -1:
+                            return 2
+                        0:
+                            match height > current_count:
+                                -1:
+                                    return 2
+                                0:
+                                    match width > current_count / height:
+                                        -1:
+                                            return 2
+                                        0:
+                                            mut cell_count: i64 = width * height
+                                            match current_count == cell_count:
+                                                -1:
+                                                    match output_count < cell_count:
+                                                        -1:
+                                                            return 3
+                                                        0:
+                                                            mut row: i64 = 0
+                                                            while row < height:
+                                                                mut column: i64 = 0
+                                                                while column < width:
+                                                                    mut index: i64 = row * width + column
+                                                                    mut neighbors: i64 = count_neighbors(current, width, height, row, column)
+                                                                    next[index] = next_life_state(current[index], neighbors, highlife)
+                                                                    column = column + 1
+                                                                row = row + 1
+                                                            return 0
+                                                        1:
+                                                            return 3
+                                                0:
+                                                    return 2
+                                                1:
+                                                    return 2
+                                        1:
+                                            return 2
+                                1:
+                                    return 2
+                        1:
+                            return 2
+                1:
+                    return 1
+        1:
+            return 1
+
+export fn conway_step(current: &[i64], width: i64, height: i64, next: &mut [i64]) -> i64:
+    return step_rule(current, width, height, next, 0)
+
+export fn highlife_step(current: &[i64], width: i64, height: i64, next: &mut [i64]) -> i64:
+    return step_rule(current, width, height, next, 1)
+
+fn main() -> i64:
+    return 0

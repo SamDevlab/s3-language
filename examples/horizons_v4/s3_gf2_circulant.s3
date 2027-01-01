@@ -1,0 +1,447 @@
+# S3 Native Bit-Packed GF(2)[x]/(x^W - 1) Circulant Polynomial Exponentiation Kernel (S3 V4)
+# Supports arbitrary periodic 1D widths 1 <= W <= 256 and linear rules {60, 90, 102, 150}.
+# Scratch workspace layout in work[0..24]:
+#   [0..4)   res polynomial words
+#   [4..8)   base/squaring polynomial words
+#   [8..12)  temporary polynomial words
+#   [12..21) 9-word unreduced convolution product buffer (2 * 4 + 1)
+
+fn gf2_set_bit_work(work: &mut [i64], base_off: i64, bit_pos: i64) -> i64:
+    mut six: i64 = 6
+    mut mask63: i64 = 63
+    mut one: i64 = 1
+    mut w_idx: i64 = i64_shr(bit_pos, six)
+    mut b_idx: i64 = i64_and(bit_pos, mask63)
+    mut idx: i64 = base_off + w_idx
+    work[idx] = i64_xor(work[idx], i64_shl(one, b_idx))
+    return 0
+
+fn gf2_poly_mul_work(
+    work: &mut [i64],
+    a_off: i64,
+    b_off: i64,
+    out_off: i64,
+    prod_off: i64,
+    width: i64,
+    nwords: i64
+) -> i64:
+    mut zero: i64 = 0
+    mut one: i64 = 1
+    mut two: i64 = 2
+    mut six: i64 = 6
+    mut mask63: i64 = 63
+    mut sixty4: i64 = 64
+    mut neg_one: i64 = -1
+
+    mut p_len: i64 = two * nwords + one
+    mut wi: i64 = 0
+    mut idx: i64 = 0
+    mut idx2: i64 = 0
+    while wi < p_len:
+        idx = prod_off + wi
+        work[idx] = zero
+        wi = wi + one
+
+    mut w: i64 = 0
+    mut bit: i64 = 0
+    mut k: i64 = 0
+    mut ws: i64 = 0
+    mut bs: i64 = 0
+    mut inv_bs: i64 = 0
+    mut i: i64 = 0
+    mut a_val: i64 = 0
+    mut a_idx: i64 = 0
+    mut b_idx: i64 = 0
+
+    wi = 0
+    while wi < nwords:
+        b_idx = b_off + wi
+        w = work[b_idx]
+        while w != zero:
+            bit = i64_ctz(w)
+            k = i64_shl(wi, six) + bit
+            ws = i64_shr(k, six)
+            bs = i64_and(k, mask63)
+            match bs == zero:
+                -1:
+                    i = 0
+                    while i < nwords:
+                        idx = prod_off + ws + i
+                        a_idx = a_off + i
+                        work[idx] = i64_xor(work[idx], work[a_idx])
+                        i = i + one
+                else:
+                    inv_bs = sixty4 - bs
+                    i = 0
+                    while i < nwords:
+                        a_idx = a_off + i
+                        a_val = work[a_idx]
+                        idx = prod_off + ws + i
+                        idx2 = idx + one
+                        work[idx] = i64_xor(work[idx], i64_shl(a_val, bs))
+                        work[idx2] = i64_xor(work[idx2], i64_shr(a_val, inv_bs))
+                        i = i + one
+            w = i64_xor(w, i64_shl(one, bit))
+        wi = wi + one
+
+    mut rws: i64 = i64_shr(width, six)
+    mut rbs: i64 = i64_and(width, mask63)
+    mut inv_rbs: i64 = sixty4 - rbs
+    mut tail_mask: i64 = -1
+    match rbs != zero:
+        -1:
+            tail_mask = i64_shr(neg_one, inv_rbs)
+        else:
+            tail_mask = neg_one
+
+    mut hi: i64 = 0
+    mut out_idx: i64 = 0
+    i = 0
+    while i < nwords:
+        idx = prod_off + i
+        idx2 = idx + rws
+        match rbs == zero:
+            -1:
+                hi = work[idx2]
+            else:
+                hi = i64_or(
+                    i64_shr(work[idx2], rbs),
+                    i64_shl(work[idx2 + one], inv_rbs)
+                )
+        out_idx = out_off + i
+        work[out_idx] = i64_xor(work[idx], hi)
+        i = i + one
+
+    out_idx = out_off + nwords - one
+    work[out_idx] = i64_and(work[out_idx], tail_mask)
+    return 0
+
+fn gf2_poly_square_work(
+    work: &mut [i64],
+    src_off: i64,
+    dst_off: i64,
+    width: i64,
+    nwords: i64
+) -> i64:
+    mut zero: i64 = 0
+    mut one: i64 = 1
+    mut two: i64 = 2
+    mut six: i64 = 6
+    mut i: i64 = 0
+    mut idx: i64 = 0
+    while i < nwords:
+        idx = dst_off + i
+        work[idx] = zero
+        i = i + one
+
+    mut wi: i64 = 0
+    mut w: i64 = 0
+    mut bit: i64 = 0
+    mut deg: i64 = 0
+    while wi < nwords:
+        idx = src_off + wi
+        w = work[idx]
+        while w != zero:
+            bit = i64_ctz(w)
+            deg = (i64_shl(wi, six) + bit) * two
+            match deg >= width:
+                -1:
+                    deg = deg - width
+                else:
+                    deg = deg
+            discard gf2_set_bit_work(work, dst_off, deg)
+            w = i64_xor(w, i64_shl(one, bit))
+        wi = wi + one
+    return 0
+
+export fn gf2_circulant_fast_forward_s3(
+    in_words: &[i64],
+    width: i64,
+    rule: i64,
+    steps: i64,
+    out_words: &mut [i64],
+    work: &mut [i64]
+) -> i64:
+    mut zero: i64 = 0
+    mut one: i64 = 1
+    mut four: i64 = 4
+    mut eight: i64 = 8
+    mut twelve: i64 = 12
+    mut six: i64 = 6
+    mut sixty3: i64 = 63
+    mut max_w: i64 = 256
+
+    match width <= zero:
+        -1:
+            return -1
+        else:
+            match width > max_w:
+                -1:
+                    return -1
+                else:
+                    match steps < zero:
+                        -1:
+                            return -1
+                        else:
+                            mut valid_rule: i64 = 0
+                            mut c_l: i64 = 0
+                            mut c_c: i64 = 0
+                            mut c_r: i64 = 0
+                            match rule == 60:
+                                -1:
+                                    valid_rule = 1
+                                    c_l = 1
+                                    c_c = 1
+                                else:
+                                    match rule == 90:
+                                        -1:
+                                            valid_rule = 1
+                                            c_l = 1
+                                            c_r = 1
+                                        else:
+                                            match rule == 102:
+                                                -1:
+                                                    valid_rule = 1
+                                                    c_c = 1
+                                                    c_r = 1
+                                                else:
+                                                    match rule == 150:
+                                                        -1:
+                                                            valid_rule = 1
+                                                            c_l = 1
+                                                            c_c = 1
+                                                            c_r = 1
+                                                        else:
+                                                            valid_rule = 0
+                            match valid_rule == zero:
+                                -1:
+                                    return -1
+                                else:
+                                    mut nwords: i64 = i64_shr(width + sixty3, six)
+                                    mut i: i64 = 0
+                                    mut idx: i64 = 0
+                                    mut idx2: i64 = 0
+                                    while i < nwords:
+                                        out_words[i] = zero
+                                        i = i + one
+                                    match steps == zero:
+                                        -1:
+                                            i = 0
+                                            while i < nwords:
+                                                out_words[i] = in_words[i]
+                                                i = i + one
+                                            return 0
+                                        else:
+                                            i = 0
+                                            while i < twelve:
+                                                work[i] = zero
+                                                i = i + one
+                                            work[0] = one
+
+                                            match c_l != zero:
+                                                -1:
+                                                    match width == one:
+                                                        -1:
+                                                            discard gf2_set_bit_work(work, four, zero)
+                                                        else:
+                                                            discard gf2_set_bit_work(work, four, one)
+                                                else:
+                                                    c_l = c_l
+                                            match c_c != zero:
+                                                -1:
+                                                    discard gf2_set_bit_work(work, four, zero)
+                                                else:
+                                                    c_c = c_c
+                                            match c_r != zero:
+                                                -1:
+                                                    discard gf2_set_bit_work(work, four, width - one)
+                                                else:
+                                                    c_r = c_r
+
+                                            mut rem: i64 = steps
+                                            while rem > zero:
+                                                match i64_and(rem, one) != zero:
+                                                    -1:
+                                                        discard gf2_poly_mul_work(work, zero, four, eight, twelve, width, nwords)
+                                                        i = 0
+                                                        while i < nwords:
+                                                            idx = eight + i
+                                                            work[i] = work[idx]
+                                                            i = i + one
+                                                    else:
+                                                        rem = rem
+                                                rem = i64_shr(rem, one)
+                                                match rem > zero:
+                                                    -1:
+                                                        discard gf2_poly_square_work(work, four, eight, width, nwords)
+                                                        i = 0
+                                                        while i < nwords:
+                                                            idx = four + i
+                                                            idx2 = eight + i
+                                                            work[idx] = work[idx2]
+                                                            i = i + one
+                                                    else:
+                                                        rem = rem
+
+                                            i = 0
+                                            while i < nwords:
+                                                idx = four + i
+                                                work[idx] = in_words[i]
+                                                i = i + one
+                                            discard gf2_poly_mul_work(work, zero, four, eight, twelve, width, nwords)
+                                            i = 0
+                                            while i < nwords:
+                                                idx = eight + i
+                                                out_words[i] = work[idx]
+                                                i = i + one
+                                            return 0
+
+export fn gf2_conventional_ca_s3(
+    in_words: &[i64],
+    width: i64,
+    rule: i64,
+    steps: i64,
+    out_words: &mut [i64],
+    scratch: &mut [i64]
+) -> i64:
+    mut zero: i64 = 0
+    mut one: i64 = 1
+    mut six: i64 = 6
+    mut sixty3: i64 = 63
+    mut sixty4: i64 = 64
+    mut neg_one: i64 = -1
+    mut max_w: i64 = 256
+
+    match width <= zero:
+        -1:
+            return -1
+        else:
+            match width > max_w:
+                -1:
+                    return -1
+                else:
+                    match steps < zero:
+                        -1:
+                            return -1
+                        else:
+                            mut valid_rule: i64 = 0
+                            mut c_l: i64 = 0
+                            mut c_c: i64 = 0
+                            mut c_r: i64 = 0
+                            match rule == 60:
+                                -1:
+                                    valid_rule = 1
+                                    c_l = 1
+                                    c_c = 1
+                                else:
+                                    match rule == 90:
+                                        -1:
+                                            valid_rule = 1
+                                            c_l = 1
+                                            c_r = 1
+                                        else:
+                                            match rule == 102:
+                                                -1:
+                                                    valid_rule = 1
+                                                    c_c = 1
+                                                    c_r = 1
+                                                else:
+                                                    match rule == 150:
+                                                        -1:
+                                                            valid_rule = 1
+                                                            c_l = 1
+                                                            c_c = 1
+                                                            c_r = 1
+                                                        else:
+                                                            valid_rule = 0
+                            match valid_rule == zero:
+                                -1:
+                                    return -1
+                                else:
+                                    mut nwords: i64 = i64_shr(width + sixty3, six)
+                                    mut last_w: i64 = nwords - one
+                                    mut top_b: i64 = i64_and(width - one, sixty3)
+                                    mut rbs: i64 = i64_and(width, sixty3)
+                                    mut tail_mask: i64 = -1
+                                    match rbs != zero:
+                                        -1:
+                                            tail_mask = i64_shr(neg_one, sixty4 - rbs)
+                                        else:
+                                            tail_mask = neg_one
+
+                                    mut i: i64 = 0
+                                    while i < nwords:
+                                        scratch[i] = in_words[i]
+                                        i = i + one
+                                    scratch[last_w] = i64_and(scratch[last_w], tail_mask)
+
+                                    mut step_idx: i64 = 0
+                                    mut cur_off: i64 = 0
+                                    mut nxt_off: i64 = 4
+                                    mut prev_off: i64 = 0
+                                    mut carry_up: i64 = 0
+                                    mut carry_dn: i64 = 0
+                                    mut cw: i64 = 0
+                                    mut left_part: i64 = 0
+                                    mut right_part: i64 = 0
+                                    mut nxt_word: i64 = 0
+                                    mut c_idx: i64 = 0
+                                    mut n_idx: i64 = 0
+
+                                    while step_idx < steps:
+                                        c_idx = cur_off + last_w
+                                        carry_up = i64_and(i64_shr(scratch[c_idx], top_b), one)
+                                        carry_dn = i64_shl(i64_and(scratch[cur_off], one), top_b)
+
+                                        i = 0
+                                        while i < nwords:
+                                            c_idx = cur_off + i
+                                            cw = scratch[c_idx]
+                                            left_part = i64_or(i64_shl(cw, one), carry_up)
+                                            carry_up = i64_and(i64_shr(cw, sixty3), one)
+
+                                            match i < last_w:
+                                                -1:
+                                                    right_part = i64_or(
+                                                        i64_shr(cw, one),
+                                                        i64_shl(i64_and(scratch[c_idx + one], one), sixty3)
+                                                    )
+                                                else:
+                                                    right_part = i64_or(i64_shr(cw, one), carry_dn)
+
+                                            nxt_word = 0
+                                            match c_l != zero:
+                                                -1:
+                                                    nxt_word = i64_xor(nxt_word, left_part)
+                                                else:
+                                                    nxt_word = nxt_word
+                                            match c_c != zero:
+                                                -1:
+                                                    nxt_word = i64_xor(nxt_word, cw)
+                                                else:
+                                                    nxt_word = nxt_word
+                                            match c_r != zero:
+                                                -1:
+                                                    nxt_word = i64_xor(nxt_word, right_part)
+                                                else:
+                                                    nxt_word = nxt_word
+                                            n_idx = nxt_off + i
+                                            scratch[n_idx] = nxt_word
+                                            i = i + one
+
+                                        n_idx = nxt_off + last_w
+                                        scratch[n_idx] = i64_and(scratch[n_idx], tail_mask)
+                                        prev_off = cur_off
+                                        cur_off = nxt_off
+                                        nxt_off = prev_off
+                                        step_idx = step_idx + one
+
+                                    i = 0
+                                    while i < nwords:
+                                        c_idx = cur_off + i
+                                        out_words[i] = scratch[c_idx]
+                                        i = i + one
+                                    return 0
+
+fn main() -> i64:
+    return 0

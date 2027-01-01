@@ -1,0 +1,22 @@
+{
+  "campaign": "S3_COMPACT_V7",
+  "experiment": "native_huffman_8bit_decode_lookup",
+  "status": "NO_GO_MIXED_SPEED_RESULTS",
+  "sample_bytes": 65536,
+  "method": {
+    "timer": "time.perf_counter",
+    "warmup_decodes": 1,
+    "timed_decode_repetitions": 15,
+    "reported_statistic": "median",
+    "encode_outside_timed_section": true,
+    "reproducible_script_retained": false
+  },
+  "results": [
+    {"sample": "b'AB' * 32768", "payload_bytes": 8206, "v6_decode_median_ms": 16.6795, "candidate_decode_median_ms": 28.9846, "interpretation": "candidate regressed"},
+    {"sample": "bytes(range(16)) * 4096", "payload_bytes": 32810, "v6_decode_median_ms": 50.0043, "candidate_decode_median_ms": 43.9266, "interpretation": "candidate improved"},
+    {"sample": "bytes(range(256)) * 256", "payload_bytes": 66058, "v6_decode_median_ms": 105.6164, "candidate_decode_median_ms": 16.6943, "interpretation": "candidate improved"}
+  ],
+  "roundtrip_test": "tests/test_s3_compact_v7_huffman.py: 3 passed",
+  "source_change": "none; experimental_huffman.s3 was restored",
+  "limitation": "The timing agent did not retain the exact command or script; measurements are directional and not fully reproducible. The implementation was not retained because results were mixed and one repeated-byte case regressed 74%."
+}

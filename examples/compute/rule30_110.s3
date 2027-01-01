@@ -1,0 +1,75 @@
+# One-dimensional Wolfram automata over a finite line. The toolkit supplies
+# one zero-valued halo cell at either end. Rules use 111..000 ordering.
+
+fn line_rule(left: i64, center: i64, right: i64, rule: i64) -> i64:
+    mut two: i64 = 2
+    match rule == 30:
+        -1:
+            mut center_or_right: i64 = center + right - center * right
+            return left + center_or_right - two * left * center_or_right
+        0:
+            mut center_xor_right: i64 = center + right - two * center * right
+            mut center_and_right: i64 = center * right
+            mut term_one: i64 = center_xor_right + center_and_right - two * center_xor_right * center_and_right
+            mut all_three: i64 = left * center * right
+            return term_one + all_three - two * term_one * all_three
+        1:
+            return 0
+
+fn step_line(
+    current: &[i64],
+    width: i64,
+    height: i64,
+    next: &mut [i64],
+    rule: i64
+) -> i64:
+    mut current_count: i64 = len(current)
+    mut output_count: i64 = len(next)
+
+    match width < 3:
+        -1:
+            return 1
+        0:
+            match height == 1:
+                -1:
+                    match current_count == width:
+                        -1:
+                            match output_count < width:
+                                -1:
+                                    return 3
+                                0:
+                                    mut one: i64 = 1
+                                    mut two: i64 = 2
+                                    mut interior_count: i64 = current_count - two
+                                    mut index: i64 = 0
+                                    while index < interior_count:
+                                        mut left_index: i64 = index
+                                        mut center_index: i64 = index + one
+                                        mut right_index: i64 = center_index + one
+                                        mut left: i64 = current[left_index]
+                                        mut center: i64 = current[center_index]
+                                        mut right: i64 = current[right_index]
+                                        next[center_index] = line_rule(left, center, right, rule)
+                                        index = index + one
+                                    return 0
+                                1:
+                                    return 3
+                        0:
+                            return 2
+                        1:
+                            return 2
+                0:
+                    return 1
+                1:
+                    return 1
+        1:
+            return 1
+
+export fn rule30_step(current: &[i64], width: i64, height: i64, next: &mut [i64]) -> i64:
+    return step_line(current, width, height, next, 30)
+
+export fn rule110_step(current: &[i64], width: i64, height: i64, next: &mut [i64]) -> i64:
+    return step_line(current, width, height, next, 110)
+
+fn main() -> i64:
+    return 0

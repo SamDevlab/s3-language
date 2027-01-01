@@ -1,0 +1,386 @@
+module s3_compact_lz77
+
+fn failed_packet() -> bytes:
+    mut result: bytes = bytes_new(1)
+    discard bytes_push(&mut result, 1)
+    return result
+
+fn too_large_packet() -> bytes:
+    mut result: bytes = bytes_new(1)
+    discard bytes_push(&mut result, 3)
+    return result
+
+fn copy_bytes(input: &bytes, output: &mut bytes, start: i64, end: i64) -> tryte:
+    mut index: i64 = start
+    while index < end:
+        discard bytes_push(output, bytes_get(input, index))
+        index = index + 1
+    return 0
+
+fn raw_packet(input: &bytes, input_length: i64) -> bytes:
+    mut result: bytes = bytes_new(input_length + 1)
+    discard bytes_push(&mut result, 0)
+    discard copy_bytes(input, &mut result, 0, input_length)
+    return result
+
+fn append_literals(input: &bytes, tokens: &mut bytes, start: i64, end: i64) -> tryte:
+    mut length: i64 = end - start
+    match length > 0:
+        -1:
+            mut control: tryte = to_tryte(length - 1)
+            discard bytes_push(tokens, control)
+            discard copy_bytes(input, tokens, start, end)
+            return 0
+        0:
+            return 0
+        1:
+            return 0
+
+fn encode_lz77(input: &bytes, input_length: i64, window_size: i64) -> bytes:
+    mut token_capacity: i64 = input_length + input_length / 128 + 2
+    mut tokens: bytes = bytes_new(token_capacity)
+    mut last_seen: i64_vector = i64_vector_new(256)
+    mut bucket_init: i64 = 0
+    while bucket_init < 256:
+        discard i64_vector_push(&mut last_seen, -1)
+        bucket_init = bucket_init + 1
+
+    mut index: i64 = 0
+    mut literal_start: i64 = 0
+    while index < input_length:
+        mut best_length: i64 = 0
+        mut best_distance: i64 = 0
+        match index + 2 < input_length:
+            -1:
+                mut first: i64 = to_i64(bytes_get(input, index))
+                mut second: i64 = to_i64(bytes_get(input, index + 1))
+                mut third: i64 = to_i64(bytes_get(input, index + 2))
+                mut hash_value: i64 = first * 257 + second * 17 + third
+                mut bucket: i64 = hash_value - (hash_value / 256) * 256
+                mut candidate: i64 = i64_vector_get(&last_seen, bucket)
+                match candidate >= 0:
+                    -1:
+                        mut distance: i64 = index - candidate
+                        match distance <= window_size:
+                            -1:
+                                mut match_length: i64 = 0
+                                mut searching: trit = -1
+                                while searching:
+                                    match match_length < 130:
+                                        -1:
+                                            match index + match_length < input_length:
+                                                -1:
+                                                    match bytes_get(input, candidate + match_length) == bytes_get(input, index + match_length):
+                                                        -1:
+                                                            match_length = match_length + 1
+                                                        0:
+                                                            searching = 0
+                                                        1:
+                                                            searching = 0
+                                                0:
+                                                    searching = 0
+                                                1:
+                                                    searching = 0
+                                        0:
+                                            searching = 0
+                                        1:
+                                            searching = 0
+                                match match_length >= 3:
+                                    -1:
+                                        best_length = match_length
+                                        best_distance = distance
+                                    0:
+                                        best_length = 0
+                                    1:
+                                        best_length = 0
+                            0:
+                                best_length = 0
+                            1:
+                                best_length = 0
+                    0:
+                        best_length = 0
+                    1:
+                        best_length = 0
+            0:
+                best_length = 0
+            1:
+                best_length = 0
+
+        match best_length >= 3:
+            -1:
+                discard append_literals(input, &mut tokens, literal_start, index)
+                mut match_control: tryte = to_tryte(125 + best_length)
+                mut distance_byte: tryte = to_tryte(best_distance)
+                discard bytes_push(&mut tokens, match_control)
+                discard bytes_push(&mut tokens, distance_byte)
+
+                mut insert_offset: i64 = 0
+                while insert_offset < best_length:
+                    mut insert_index: i64 = index + insert_offset
+                    mut hash_first: i64 = to_i64(bytes_get(input, insert_index))
+                    mut hash_second: i64 = 0
+                    mut hash_third: i64 = 0
+                    match insert_index + 1 < input_length:
+                        -1:
+                            hash_second = to_i64(bytes_get(input, insert_index + 1))
+                        0:
+                            hash_second = 0
+                        1:
+                            hash_second = 0
+                    match insert_index + 2 < input_length:
+                        -1:
+                            hash_third = to_i64(bytes_get(input, insert_index + 2))
+                        0:
+                            hash_third = 0
+                        1:
+                            hash_third = 0
+                    mut insert_hash: i64 = hash_first * 257 + hash_second * 17 + hash_third
+                    mut insert_bucket: i64 = insert_hash - (insert_hash / 256) * 256
+                    discard i64_vector_set(&mut last_seen, insert_bucket, insert_index)
+                    insert_offset = insert_offset + 1
+
+                index = index + best_length
+                literal_start = index
+            0:
+                mut hash_first: i64 = to_i64(bytes_get(input, index))
+                mut hash_second: i64 = 0
+                mut hash_third: i64 = 0
+                match index + 1 < input_length:
+                    -1:
+                        hash_second = to_i64(bytes_get(input, index + 1))
+                    0:
+                        hash_second = 0
+                    1:
+                        hash_second = 0
+                match index + 2 < input_length:
+                    -1:
+                        hash_third = to_i64(bytes_get(input, index + 2))
+                    0:
+                        hash_third = 0
+                    1:
+                        hash_third = 0
+                mut insert_hash: i64 = hash_first * 257 + hash_second * 17 + hash_third
+                mut insert_bucket: i64 = insert_hash - (insert_hash / 256) * 256
+                discard i64_vector_set(&mut last_seen, insert_bucket, index)
+                index = index + 1
+                match index - literal_start >= 128:
+                    -1:
+                        discard append_literals(input, &mut tokens, literal_start, index)
+                        literal_start = index
+                    0:
+                        mut pending_literals: i64 = index - literal_start
+                    1:
+                        mut pending_literals: i64 = index - literal_start
+            1:
+                mut hash_first: i64 = to_i64(bytes_get(input, index))
+                mut hash_second: i64 = 0
+                mut hash_third: i64 = 0
+                match index + 1 < input_length:
+                    -1:
+                        hash_second = to_i64(bytes_get(input, index + 1))
+                    0:
+                        hash_second = 0
+                    1:
+                        hash_second = 0
+                match index + 2 < input_length:
+                    -1:
+                        hash_third = to_i64(bytes_get(input, index + 2))
+                    0:
+                        hash_third = 0
+                    1:
+                        hash_third = 0
+                mut insert_hash: i64 = hash_first * 257 + hash_second * 17 + hash_third
+                mut insert_bucket: i64 = insert_hash - (insert_hash / 256) * 256
+                discard i64_vector_set(&mut last_seen, insert_bucket, index)
+                index = index + 1
+                match index - literal_start >= 128:
+                    -1:
+                        discard append_literals(input, &mut tokens, literal_start, index)
+                        literal_start = index
+                    0:
+                        mut pending_literals: i64 = index - literal_start
+                    1:
+                        mut pending_literals: i64 = index - literal_start
+
+    discard append_literals(input, &mut tokens, literal_start, input_length)
+    match bytes_len(&tokens) < input_length:
+        -1:
+            mut result: bytes = bytes_new(bytes_len(&tokens) + 1)
+            discard bytes_push(&mut result, 2)
+            discard copy_bytes(&tokens, &mut result, 0, bytes_len(&tokens))
+            return result
+        0:
+            return raw_packet(input, input_length)
+        1:
+            return raw_packet(input, input_length)
+
+export fn s3c_lz77_encode_block(input: &bytes, window_size: i64) -> bytes:
+    mut input_length: i64 = bytes_len(input)
+    match input_length <= 1048576:
+        -1:
+            match window_size >= 1:
+                -1:
+                    match window_size <= 255:
+                        -1:
+                            return encode_lz77(input, input_length, window_size)
+                        0:
+                            return failed_packet()
+                        1:
+                            return failed_packet()
+                0:
+                    return failed_packet()
+                1:
+                    return failed_packet()
+        0:
+            return too_large_packet()
+        1:
+            return too_large_packet()
+
+fn append_match_token(
+    tokens: &bytes,
+    output: &mut bytes,
+    cursor: &mut i64,
+    produced: &mut i64,
+    token_length: i64,
+    expected_length: i64,
+    control: i64
+) -> trit:
+    match *cursor < token_length:
+        -1:
+            mut distance: i64 = to_i64(bytes_get(tokens, *cursor))
+            *cursor = *cursor + 1
+            match distance > 0:
+                -1:
+                    match distance <= 255:
+                        -1:
+                            match distance <= *produced:
+                                -1:
+                                    mut match_length: i64 = control - 125
+                                    match *produced + match_length <= expected_length:
+                                        -1:
+                                            mut copied: i64 = 0
+                                            while copied < match_length:
+                                                mut value: tryte = bytes_get(&*output, *produced - distance)
+                                                discard bytes_push(output, value)
+                                                *produced = *produced + 1
+                                                copied = copied + 1
+                                            return -1
+                                        0:
+                                            return 0
+                                        1:
+                                            return 0
+                                0:
+                                    return 0
+                                1:
+                                    return 0
+                        0:
+                            return 0
+                        1:
+                            return 0
+                0:
+                    return 0
+                1:
+                    return 0
+        0:
+            return 0
+        1:
+            return 0
+
+fn valid_expected_length(length: i64) -> trit:
+    match length <=> 0:
+        -1:
+            return 0
+        0:
+            return -1
+        1:
+            match length <= 1048576:
+                -1:
+                    return -1
+                0:
+                    return 0
+                1:
+                    return 0
+
+export fn s3c_lz77_decode_block(tokens: &bytes, expected_length: i64) -> bytes:
+    match valid_expected_length(expected_length):
+        -1:
+            mut token_length: i64 = bytes_len(tokens)
+            mut output: bytes = bytes_new(expected_length + 1)
+            mut cursor: i64 = 0
+            mut produced: i64 = 0
+            mut valid: trit = -1
+            mut reading: trit = -1
+            while reading:
+                match cursor < token_length:
+                    -1:
+                        mut control: i64 = to_i64(bytes_get(tokens, cursor))
+                        cursor = cursor + 1
+                        match control < 128:
+                            -1:
+                                mut literal_length: i64 = control + 1
+                                match cursor + literal_length <= token_length:
+                                    -1:
+                                        match produced + literal_length <= expected_length:
+                                            -1:
+                                                discard copy_bytes(tokens, &mut output, cursor, cursor + literal_length)
+                                                cursor = cursor + literal_length
+                                                produced = produced + literal_length
+                                            0:
+                                                valid = 0
+                                                reading = 0
+                                            1:
+                                                valid = 0
+                                                reading = 0
+                                    0:
+                                        valid = 0
+                                        reading = 0
+                                    1:
+                                        valid = 0
+                                        reading = 0
+                            0:
+                                match append_match_token(tokens, &mut output, &mut cursor, &mut produced, token_length, expected_length, control):
+                                    -1:
+                                        valid = -1
+                                    0:
+                                        valid = 0
+                                        reading = 0
+                                    1:
+                                        valid = 0
+                                        reading = 0
+                            1:
+                                match append_match_token(tokens, &mut output, &mut cursor, &mut produced, token_length, expected_length, control):
+                                    -1:
+                                        valid = -1
+                                    0:
+                                        valid = 0
+                                        reading = 0
+                                    1:
+                                        valid = 0
+                                        reading = 0
+                    0:
+                        reading = 0
+                    1:
+                        reading = 0
+            match valid:
+                -1:
+                    match produced <=> expected_length:
+                        -1:
+                            return failed_packet()
+                        0:
+                            mut result: bytes = bytes_new(expected_length + 1)
+                            discard bytes_push(&mut result, 0)
+                            discard copy_bytes(&output, &mut result, 0, expected_length)
+                            return result
+                        1:
+                            return failed_packet()
+                0:
+                    return failed_packet()
+                1:
+                    return failed_packet()
+        0:
+            return failed_packet()
+        1:
+            return failed_packet()
+
+fn main() -> i64:
+    return 0

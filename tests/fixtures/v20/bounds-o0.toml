@@ -1,0 +1,11 @@
+[runner]
+timeout_ms = 30000
+max_frames = 1000
+max_instructions = 100000
+optimization = "O0"
+mode = "both"
+
+[[test]]
+name = "controlled_bounds_failure"
+source = "bounds_failure.s3"
+expected = 0

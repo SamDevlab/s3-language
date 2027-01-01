@@ -1,0 +1,50 @@
+record Cell:
+    value: tryte
+    enabled: trit
+
+fn transform(input: Cell[32], amount: tryte) -> Cell[32]:
+    mut output: Cell[32] = input
+    mut index: tryte = 0
+    while index < 32:
+        output[index].value = input[index].value + amount
+        index = index + 1
+    return output
+
+fn main() -> tryte:
+    mut original: Cell[32] = [
+        Cell(value=0, enabled=1),
+        Cell(value=1, enabled=0),
+        Cell(value=2, enabled=1),
+        Cell(value=3, enabled=0),
+        Cell(value=4, enabled=1),
+        Cell(value=5, enabled=0),
+        Cell(value=6, enabled=1),
+        Cell(value=7, enabled=0),
+        Cell(value=8, enabled=1),
+        Cell(value=9, enabled=0),
+        Cell(value=10, enabled=1),
+        Cell(value=11, enabled=0),
+        Cell(value=12, enabled=1),
+        Cell(value=13, enabled=0),
+        Cell(value=14, enabled=1),
+        Cell(value=15, enabled=0),
+        Cell(value=16, enabled=1),
+        Cell(value=17, enabled=0),
+        Cell(value=18, enabled=1),
+        Cell(value=19, enabled=0),
+        Cell(value=20, enabled=1),
+        Cell(value=21, enabled=0),
+        Cell(value=22, enabled=1),
+        Cell(value=23, enabled=0),
+        Cell(value=24, enabled=1),
+        Cell(value=25, enabled=0),
+        Cell(value=26, enabled=1),
+        Cell(value=27, enabled=0),
+        Cell(value=28, enabled=1),
+        Cell(value=29, enabled=0),
+        Cell(value=30, enabled=1),
+        Cell(value=31, enabled=0)
+    ]
+    mut result: Cell[32] = transform(original, 3)
+    original[31].value = 99
+    return result[31].value + original[31].value

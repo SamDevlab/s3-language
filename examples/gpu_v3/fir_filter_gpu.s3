@@ -1,0 +1,24 @@
+export fn fir5_gpu(sig: &[f64], coeff: &[f64], out: &mut [f64], n: i64, gid_x: i64) -> i64:
+    mut acc: f64 = 0.0
+    mut k: i64 = 0
+    mut one: i64 = 1
+    mut four: i64 = 4
+    match (gid_x >= four):
+        -1:
+            match (gid_x < n):
+                -1:
+                    acc = 0.0
+                    k = 0
+                    while k < 5:
+                        acc = acc + coeff[k] * sig[gid_x - k]
+                        k = k + one
+                    out[gid_x] = acc
+                else:
+                    return 0
+        else:
+            return 0
+    return 0
+
+fn main() -> i64:
+    return 0
+

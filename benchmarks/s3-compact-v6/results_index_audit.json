@@ -1,0 +1,79 @@
+{
+  "campaign": "S3_COMPACT_V6",
+  "schema_version": 1,
+  "source": {
+    "v5_small_file_count": 6497,
+    "input_bytes": 1621697,
+    "corpus_manifest_sha256": "60189c82b795cef644f023fa3ba85b77e6264dab56bd135aafcdb5c180c474e7",
+    "path_sequence_sha256": "c8408bd8e1358520516981318a2d1f396431e76a059ecc90c3c35b4257abe25e"
+  },
+  "v1_exact_metadata_accounting": {
+    "header_bytes": 68,
+    "file_index_bytes": 379993,
+    "group_index_bytes": 26,
+    "metadata_bytes": 380087,
+    "components": {
+      "utf8_paths": 107251,
+      "path_length_varints": 6497,
+      "file_size_varints": 12994,
+      "segment_count_varints": 6497,
+      "segment_group_id_varints": 6498,
+      "segment_group_offset_varints": 19357,
+      "segment_length_varints": 12995,
+      "full_per_file_sha256": 207904
+    },
+    "components_sum_to_file_index_bytes": true,
+    "full_sha_share_of_metadata_percent": 54.7
+  },
+  "path_encoding_research": {
+    "v1_path_bytes_plus_path_length_varints": 113748,
+    "directory_table_and_basenames_estimate": 84472,
+    "directory_table_savings_bytes": 29276,
+    "front_coded_paths_with_canonical_varints_estimate": 52712,
+    "front_coding_savings_bytes": 61036,
+    "estimate_scope": "measured from the corpus inventory; not an archive result",
+    "v2_measured_front_coded_directory_bytes": 3359,
+    "v2_measured_compressed_file_pages_bytes": 32257,
+    "v2_combined_page_index_bytes": 35616,
+    "v2_page_index_scope": "directory plus compressed page records; includes restart keys, sizes, and page framing, so it is not a pure path-byte count"
+  },
+  "v2_measured": {
+    "format_version": 2,
+    "archive_bytes": 462528,
+    "metadata_bytes": 243636,
+    "payload_bytes": 218892,
+    "header_bytes": 100,
+    "page_directory_bytes": 3359,
+    "sha256_table_bytes": 207904,
+    "compressed_file_pages_bytes": 32257,
+    "group_index_bytes": 16,
+    "group_count": 2,
+    "group_capacity_bytes": 1048576,
+    "metadata_sha256": "e0d2fed5aa038ee33d5f86368c574b1238260ffeddb5e1dd511a36a01dd0f9d5",
+    "archive_sha256": "d029bd613633ac633bd69ba16507281be8fb39865ca27c076f6c6ce3c1e9eca1",
+    "metadata_sha256_preserved_in_all_runs": true,
+    "archive_sha256_preserved_in_all_runs": true,
+    "full_sha256_table_preserved": true
+  },
+  "comparison": {
+    "v1_metadata_bytes": 380087,
+    "v2_metadata_bytes": 243636,
+    "metadata_reduction_bytes": 136451,
+    "metadata_reduction_percent": 35.9,
+    "v1_lz_archive_bytes": 598979,
+    "v2_lz_archive_bytes": 462528,
+    "archive_reduction_bytes": 136451,
+    "archive_reduction_percent": 22.8,
+    "v5_hybrid_archive_bytes": 576741,
+    "v2_lz_vs_v5_hybrid_reduction_bytes": 114213,
+    "v2_lz_vs_v5_hybrid_reduction_percent": 19.8,
+    "payload_bytes_equal_to_v1_lz": true,
+    "payload_bytes_equal_to_v5_lz_reference": true
+  },
+  "reproduction": {
+    "runner": "benchmarks/s3-compact-v6/bench_solid_v2.py",
+    "command": "python3 benchmarks/s3-compact-v6/bench_solid_v2.py --source /path/to/v5/staged-corpus --output-dir /tmp/s3c-v6-solid-v2 --runs 3 --targets 17",
+    "environment": "WSL Linux x86-64, Python 3.12.3; input copied to WSL-local /tmp and checked against the V5 path/size/content digest sequence",
+    "detailed_results": "benchmarks/s3-compact-v6/results_small_files_v2.json"
+  }
+}

@@ -1,0 +1,10 @@
+fn main() -> tryte:
+    valores: tryte[6] = [-5, 4, 12, 7, 20, 3]
+    mut soma: tryte = 0
+    for i in 0..6:
+        v: tryte = valores[i]
+        if v > 0 and v <= 10:
+            soma = soma + v
+        elif not (v <= 15) or v == -5:
+            soma = soma + 1
+    return soma

@@ -1,0 +1,16 @@
+{
+  "schema": "s3.formal-lab-contract.v1",
+  "source_repository": "SamDevlab/S3-FormalLab",
+  "source_branch": "codex/v4-control-properties",
+  "source_commit": "88fed86fa3bbb550262244c8f94b7c01c457f903",
+  "compiler_api": "bootstrap.s3.ternary at the current S3 checkout",
+  "ternary_semantics_version": "s3.ternary.v1",
+  "trit_values": [-1, 0, 1],
+  "tryte_width_trits": 6,
+  "tryte_min": -364,
+  "tryte_max": 364,
+  "tryte_order": "least-significant trit first",
+  "model_version": "balanced-tryte-mathematics-v1",
+  "report_schema": "s3-formal-report/v1",
+  "scope": "finite tryte model and public ternary API conformance; no CPU, ISA, RTL, or hardware claim"
+}

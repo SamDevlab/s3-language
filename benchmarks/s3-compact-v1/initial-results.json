@@ -1,0 +1,100 @@
+{
+  "schema_version": "1.0.0",
+  "input_path": "examples\\first.s3",
+  "input_bytes": 76,
+  "input_sha256": "f364ae522fadab34e84a41110b149753a2ce55eb1a6f0e2a589712c28a1fdd84",
+  "repetitions": 3,
+  "block_size": 65536,
+  "codec_init_seconds": 0.18926189999911003,
+  "environment": {
+    "timestamp_utc": "2026-11-07T23:58:58.169107+00:00",
+    "os": "Windows-10-10.0.26200-SP0",
+    "machine": "AMD64",
+    "processor": "AMD64 Family 23 Model 24 Stepping 1, AuthenticAMD",
+    "python": "3.11.9",
+    "zlib": "1.3.1",
+    "logical_cpu_count": "8"
+  },
+  "tool_versions": {
+    "ZIP/DEFLATE": "zlib 1.3.1",
+    "S3C": "S3 Compact V1",
+    "Zstandard": "unavailable",
+    "Brotli": "unavailable",
+    "LZ4": "unavailable",
+    "7-Zip/LZMA2": "unavailable"
+  },
+  "measurements": [
+    {
+      "name": "S3C-RLE",
+      "available": true,
+      "verified": true,
+      "compressed_bytes": 168,
+      "compress_seconds_median": 3.213776599994162,
+      "decompress_seconds_median": 0.8650478000054136,
+      "compress_mib_per_second": 2.255267153510504e-05,
+      "decompress_mib_per_second": 8.378640815735432e-05,
+      "peak_traced_bytes": 94696,
+      "detail": ""
+    },
+    {
+      "name": "ZIP/DEFLATE-6",
+      "available": true,
+      "verified": true,
+      "compressed_bytes": 170,
+      "compress_seconds_median": 0.004983200007700361,
+      "decompress_seconds_median": 0.004283899994334206,
+      "compress_mib_per_second": 0.014544719845656487,
+      "decompress_mib_per_second": 0.01691898693777504,
+      "peak_traced_bytes": 319796,
+      "detail": ""
+    },
+    {
+      "name": "Zstandard",
+      "available": false,
+      "verified": false,
+      "compressed_bytes": null,
+      "compress_seconds_median": null,
+      "decompress_seconds_median": null,
+      "compress_mib_per_second": null,
+      "decompress_mib_per_second": null,
+      "peak_traced_bytes": null,
+      "detail": "executable not installed"
+    },
+    {
+      "name": "Brotli",
+      "available": false,
+      "verified": false,
+      "compressed_bytes": null,
+      "compress_seconds_median": null,
+      "decompress_seconds_median": null,
+      "compress_mib_per_second": null,
+      "decompress_mib_per_second": null,
+      "peak_traced_bytes": null,
+      "detail": "executable not installed"
+    },
+    {
+      "name": "LZ4",
+      "available": false,
+      "verified": false,
+      "compressed_bytes": null,
+      "compress_seconds_median": null,
+      "decompress_seconds_median": null,
+      "compress_mib_per_second": null,
+      "decompress_mib_per_second": null,
+      "peak_traced_bytes": null,
+      "detail": "executable not installed"
+    },
+    {
+      "name": "7-Zip/LZMA2",
+      "available": false,
+      "verified": false,
+      "compressed_bytes": null,
+      "compress_seconds_median": null,
+      "decompress_seconds_median": null,
+      "compress_mib_per_second": null,
+      "decompress_mib_per_second": null,
+      "peak_traced_bytes": null,
+      "detail": "executable not installed"
+    }
+  ]
+}

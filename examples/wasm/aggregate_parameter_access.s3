@@ -1,0 +1,6 @@
+fn read(values: tryte[2], index: tryte) -> tryte:
+    return values[index]
+
+fn main() -> tryte:
+    values: tryte[2] = [3, 8]
+    return read(values, 1)

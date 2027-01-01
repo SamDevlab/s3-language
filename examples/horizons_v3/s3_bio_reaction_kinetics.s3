@@ -1,0 +1,103 @@
+module s3_bio_reaction_kinetics
+
+# Experiment 3: S3 Bio Reaction Kinetics — First-order A -> B (dA/dt = -k*A, dB/dt = k*A)
+# Reuses s3_sci_core (rk4_step_linear2d, validate_nonnegative_f64, validate_positive_f64, check_conservation_tol).
+# NOTE: Toy mathematical kinetic model only; does not represent clinical or biological efficacy.
+
+from s3_sci_core import Ode2StepResult
+from s3_sci_core import validate_positive_f64
+from s3_sci_core import validate_nonnegative_f64
+from s3_sci_core import rk4_step_linear2d
+from s3_sci_core import check_conservation_tol
+
+export record ReactionSummary:
+    status: i64
+    a_final: f64
+    b_final: f64
+    total_mass: f64
+    conservation_status: i64
+
+export fn run_reaction_a_to_b(
+    a0: f64, b0: f64, k_rate: f64,
+    dt: f64, steps: i64, tol: f64
+) -> ReactionSummary:
+    match validate_nonnegative_f64(a0) == 0:
+        -1:
+            match validate_nonnegative_f64(b0) == 0:
+                -1:
+                    match validate_nonnegative_f64(k_rate) == 0:
+                        -1:
+                            match validate_positive_f64(dt) == 0:
+                                -1:
+                                    mut a: f64 = a0
+                                    mut b: f64 = b0
+                                    mut i: i64 = 0
+                                    while i < steps:
+                                        mut st: Ode2StepResult = rk4_step_linear2d(
+                                            a, b,
+                                            -k_rate, 0.0, 0.0,
+                                            k_rate, 0.0, 0.0,
+                                            dt
+                                        )
+                                        match st.status == 0:
+                                            -1:
+                                                a = st.y0
+                                                b = st.y1
+                                            0:
+                                                return ReactionSummary(status=st.status, a_final=0.0, b_final=0.0, total_mass=0.0, conservation_status=st.status)
+                                            1:
+                                                return ReactionSummary(status=st.status, a_final=0.0, b_final=0.0, total_mass=0.0, conservation_status=st.status)
+                                        i = i + 1
+                                    mut tot: f64 = a + b
+                                    mut init_tot: f64 = a0 + b0
+                                    mut c_stat: i64 = check_conservation_tol(tot, init_tot, tol)
+                                    return ReactionSummary(
+                                        status=0,
+                                        a_final=a,
+                                        b_final=b,
+                                        total_mass=tot,
+                                        conservation_status=c_stat
+                                    )
+                                0:
+                                    return ReactionSummary(status=2, a_final=0.0, b_final=0.0, total_mass=0.0, conservation_status=2)
+                                1:
+                                    return ReactionSummary(status=2, a_final=0.0, b_final=0.0, total_mass=0.0, conservation_status=2)
+                        0:
+                            return ReactionSummary(status=2, a_final=0.0, b_final=0.0, total_mass=0.0, conservation_status=2)
+                        1:
+                            return ReactionSummary(status=2, a_final=0.0, b_final=0.0, total_mass=0.0, conservation_status=2)
+                0:
+                    return ReactionSummary(status=2, a_final=0.0, b_final=0.0, total_mass=0.0, conservation_status=2)
+                1:
+                    return ReactionSummary(status=2, a_final=0.0, b_final=0.0, total_mass=0.0, conservation_status=2)
+        0:
+            return ReactionSummary(status=2, a_final=0.0, b_final=0.0, total_mass=0.0, conservation_status=2)
+        1:
+            return ReactionSummary(status=2, a_final=0.0, b_final=0.0, total_mass=0.0, conservation_status=2)
+
+export fn ffi_reaction_a_to_b(
+    a0: f64, b0: f64, k_rate: f64,
+    dt: f64, steps: i64,
+    out_ab: &mut [f64]
+) -> i64:
+    match len(out_ab) < to_i64(3):
+        -1:
+            return 1
+        0:
+            mut res: ReactionSummary = run_reaction_a_to_b(a0, b0, k_rate, dt, steps, 0.000000000001)
+            match res.status == 0:
+                -1:
+                    out_ab[0] = res.a_final
+                    out_ab[1] = res.b_final
+                    out_ab[2] = res.total_mass
+                    return res.conservation_status
+                0:
+                    return res.status
+                1:
+                    return res.status
+        1:
+            return 1
+
+fn main() -> i64:
+    mut res: ReactionSummary = run_reaction_a_to_b(1.0, 0.0, 0.5, 0.01, 200, 0.000000000001)
+    return res.conservation_status

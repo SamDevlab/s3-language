@@ -1,0 +1,115 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:s3-formal-lab:report:v1",
+  "title": "S3 Formal Lab Report v1",
+  "type": "object",
+  "required": [
+    "schema",
+    "formal_lab_version",
+    "model_version",
+    "compiler_sha",
+    "environment",
+    "solver",
+    "model_properties",
+    "conformance",
+    "summary",
+    "report_sha256"
+  ],
+  "properties": {
+    "schema": { "const": "s3-formal-report/v1" },
+    "formal_lab_version": { "type": "string" },
+    "model_version": { "type": "string" },
+    "compiler_sha": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+    "environment": {
+      "type": "object",
+      "required": ["python", "implementation"],
+      "properties": {
+        "python": { "type": "string" },
+        "implementation": { "type": "string" }
+      }
+    },
+    "solver": {
+      "type": "object",
+      "required": ["status", "proofs"],
+      "properties": {
+        "status": { "enum": ["SOLVER_UNAVAILABLE", "PASS", "INCOMPLETE"] },
+        "version": { "type": ["string", "null"] },
+        "proofs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["property_id", "status"],
+            "properties": {
+              "property_id": { "type": "string" },
+              "status": { "enum": ["PROVED", "COUNTEREXAMPLE_FOUND", "UNKNOWN", "ERROR"] },
+              "solver_answer": { "type": ["string", "null"] },
+              "reason": { "type": ["string", "null"] }
+            }
+          }
+        }
+      }
+    },
+    "model_properties": { "$ref": "#/$defs/propertyResults" },
+    "conformance": {
+      "type": "object",
+      "required": ["status", "properties"],
+      "properties": {
+        "status": { "enum": ["NOT_REQUESTED", "PASS", "COUNTEREXAMPLE_FOUND", "COMPILER_UNAVAILABLE"] },
+        "compiler_sha": { "type": "string" },
+        "source_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "reference_scope": { "const": "current-s3-checkout" },
+        "read_only_validation": { "enum": ["PASS", "FAIL"] },
+        "properties": { "$ref": "#/$defs/propertyResults" }
+      }
+    },
+    "summary": {
+      "type": "object",
+      "required": ["properties_total", "finite_cases_checked", "model_cases_checked", "conformance_cases_checked", "solver_status"],
+      "properties": {
+        "properties_total": { "type": "integer", "minimum": 0 },
+        "property_status_counts": { "type": "object", "additionalProperties": { "type": "integer", "minimum": 0 } },
+        "finite_cases_checked": { "type": "integer", "minimum": 0 },
+        "model_cases_checked": { "type": "integer", "minimum": 0 },
+        "conformance_cases_checked": { "type": "integer", "minimum": 0 },
+        "solver_status": { "type": "string" }
+      }
+    },
+    "report_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+  },
+  "$defs": {
+    "propertyResults": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["property_id", "status", "domain_size", "checked_cases", "precondition_excluded_cases"],
+        "properties": {
+          "property_id": { "type": "string" },
+          "status": { "enum": ["PASS", "COUNTEREXAMPLE_FOUND"] },
+          "domain_size": { "type": "integer", "minimum": 0 },
+          "checked_cases": { "type": "integer", "minimum": 0 },
+          "precondition_excluded_cases": { "type": "integer", "minimum": 0 },
+          "precondition": { "type": "string" },
+          "counterexample": {
+            "oneOf": [
+              { "type": "null" },
+              {
+                "type": "object",
+                "required": ["property_id", "inputs", "expected", "actual", "minimized_inputs", "model_version", "compiler_sha", "reproducer"],
+                "properties": {
+                  "property_id": { "type": "string" },
+                  "inputs": { "type": "array", "items": { "type": "integer" } },
+                  "expected": {},
+                  "actual": {},
+                  "minimized_inputs": { "type": "array", "items": { "type": "integer" } },
+                  "model_version": { "type": "string" },
+                  "compiler_sha": { "type": ["string", "null"] },
+                  "reproducer": { "type": "string" }
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

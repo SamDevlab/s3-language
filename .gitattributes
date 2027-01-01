@@ -1,0 +1,7 @@
+* text=auto eol=lf
+benchmarks/s3-compact-v3/corpus/*.bin binary
+benchmarks/s3-compact-v2/corpus/*.bin binary
+
+tests/golden/**/*.txt text eol=lf
+tests/golden/**/*.json text eol=lf
+tests/golden/**/*.s3 text eol=lf

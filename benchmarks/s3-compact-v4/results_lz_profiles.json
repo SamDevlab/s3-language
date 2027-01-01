@@ -1,0 +1,224 @@
+{
+  "benchmark_scope": "same first-N-byte samples; independent 64 KiB V3 LZ Extended blocks; warm process; encode and decode wall and CPU times are separate",
+  "block_size_bytes": 65536,
+  "cache_initialization": {
+    "cache_hit": true,
+    "cache_seconds": 0.011368899999999904,
+    "fingerprint_seconds": 0.4334441999999994,
+    "library_load_seconds": 0.0008265999999998996,
+    "native_build_seconds": 0.0,
+    "total_initialization_seconds": 0.4653199999999993,
+    "workspace_seconds": 0.0065797999999999135
+  },
+  "campaign": "S3_COMPACT_V4_LZ_PROFILE_SWEEP",
+  "input_bytes": 1571270,
+  "per_sample_limit_bytes": 524288,
+  "profiles": {
+    "balanced": {
+      "chain_limit": 16,
+      "decode_median_cpu_seconds": 0.078125,
+      "decode_median_mib_per_second": 8.429147202619864,
+      "decode_median_seconds": 0.1777735999999983,
+      "encode_median_cpu_seconds": 1.484375,
+      "encode_median_mib_per_second": 0.5670982119986004,
+      "encode_median_seconds": 2.6423638999999994,
+      "encoded_stream_sha256": "11f30256be23baedab59026f22a30e2a641ac74c9b4f31e6b88a1e835debb280",
+      "per_sample_stored_bytes": {
+        "census-csv": 21643,
+        "cpython-parser-c": 59181,
+        "synthetic-log": 91243,
+        "uci-white-jsonl": 75725
+      },
+      "ratio": 0.15770173172020086,
+      "runs": [
+        {
+          "decode_cpu_seconds": 0.140625,
+          "decode_wall_seconds": 0.2620855999999989,
+          "encode_cpu_seconds": 1.421875,
+          "encode_wall_seconds": 3.2523081000000005,
+          "encoded_stream_sha256": "11f30256be23baedab59026f22a30e2a641ac74c9b4f31e6b88a1e835debb280",
+          "per_sample_stored_bytes": {
+            "census-csv": 21643,
+            "cpython-parser-c": 59181,
+            "synthetic-log": 91243,
+            "uci-white-jsonl": 75725
+          },
+          "run": 1,
+          "stored_bytes": 247792
+        },
+        {
+          "decode_cpu_seconds": 0.0625,
+          "decode_wall_seconds": 0.1777735999999983,
+          "encode_cpu_seconds": 1.484375,
+          "encode_wall_seconds": 2.6423638999999994,
+          "encoded_stream_sha256": "11f30256be23baedab59026f22a30e2a641ac74c9b4f31e6b88a1e835debb280",
+          "per_sample_stored_bytes": {
+            "census-csv": 21643,
+            "cpython-parser-c": 59181,
+            "synthetic-log": 91243,
+            "uci-white-jsonl": 75725
+          },
+          "run": 2,
+          "stored_bytes": 247792
+        },
+        {
+          "decode_cpu_seconds": 0.078125,
+          "decode_wall_seconds": 0.08949610000000163,
+          "encode_cpu_seconds": 1.5,
+          "encode_wall_seconds": 1.7022252000000009,
+          "encoded_stream_sha256": "11f30256be23baedab59026f22a30e2a641ac74c9b4f31e6b88a1e835debb280",
+          "per_sample_stored_bytes": {
+            "census-csv": 21643,
+            "cpython-parser-c": 59181,
+            "synthetic-log": 91243,
+            "uci-white-jsonl": 75725
+          },
+          "run": 3,
+          "stored_bytes": 247792
+        }
+      ],
+      "stored_bytes": 247792,
+      "window_size": 32768
+    },
+    "extreme": {
+      "chain_limit": 64,
+      "decode_median_cpu_seconds": 0.078125,
+      "decode_median_mib_per_second": 11.653223426363402,
+      "decode_median_seconds": 0.12858929999999802,
+      "encode_median_cpu_seconds": 2.5625,
+      "encode_median_mib_per_second": 0.4490734272769964,
+      "encode_median_seconds": 3.336825900000001,
+      "encoded_stream_sha256": "43f0df3289115728fad7db531c0de72d3caa0beef0e2f75cf434ffbee375e14f",
+      "per_sample_stored_bytes": {
+        "census-csv": 20967,
+        "cpython-parser-c": 55751,
+        "synthetic-log": 89695,
+        "uci-white-jsonl": 65654
+      },
+      "ratio": 0.1476939036575509,
+      "runs": [
+        {
+          "decode_cpu_seconds": 0.078125,
+          "decode_wall_seconds": 0.1423463999999992,
+          "encode_cpu_seconds": 2.5625,
+          "encode_wall_seconds": 5.3602881,
+          "encoded_stream_sha256": "43f0df3289115728fad7db531c0de72d3caa0beef0e2f75cf434ffbee375e14f",
+          "per_sample_stored_bytes": {
+            "census-csv": 20967,
+            "cpython-parser-c": 55751,
+            "synthetic-log": 89695,
+            "uci-white-jsonl": 65654
+          },
+          "run": 1,
+          "stored_bytes": 232067
+        },
+        {
+          "decode_cpu_seconds": 0.078125,
+          "decode_wall_seconds": 0.10217659999999995,
+          "encode_cpu_seconds": 2.484375,
+          "encode_wall_seconds": 3.336825900000001,
+          "encoded_stream_sha256": "43f0df3289115728fad7db531c0de72d3caa0beef0e2f75cf434ffbee375e14f",
+          "per_sample_stored_bytes": {
+            "census-csv": 20967,
+            "cpython-parser-c": 55751,
+            "synthetic-log": 89695,
+            "uci-white-jsonl": 65654
+          },
+          "run": 2,
+          "stored_bytes": 232067
+        },
+        {
+          "decode_cpu_seconds": 0.09375,
+          "decode_wall_seconds": 0.12858929999999802,
+          "encode_cpu_seconds": 2.640625,
+          "encode_wall_seconds": 3.1074157999999983,
+          "encoded_stream_sha256": "43f0df3289115728fad7db531c0de72d3caa0beef0e2f75cf434ffbee375e14f",
+          "per_sample_stored_bytes": {
+            "census-csv": 20967,
+            "cpython-parser-c": 55751,
+            "synthetic-log": 89695,
+            "uci-white-jsonl": 65654
+          },
+          "run": 3,
+          "stored_bytes": 232067
+        }
+      ],
+      "stored_bytes": 232067,
+      "window_size": 65535
+    },
+    "fast": {
+      "chain_limit": 4,
+      "decode_median_cpu_seconds": 0.09375,
+      "decode_median_mib_per_second": 14.880161138271909,
+      "decode_median_seconds": 0.10070320000000166,
+      "encode_median_cpu_seconds": 1.0,
+      "encode_median_mib_per_second": 1.0878728841656065,
+      "encode_median_seconds": 1.3774401999999988,
+      "encoded_stream_sha256": "ee0d4e62014439fc7b1409611cfcaa1c6e54a3f6fa8a94ce2ffaa52a34d1ee12",
+      "per_sample_stored_bytes": {
+        "census-csv": 25653,
+        "cpython-parser-c": 93224,
+        "synthetic-log": 116953,
+        "uci-white-jsonl": 107802
+      },
+      "ratio": 0.2186969776041037,
+      "runs": [
+        {
+          "decode_cpu_seconds": 0.09375,
+          "decode_wall_seconds": 0.2451888000000002,
+          "encode_cpu_seconds": 1.0,
+          "encode_wall_seconds": 1.4660703000000002,
+          "encoded_stream_sha256": "ee0d4e62014439fc7b1409611cfcaa1c6e54a3f6fa8a94ce2ffaa52a34d1ee12",
+          "per_sample_stored_bytes": {
+            "census-csv": 25653,
+            "cpython-parser-c": 93224,
+            "synthetic-log": 116953,
+            "uci-white-jsonl": 107802
+          },
+          "run": 1,
+          "stored_bytes": 343632
+        },
+        {
+          "decode_cpu_seconds": 0.09375,
+          "decode_wall_seconds": 0.09362899999999996,
+          "encode_cpu_seconds": 1.0,
+          "encode_wall_seconds": 1.3774401999999988,
+          "encoded_stream_sha256": "ee0d4e62014439fc7b1409611cfcaa1c6e54a3f6fa8a94ce2ffaa52a34d1ee12",
+          "per_sample_stored_bytes": {
+            "census-csv": 25653,
+            "cpython-parser-c": 93224,
+            "synthetic-log": 116953,
+            "uci-white-jsonl": 107802
+          },
+          "run": 2,
+          "stored_bytes": 343632
+        },
+        {
+          "decode_cpu_seconds": 0.109375,
+          "decode_wall_seconds": 0.10070320000000166,
+          "encode_cpu_seconds": 1.046875,
+          "encode_wall_seconds": 1.278452699999999,
+          "encoded_stream_sha256": "ee0d4e62014439fc7b1409611cfcaa1c6e54a3f6fa8a94ce2ffaa52a34d1ee12",
+          "per_sample_stored_bytes": {
+            "census-csv": 25653,
+            "cpython-parser-c": 93224,
+            "synthetic-log": 116953,
+            "uci-white-jsonl": 107802
+          },
+          "run": 3,
+          "stored_bytes": 343632
+        }
+      ],
+      "stored_bytes": 343632,
+      "window_size": 4096
+    }
+  },
+  "runs": 3,
+  "sample_hashes": {
+    "census-csv": "d9be9c833ad936ee309a83fa6428a3ae2f82d5d8e5b2c69c4d6ff1e79ba57fcd",
+    "cpython-parser-c": "5e2d05bab0725567474fb7dd073f0908f2b1e2cae6cd7cf143ea6d1e7fa47d89",
+    "synthetic-log": "747578a6a9c84e77bfd21034206a89c263b2dd2c2dba2d53da8f18e5ab8d2498",
+    "uci-white-jsonl": "65667b4b9eb7d3bce9c6e8e111b0c796430ab336a1a58e5e8406f655236ef9e0"
+  },
+  "schema_version": "1.0.0"
+}

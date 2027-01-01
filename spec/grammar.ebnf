@@ -1,0 +1,128 @@
+(* Gramática normativa S3 (Sintaxe 0.6 - Indentation-based) *)
+
+program              = { NEWLINE }, [ module-declaration ],
+                       { { NEWLINE }, import-declaration },
+                       top-level-declaration,
+                       { { NEWLINE }, top-level-declaration },
+                       { NEWLINE }, EOF ;
+
+top-level-declaration = record-declaration
+                      | enum-declaration
+                      | function ;
+
+module-declaration   = "module", module-id, NEWLINE ;
+import-declaration   = "from", module-id, "import", identifier,
+                       [ "as", identifier ], NEWLINE ;
+module-id            = identifier, { ".", identifier } ;
+
+function             = [ "export" ], "fn", identifier, "(", [ parameter-list ], ")",
+                       "->", type, block ;
+parameter-list       = parameter, { ",", parameter } ;
+parameter            = identifier, ":", type ;
+
+scalar-type          = "trit" | "tryte" ;
+nominal-type         = identifier, { ".", identifier } ;
+type                 = ( scalar-type | nominal-type ), { "[", integer, "]" } ;
+
+record-declaration   = [ "export" ], "record", identifier, ":", NEWLINE, INDENT,
+                       record-field, { record-field }, DEDENT ;
+record-field         = identifier, ":", type, NEWLINE ;
+
+enum-declaration     = [ "export" ], "enum", identifier, ":", NEWLINE, INDENT,
+                       enum-variant, { enum-variant }, DEDENT ;
+enum-variant         = identifier, [ "(", enum-payload-field-list, ")" ], NEWLINE ;
+enum-payload-field-list = enum-payload-field, { ",", enum-payload-field } ;
+enum-payload-field   = identifier, ":", type ;
+
+block                = ":", NEWLINE, INDENT, statement, { statement }, DEDENT ;
+
+statement            = variable-declaration
+                     | assignment-statement
+                     | return-statement
+                     | if-statement
+                     | match-statement
+                     | while-statement
+                     | for-statement
+                     | break-statement
+                     | continue-statement ;
+
+variable-declaration = [ "mut" ], identifier, ":", type, "=", initializer, NEWLINE ;
+assignment-statement = assignment-target, "=", initializer, NEWLINE ;
+assignment-target    = identifier, [ index-suffix ] ;
+
+initializer          = expression | array-literal ;
+array-literal        = "[", [ expression, { ",", expression } ], "]" ;
+
+return-statement     = "return", expression, NEWLINE ;
+break-statement      = "break", NEWLINE ;
+continue-statement   = "continue", NEWLINE ;
+
+if-statement         = "if", expression, block,
+                       { "elif", expression, block },
+                       [ "else", block ] ;
+
+match-statement      = "match", expression, ":", NEWLINE, INDENT, { match-case }, DEDENT ;
+match-case           = match-label, [ "(", match-binding-list, ")" ], block ;
+match-label          = signed-integer | qualified-name | "else" ;
+match-binding-list   = identifier, { ",", identifier } ;
+
+while-statement      = "while", expression, block ;
+for-statement        = "for", identifier, [ ":", type-name ], "in",
+                       ( "range", "(", expression, [ ",", expression, [ ",", expression ] ], ")"
+                       | expression, "..", expression ), block ;
+
+signed-integer       = [ "-" ], integer ;
+
+relational-operator  = "==" | "!=" | "<=" | ">=" | "<" | ">" ;
+expression           = logical-or ;
+logical-or           = logical-and, { "or", logical-and } ;
+logical-and          = logical-not, { "and", logical-not } ;
+logical-not          = "not", logical-not | relational ;
+relational           = comparison, { relational-operator, comparison } ;
+comparison           = maximum, { "<=>", maximum } ;
+maximum              = minimum, { "|", minimum } ;
+minimum              = additive, { "&", additive } ;
+additive             = unary, { ("+" | "-"), unary } ;
+unary                = ("~" | "-"), unary | postfix-expression ;
+postfix-expression   = primary, { postfix-suffix } ;
+primary              = integer
+                     | string-literal
+                     | record-expression
+                     | identifier
+                     | match-expression
+                     | len-expression
+                     | "(", expression, ")" ;
+
+len-expression       = "len", "(", expression, ")" ;
+
+match-expression     = "match", expression, ":", NEWLINE, INDENT, match-expression-case, { match-expression-case }, DEDENT ;
+match-expression-case = match-label, [ "(", match-binding-list, ")" ], ":", expression, NEWLINE ;
+
+record-expression    = qualified-name, "(", [ named-argument-list ], ")" ;
+postfix-suffix       = call-suffix | index-suffix | member-suffix ;
+call-suffix          = "(", [ argument-list | named-argument-list ], ")" ;
+index-suffix         = "[", expression, "]" ;
+member-suffix        = ".", identifier ;
+argument-list        = expression, { ",", expression } ;
+named-argument-list  = named-argument, { ",", named-argument } ;
+named-argument       = identifier, "=", expression ;
+qualified-name       = identifier, { ".", identifier } ;
+
+identifier           = identifier-start, { identifier-continue } ;
+identifier-start     = letter | "_" ;
+identifier-continue  = letter | digit | "_" ;
+integer              = digit, { digit } ;
+string-literal       = '"', { string-character }, '"' ;
+string-character     = ? valid string literal character except unescaped newline ? ;
+digit                = "0" | "1" | "2" | "3" | "4"
+                     | "5" | "6" | "7" | "8" | "9" ;
+letter               = "A" | "B" | "C" | "D" | "E" | "F" | "G" | "H" | "I"
+                     | "J" | "K" | "L" | "M" | "N" | "O" | "P" | "Q" | "R"
+                     | "S" | "T" | "U" | "V" | "W" | "X" | "Y" | "Z"
+                     | "a" | "b" | "c" | "d" | "e" | "f" | "g" | "h" | "i"
+                     | "j" | "k" | "l" | "m" | "n" | "o" | "p" | "q" | "r"
+                     | "s" | "t" | "u" | "v" | "w" | "x" | "y" | "z" ;
+
+(* Comentários iniciam com # e vão até o fim da linha. Linhas vazias são ignoradas *)
+(* pela emissão de NEWLINE. O analisador léxico abstrai os espaços para INDENT/DEDENT. *)
+(* Compatibilidade legada/deprecated 0.5 ainda aceita '{', '}', ';' e 'switch'. *)

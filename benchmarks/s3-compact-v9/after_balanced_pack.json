@@ -1,0 +1,81 @@
+{
+  "campaign": "S3_COMPACT_V9",
+  "configuration": {
+    "format_version": 3,
+    "group_bytes": 1048576,
+    "integrity_mode": "group-sha256",
+    "process_budget_scope": "one complete pack per child; native 50-billion counter is not reset",
+    "profile": "balanced",
+    "runs": 3
+  },
+  "elapsed_seconds": 77.6058256,
+  "experiment": "cpython_balanced_v3_group_pack",
+  "host": {
+    "machine": "x86_64",
+    "python": "3.12.3 (main, Aug 31 2026, 10:18:26) [GCC 13.3.0]",
+    "release": "4.4.0-26100-Microsoft",
+    "system": "Linux"
+  },
+  "runs_result": [
+    {
+      "archive_bytes": 9493763,
+      "archive_sha256": "d23dd8226fa5815de557d25a657947b291dfddfef4a73b03c94cd4db84ca5109",
+      "codec_counts": {
+        "3": 21
+      },
+      "cpu_seconds": 25.078125,
+      "file_count": 951,
+      "logical_instructions": 16789530432,
+      "process_elapsed_seconds": 27.0787827,
+      "raw_bytes": 21557119,
+      "remaining_budget": 33210469568,
+      "status": "PASS",
+      "stderr": "",
+      "wall_seconds": 26.519447800000002
+    },
+    {
+      "archive_bytes": 9493763,
+      "archive_sha256": "d23dd8226fa5815de557d25a657947b291dfddfef4a73b03c94cd4db84ca5109",
+      "codec_counts": {
+        "3": 21
+      },
+      "cpu_seconds": 24.421875,
+      "file_count": 951,
+      "logical_instructions": 16789530432,
+      "process_elapsed_seconds": 26.502811099999995,
+      "raw_bytes": 21557119,
+      "remaining_budget": 33210469568,
+      "status": "PASS",
+      "stderr": "",
+      "wall_seconds": 25.828337700000006
+    },
+    {
+      "archive_bytes": 9493763,
+      "archive_sha256": "d23dd8226fa5815de557d25a657947b291dfddfef4a73b03c94cd4db84ca5109",
+      "codec_counts": {
+        "3": 21
+      },
+      "cpu_seconds": 22.15625,
+      "file_count": 951,
+      "logical_instructions": 16789530432,
+      "process_elapsed_seconds": 24.0115864,
+      "raw_bytes": 21557119,
+      "remaining_budget": 33210469568,
+      "status": "PASS",
+      "stderr": "",
+      "wall_seconds": 23.4694935
+    }
+  ],
+  "source": {
+    "file_count": 951,
+    "raw_bytes": 21557119,
+    "tree_sha256": "f9f79ddec0db6553946a673db4cf2130cfe0ab817bfe8677dadfb666159d87f9"
+  },
+  "summary": {
+    "median_archive_bytes": 9493763,
+    "median_cpu_seconds": 24.421875,
+    "median_logical_instructions": 16789530432,
+    "median_wall_seconds": 25.828337700000006,
+    "successful_runs": 3
+  }
+}

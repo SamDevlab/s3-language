@@ -1,0 +1,62 @@
+export fn particles_2d_restitution_gpu(
+    px: &mut [f64],
+    py: &mut [f64],
+    vx: &mut [f64],
+    vy: &mut [f64],
+    n: i64,
+    dt: f64,
+    gx: f64,
+    gy: f64,
+    box_w: f64,
+    box_h: f64,
+    restitution: f64,
+    gid_x: i64
+) -> i64:
+    mut zero: i64 = 0
+    mut nx: f64 = 0.0
+    mut ny: f64 = 0.0
+    mut nvx: f64 = 0.0
+    mut nvy: f64 = 0.0
+    match (gid_x >= zero):
+        -1:
+            match (gid_x < n):
+                -1:
+                    nvx = vx[gid_x] + gx * dt
+                    nvy = vy[gid_x] + gy * dt
+                    nx = px[gid_x] + nvx * dt
+                    ny = py[gid_x] + nvy * dt
+                    match (nx < 0.0):
+                        -1:
+                            nx = 0.0
+                            nvx = -nvx * restitution
+                        else:
+                            match (nx > box_w):
+                                -1:
+                                    nx = box_w
+                                    nvx = -nvx * restitution
+                                else:
+                                    nx = nx
+                    match (ny < 0.0):
+                        -1:
+                            ny = 0.0
+                            nvy = -nvy * restitution
+                        else:
+                            match (ny > box_h):
+                                -1:
+                                    ny = box_h
+                                    nvy = -nvy * restitution
+                                else:
+                                    ny = ny
+                    px[gid_x] = nx
+                    py[gid_x] = ny
+                    vx[gid_x] = nvx
+                    vy[gid_x] = nvy
+                else:
+                    return 0
+        else:
+            return 0
+    return 0
+
+fn main() -> i64:
+    return 0
+

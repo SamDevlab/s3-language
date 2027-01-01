@@ -1,0 +1,5 @@
+fn main() -> tryte:
+    mut a: tryte = 10
+    mut b: tryte = a + 5
+    mut c: tryte = b + 5
+    return c

@@ -1,0 +1,83 @@
+# Five-point integer stencil for bounded numeric matrices. The host supplies
+# a one-cell zero halo around the logical matrix; this kernel clears the full
+# output and then computes only the physical interior. Inputs are limited to
+# [0, 255], so the five samples plus rounding offset fit safely in i64. The
+# mean rounds to nearest integer with ties rounded up: (sum + 2) / 5.
+
+fn stencil_value(current: &[i64], width: i64, index: i64) -> i64:
+    mut one: i64 = 1
+    mut two: i64 = 2
+    return (current[index] + current[index - width] + current[index + width] + current[index - one] + current[index + one] + two) / 5
+
+export fn stencil5point_step(
+    current: &[i64],
+    width: i64,
+    height: i64,
+    next: &mut [i64]
+) -> i64:
+    mut current_count: i64 = len(current)
+    mut output_count: i64 = len(next)
+    mut one: i64 = 1
+
+    match width < 3:
+        -1:
+            return 1
+        0:
+            match height < 3:
+                -1:
+                    return 1
+                0:
+                    match width > current_count:
+                        -1:
+                            return 2
+                        0:
+                            match height > current_count:
+                                -1:
+                                    return 2
+                                0:
+                                    match width > current_count / height:
+                                        -1:
+                                            return 2
+                                        0:
+                                            mut cell_count: i64 = width * height
+                                            match current_count == cell_count:
+                                                -1:
+                                                    match output_count < cell_count:
+                                                        -1:
+                                                            return 3
+                                                        0:
+                                                            mut index: i64 = 0
+                                                            while index < cell_count:
+                                                                next[index] = 0
+                                                                index = index + one
+                                                            mut row: i64 = 1
+                                                            mut column: i64 = 1
+                                                            index = width + one
+                                                            while row + one < height:
+                                                                while column + one < width:
+                                                                    next[index] = stencil_value(current, width, index)
+                                                                    index = index + one
+                                                                    column = column + one
+                                                                row = row + one
+                                                                column = 1
+                                                                index = row * width + one
+                                                            return 0
+                                                        1:
+                                                            return 3
+                                                0:
+                                                    return 2
+                                                1:
+                                                    return 2
+                                        1:
+                                            return 2
+                                1:
+                                    return 2
+                        1:
+                            return 2
+                1:
+                    return 1
+        1:
+            return 1
+
+fn main() -> i64:
+    return 0

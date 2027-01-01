@@ -1,0 +1,144 @@
+module s3_materials_v2
+
+from s3_sci_core import SciScalarResult
+from s3_sci_core import vec_copy
+from s3_sci_core import cfl_diffusion_number
+from s3_sci_core import check_ftcs_diffusion_stability
+from s3_sci_core import solve_tridiagonal
+
+# 1D Thermal Conduction Lab V2:
+#   method = 0 -> FTCS explicit (requires r <= 0.5, returns 4 if unstable)
+#   method = 1 -> Crank-Nicolson implicit (reuses solve_tridiagonal; unconditionally stable)
+# grid_cur[0..n-1] holds initial condition on entry and final temperature field on exit.
+# Scratch buffers scratch_next, a, b, c, d, cp, dp, sol must have length >= n.
+# center_series must have length >= steps + 1.
+export fn diffuse_1d_v2(
+    grid_cur: &mut [f64], scratch_next: &mut [f64],
+    a: &mut [f64], b: &mut [f64], c: &mut [f64], d: &mut [f64],
+    cp: &mut [f64], dp: &mut [f64], sol: &mut [f64],
+    center_series: &mut [f64],
+    n: i64, alpha: f64, dt: f64, dx: f64,
+    t_left: f64, t_right: f64, steps: i64, method: i64
+) -> i64:
+    mut one: i64 = 1
+    match n < to_i64(3):
+        -1:
+            return 1
+        0:
+            match steps < one:
+                -1:
+                    return 1
+                0:
+                    mut cfl_res: SciScalarResult = cfl_diffusion_number(alpha, dt, dx)
+                    match cfl_res.status == 0:
+                        -1:
+                            mut r: f64 = cfl_res.value
+                            mut mid: i64 = n / to_i64(2)
+                            center_series[0] = grid_cur[mid]
+
+                            match method == to_i64(0):
+                                -1:
+                                    mut stab: i64 = check_ftcs_diffusion_stability(alpha, dt, dx)
+                                    match stab == 0:
+                                        -1:
+                                            mut s: i64 = 0
+                                            while s < steps:
+                                                scratch_next[0] = t_left
+                                                scratch_next[n - one] = t_right
+                                                mut i: i64 = 1
+                                                while i < n - one:
+                                                    mut lap: f64 = grid_cur[i - one] - 2.0 * grid_cur[i] + grid_cur[i + one]
+                                                    scratch_next[i] = grid_cur[i] + r * lap
+                                                    i = i + one
+                                                mut cp_st: i64 = vec_copy(grid_cur, scratch_next)
+                                                match cp_st == 0:
+                                                    -1:
+                                                        s = s + one
+                                                        center_series[s] = grid_cur[mid]
+                                                    0:
+                                                        return cp_st
+                                                    1:
+                                                        return cp_st
+                                            return 0
+                                        0:
+                                            return stab
+                                        1:
+                                            return stab
+                                0:
+                                    # Crank-Nicolson: (1 + r)*T_i^{n+1} - 0.5*r*(T_{i-1}^{n+1} + T_{i+1}^{n+1}) = RHS
+                                    mut half_r: f64 = 0.5 * r
+                                    mut interior: i64 = n - to_i64(2)
+                                    mut k: i64 = 0
+                                    while k < interior:
+                                        a[k] = -half_r
+                                        b[k] = 1.0 + r
+                                        c[k] = -half_r
+                                        k = k + one
+                                    a[0] = 0.0
+                                    c[interior - one] = 0.0
+
+                                    mut step_i: i64 = 0
+                                    while step_i < steps:
+                                        mut idx: i64 = 0
+                                        while idx < interior:
+                                            mut g: i64 = idx + one
+                                            mut rhs: f64 = half_r * grid_cur[g - one] + (1.0 - r) * grid_cur[g] + half_r * grid_cur[g + one]
+                                            match idx == to_i64(0):
+                                                -1:
+                                                    rhs = rhs + half_r * t_left
+                                                0:
+                                                    rhs = rhs
+                                                1:
+                                                    rhs = rhs
+                                            match idx == interior - one:
+                                                -1:
+                                                    rhs = rhs + half_r * t_right
+                                                0:
+                                                    rhs = rhs
+                                                1:
+                                                    rhs = rhs
+                                            d[idx] = rhs
+                                            idx = idx + one
+
+                                        mut st: i64 = solve_tridiagonal(a, b, c, d, cp, dp, sol, interior)
+                                        match st == 0:
+                                            -1:
+                                                grid_cur[0] = t_left
+                                                grid_cur[n - one] = t_right
+                                                mut w: i64 = 0
+                                                while w < interior:
+                                                    grid_cur[w + one] = sol[w]
+                                                    w = w + one
+                                                step_i = step_i + one
+                                                center_series[step_i] = grid_cur[mid]
+                                            0:
+                                                return st
+                                            1:
+                                                return st
+                                    return 0
+                                1:
+                                    return 2
+                        0:
+                            return cfl_res.status
+                        1:
+                            return cfl_res.status
+                1:
+                    return 1
+        1:
+            return 1
+
+export fn compute_thermal_l2_norm(grid: &[f64], n: i64, dx: f64) -> f64:
+    mut one: i64 = 1
+    match n < one:
+        -1:
+            return -1.0
+        else:
+            mut acc: f64 = 0.0
+            mut i: i64 = 0
+            while i < n:
+                acc = acc + grid[i] * grid[i]
+                i = i + one
+            return acc * dx
+
+fn main() -> i64:
+    return 0

@@ -1,0 +1,63 @@
+# Ternary (1.58-bit) matrix-vector product, the core of a BitNet b1.58 linear
+# layer: weights in {-1, 0, +1}, integer activations, i64 accumulators.
+#
+# w is row-major rows x cols; x has cols entries; y receives rows entries.
+# Every export returns 0 on success; slice bounds are checked by the backend.
+
+# Multiplication-free form: the balanced-ternary three-way match adds,
+# skips or subtracts the activation.
+export fn ternary_matvec_match(w: &[i64], x: &[i64], y: &mut [i64], rows: i64, cols: i64) -> i64:
+    mut r: i64 = 0
+    while r < rows:
+        mut acc: i64 = 0
+        base: i64 = r * cols
+        mut j: i64 = 0
+        while j < cols:
+            match w[base + j] <=> 0:
+                -1:
+                    acc = acc - x[j]
+                0:
+                    acc = acc
+                1:
+                    acc = acc + x[j]
+            j = j + 1
+        y[r] = acc
+        r = r + 1
+    return 0
+
+# Same product written with a multiply, as a C programmer would.
+export fn ternary_matvec_mul(w: &[i64], x: &[i64], y: &mut [i64], rows: i64, cols: i64) -> i64:
+    mut r: i64 = 0
+    while r < rows:
+        mut acc: i64 = 0
+        base: i64 = r * cols
+        mut j: i64 = 0
+        while j < cols:
+            acc = acc + w[base + j] * x[j]
+            j = j + 1
+        y[r] = acc
+        r = r + 1
+    return 0
+
+# Dequantized output: y = scale * (W x), the per-tensor scale of BitNet.
+export fn ternary_matvec_scaled(w: &[i64], x: &[i64], y: &mut [f64], rows: i64, cols: i64, scale: f64) -> i64:
+    mut r: i64 = 0
+    while r < rows:
+        mut acc: i64 = 0
+        base: i64 = r * cols
+        mut j: i64 = 0
+        while j < cols:
+            match w[base + j] <=> 0:
+                -1:
+                    acc = acc - x[j]
+                0:
+                    acc = acc
+                1:
+                    acc = acc + x[j]
+            j = j + 1
+        y[r] = scale * to_f64(acc)
+        r = r + 1
+    return 0
+
+fn main() -> i64:
+    return 0

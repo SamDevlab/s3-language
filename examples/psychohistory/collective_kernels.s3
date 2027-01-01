@@ -1,0 +1,258 @@
+# S3 Collective Dynamics Kernels (V5.5 Psychohistory Research Initiative)
+# Fixed-point millionths (ppm: 1_000_000 = 1.0) over binary states {-1, +1}.
+# Uses overflow-free 31-bit Xorshift PRNG with inline x86-64 bitwise intrinsics
+# and piecewise-quantized Glauber sigmoid LUT (257 entries spanning [-4.0, +4.0]).
+
+fn sanitize_seed31(s: i64) -> i64:
+    match s <=> 0:
+        0:
+            return 246353424
+        -1:
+            return 246353424
+        1:
+            masked: i64 = i64_and(s, 2147483647)
+            match masked <=> 0:
+                0:
+                    return 246353424
+                -1:
+                    return 246353424
+                1:
+                    return masked
+
+fn lookup_glauber_ppm(h_eff_ppm: i64, lut: &[i64]) -> i64:
+    raw_idx: i64 = (h_eff_ppm + 4000000) / 31250
+    mut idx: i64 = raw_idx
+    match idx <=> 0:
+        -1:
+            idx = 0
+        0:
+            idx = 0
+        1:
+            match idx <=> 256:
+                1:
+                    idx = 256
+                0:
+                    idx = 256
+                -1:
+                    idx = idx
+    return lut[idx]
+
+export fn step_independent_agents(states: &mut [i64], n: i64, seed: i64, p_up_ppm: i64, turnover_ppm: i64, lut: &[i64]) -> i64:
+    mut i: i64 = 0
+    mut rng: i64 = sanitize_seed31(seed)
+    mut sum_spin: i64 = 0
+    lut_ok: i64 = lut[128]
+    while i < n:
+        rng = i64_and(i64_xor(rng, i64_shl(rng, 13)), 2147483647)
+        rng = i64_xor(rng, i64_shr(rng, 17))
+        rng = i64_and(i64_xor(rng, i64_shl(rng, 5)), 2147483647)
+        u_turn: i64 = i64_shr(i64_and(rng, 1048575) * 1000000, 20)
+        rng = i64_and(i64_xor(rng, i64_shl(rng, 13)), 2147483647)
+        rng = i64_xor(rng, i64_shr(rng, 17))
+        rng = i64_and(i64_xor(rng, i64_shl(rng, 5)), 2147483647)
+        u_draw: i64 = i64_shr(i64_and(rng, 1048575) * 1000000, 20)
+        mut cur: i64 = states[i]
+        match u_turn <=> turnover_ppm:
+            -1:
+                match u_draw <=> p_up_ppm:
+                    -1:
+                        cur = 1
+                    0:
+                        cur = -1
+                    1:
+                        cur = -1
+            0:
+                cur = cur
+            1:
+                cur = cur
+        states[i] = cur
+        sum_spin = sum_spin + cur
+        i = i + 1
+    return sum_spin + (lut_ok - lut_ok)
+
+export fn step_curie_weiss_meanfield(states: &mut [i64], n: i64, seed: i64, coupling_ppm: i64, ext_field_ppm: i64, mean_spin_ppm: i64, turnover_ppm: i64, lut: &[i64]) -> i64:
+    h_eff: i64 = (coupling_ppm * mean_spin_ppm) / 1000000 + ext_field_ppm
+    p_up: i64 = lookup_glauber_ppm(h_eff, lut)
+    mut i: i64 = 0
+    mut rng: i64 = sanitize_seed31(seed)
+    mut sum_spin: i64 = 0
+    while i < n:
+        rng = i64_and(i64_xor(rng, i64_shl(rng, 13)), 2147483647)
+        rng = i64_xor(rng, i64_shr(rng, 17))
+        rng = i64_and(i64_xor(rng, i64_shl(rng, 5)), 2147483647)
+        u_turn: i64 = i64_shr(i64_and(rng, 1048575) * 1000000, 20)
+        rng = i64_and(i64_xor(rng, i64_shl(rng, 13)), 2147483647)
+        rng = i64_xor(rng, i64_shr(rng, 17))
+        rng = i64_and(i64_xor(rng, i64_shl(rng, 5)), 2147483647)
+        u_draw: i64 = i64_shr(i64_and(rng, 1048575) * 1000000, 20)
+        mut cur: i64 = states[i]
+        match u_turn <=> turnover_ppm:
+            -1:
+                match u_draw <=> p_up:
+                    -1:
+                        cur = 1
+                    0:
+                        cur = -1
+                    1:
+                        cur = -1
+            0:
+                cur = cur
+            1:
+                cur = cur
+        states[i] = cur
+        sum_spin = sum_spin + cur
+        i = i + 1
+    return sum_spin
+
+export fn step_ring_k4_coupled(src_states: &[i64], dst_states: &mut [i64], n: i64, seed: i64, coupling_ppm: i64, ext_field_ppm: i64, turnover_ppm: i64, lut: &[i64]) -> i64:
+    mut i: i64 = 0
+    mut rng: i64 = sanitize_seed31(seed)
+    mut sum_spin: i64 = 0
+    match n <=> 4:
+        -1:
+            return 0
+        0:
+            i = 0
+        1:
+            i = 0
+    while i < n:
+        rng = i64_and(i64_xor(rng, i64_shl(rng, 13)), 2147483647)
+        rng = i64_xor(rng, i64_shr(rng, 17))
+        rng = i64_and(i64_xor(rng, i64_shl(rng, 5)), 2147483647)
+        u_turn: i64 = i64_shr(i64_and(rng, 1048575) * 1000000, 20)
+        rng = i64_and(i64_xor(rng, i64_shl(rng, 13)), 2147483647)
+        rng = i64_xor(rng, i64_shr(rng, 17))
+        rng = i64_and(i64_xor(rng, i64_shl(rng, 5)), 2147483647)
+        u_draw: i64 = i64_shr(i64_and(rng, 1048575) * 1000000, 20)
+        mut cur: i64 = src_states[i]
+        match u_turn <=> turnover_ppm:
+            -1:
+                mut m2: i64 = i - 2
+                mut m1: i64 = i - 1
+                mut p1: i64 = i + 1
+                mut p2: i64 = i + 2
+                match m2 <=> 0:
+                    -1:
+                        m2 = m2 + n
+                    0:
+                        m2 = m2
+                    1:
+                        m2 = m2
+                match m1 <=> 0:
+                    -1:
+                        m1 = m1 + n
+                    0:
+                        m1 = m1
+                    1:
+                        m1 = m1
+                match p1 <=> n:
+                    -1:
+                        p1 = p1
+                    0:
+                        p1 = p1 - n
+                    1:
+                        p1 = p1 - n
+                match p2 <=> n:
+                    -1:
+                        p2 = p2
+                    0:
+                        p2 = p2 - n
+                    1:
+                        p2 = p2 - n
+                nbr_sum: i64 = src_states[m2] + src_states[m1] + src_states[p1] + src_states[p2]
+                nbr_ppm: i64 = nbr_sum * 250000
+                h_eff: i64 = (coupling_ppm * nbr_ppm) / 1000000 + ext_field_ppm
+                p_up: i64 = lookup_glauber_ppm(h_eff, lut)
+                match u_draw <=> p_up:
+                    -1:
+                        cur = 1
+                    0:
+                        cur = -1
+                    1:
+                        cur = -1
+            0:
+                cur = cur
+            1:
+                cur = cur
+        dst_states[i] = cur
+        sum_spin = sum_spin + cur
+        i = i + 1
+    return sum_spin
+
+export fn step_ring_k4_chunk(src_states: &[i64], dst_states: &mut [i64], total_n: i64, start_idx: i64, end_idx: i64, seed: i64, coupling_ppm: i64, ext_field_ppm: i64, turnover_ppm: i64, lut: &[i64]) -> i64:
+    mut i: i64 = start_idx
+    mut rng: i64 = sanitize_seed31(seed)
+    mut sum_spin: i64 = 0
+    match total_n <=> 4:
+        -1:
+            return 0
+        0:
+            i = start_idx
+        1:
+            i = start_idx
+    while i < end_idx:
+        rng = i64_and(i64_xor(rng, i64_shl(rng, 13)), 2147483647)
+        rng = i64_xor(rng, i64_shr(rng, 17))
+        rng = i64_and(i64_xor(rng, i64_shl(rng, 5)), 2147483647)
+        u_turn: i64 = i64_shr(i64_and(rng, 1048575) * 1000000, 20)
+        rng = i64_and(i64_xor(rng, i64_shl(rng, 13)), 2147483647)
+        rng = i64_xor(rng, i64_shr(rng, 17))
+        rng = i64_and(i64_xor(rng, i64_shl(rng, 5)), 2147483647)
+        u_draw: i64 = i64_shr(i64_and(rng, 1048575) * 1000000, 20)
+        mut cur: i64 = src_states[i]
+        match u_turn <=> turnover_ppm:
+            -1:
+                mut m2: i64 = i - 2
+                mut m1: i64 = i - 1
+                mut p1: i64 = i + 1
+                mut p2: i64 = i + 2
+                match m2 <=> 0:
+                    -1:
+                        m2 = m2 + total_n
+                    0:
+                        m2 = m2
+                    1:
+                        m2 = m2
+                match m1 <=> 0:
+                    -1:
+                        m1 = m1 + total_n
+                    0:
+                        m1 = m1
+                    1:
+                        m1 = m1
+                match p1 <=> total_n:
+                    -1:
+                        p1 = p1
+                    0:
+                        p1 = p1 - total_n
+                    1:
+                        p1 = p1 - total_n
+                match p2 <=> total_n:
+                    -1:
+                        p2 = p2
+                    0:
+                        p2 = p2 - total_n
+                    1:
+                        p2 = p2 - total_n
+                nbr_sum: i64 = src_states[m2] + src_states[m1] + src_states[p1] + src_states[p2]
+                nbr_ppm: i64 = nbr_sum * 250000
+                h_eff: i64 = (coupling_ppm * nbr_ppm) / 1000000 + ext_field_ppm
+                p_up: i64 = lookup_glauber_ppm(h_eff, lut)
+                match u_draw <=> p_up:
+                    -1:
+                        cur = 1
+                    0:
+                        cur = -1
+                    1:
+                        cur = -1
+            0:
+                cur = cur
+            1:
+                cur = cur
+        dst_states[i] = cur
+        sum_spin = sum_spin + cur
+        i = i + 1
+    return sum_spin
+
+fn main() -> i64:
+    return 0

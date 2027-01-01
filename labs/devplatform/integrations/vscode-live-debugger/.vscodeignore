@@ -1,0 +1,10 @@
+.cache/**
+.npm-cache/**
+.build/**
+.extensions/**
+.test-profile/**
+.tmp/**
+tests/**
+docs/**
+.gitignore
+.vscodeignore

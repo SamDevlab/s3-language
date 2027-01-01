@@ -1,0 +1,6 @@
+#!/bin/sh
+# Optional S3 pre-push gate. Enable with: git config core.hooksPath tools/hooks
+repo_root=$(git rev-parse --show-toplevel) || exit 1
+cd "$repo_root" || exit 1
+if command -v python3 >/dev/null 2>&1; then PY=python3; else PY=python; fi
+exec "$PY" tools/check.py core

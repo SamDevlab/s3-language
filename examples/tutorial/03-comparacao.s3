@@ -1,0 +1,18 @@
+fn compara(a: tryte, b: tryte) -> tryte:
+    match a <=> b:
+        -1:
+            return -1
+
+        0:
+            return 0
+
+        1:
+            return 1
+
+fn main() -> tryte:
+    mut placar: tryte = 0
+    placar = placar + compara(3, 7)
+    placar = placar + compara(7, 7)
+    placar = placar + compara(9, 2)
+    placar = placar + compara(5, 1)
+    return placar

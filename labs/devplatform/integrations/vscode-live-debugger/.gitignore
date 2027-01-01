@@ -1,0 +1,5 @@
+.build/
+.extensions/
+.npm-cache/
+.test-profile/
+.tmp/

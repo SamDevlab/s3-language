@@ -1,0 +1,48 @@
+{
+  "name": "s3-trace-tools",
+  "displayName": "S3 Trace Tools",
+  "description": "View and navigate S3 postmortem execution traces.",
+  "version": "0.1.0",
+  "publisher": "s3-devplatform-local",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/SamDevlab/s3-language.git",
+    "directory": "labs/devplatform/integrations/vscode-trace"
+  },
+  "engines": { "vscode": "^1.85.0" },
+  "categories": ["Debuggers", "Visualization"],
+  "main": "./extension.js",
+  "activationEvents": ["onCommand:s3.openTrace", "onCommand:s3.debugTrace", "onDebug:s3-trace"],
+  "contributes": {
+    "commands": [
+      { "command": "s3.openTrace", "title": "S3: Open Trace Viewer" },
+      { "command": "s3.debugTrace", "title": "S3: Debug Trace (Postmortem)" }
+    ],
+    "configuration": {
+      "title": "S3 Trace Tools",
+      "properties": {
+        "s3devPlatform.pythonPath": {
+          "type": "string",
+          "default": "python",
+          "description": "Python interpreter used with the current S3 checkout."
+        }
+      }
+    },
+    "debuggers": [
+      {
+        "type": "s3-trace",
+        "label": "S3 Postmortem Trace",
+        "languages": ["s3"],
+        "configurationAttributes": {
+          "launch": {
+            "required": ["tracePath"],
+            "properties": {
+              "tracePath": { "type": "string", "description": "Path to an s3.execution-trace.v1 JSON file." }
+            }
+          }
+        }
+      }
+    ]
+  },
+  "scripts": { "check": "node --check extension.js" }
+}

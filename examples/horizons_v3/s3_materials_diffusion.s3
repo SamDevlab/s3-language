@@ -1,0 +1,61 @@
+module s3_materials_diffusion
+
+# Experiment 2: S3 Materials & Diffusion Lab — 1D Thermal Diffusion (dT/dt = alpha * d^2T/dx^2)
+# Explicit FTCS solver with Dirichlet boundary conditions T[0]=T_left, T[N-1]=T_right.
+# Reuses s3_sci_core (cfl_diffusion_number, check_ftcs_diffusion_stability, vec_copy).
+
+from s3_sci_core import SciScalarResult
+from s3_sci_core import cfl_diffusion_number
+from s3_sci_core import check_ftcs_diffusion_stability
+
+export fn diffuse_1d_ftcs(
+    grid_cur: &mut [f64],
+    grid_next: &mut [f64],
+    alpha: f64,
+    dt: f64,
+    dx: f64,
+    steps: i64
+) -> i64:
+    mut n: i64 = len(grid_cur)
+    match n < to_i64(3):
+        -1:
+            return 1
+        0:
+            match len(grid_next) < n:
+                -1:
+                    return 1
+                0:
+                    mut stab: i64 = check_ftcs_diffusion_stability(alpha, dt, dx)
+                    match stab == 0:
+                        -1:
+                            mut r_res: SciScalarResult = cfl_diffusion_number(alpha, dt, dx)
+                            mut r: f64 = r_res.value
+                            mut one: i64 = 1
+                            mut s: i64 = 0
+                            while s < steps:
+                                grid_next[0] = grid_cur[0]
+                                grid_next[n - one] = grid_cur[n - one]
+                                mut i: i64 = 1
+                                while i + one < n:
+                                    mut lap: f64 = grid_cur[i - one] - 2.0 * grid_cur[i] + grid_cur[i + one]
+                                    grid_next[i] = grid_cur[i] + r * lap
+                                    i = i + one
+                                mut k: i64 = 0
+                                while k < n:
+                                    grid_cur[k] = grid_next[k]
+                                    k = k + one
+                                s = s + one
+                            return 0
+                        0:
+                            return stab
+                        1:
+                            return stab
+                1:
+                    return 1
+        1:
+            return 1
+
+fn main() -> i64:
+    mut a: f64[5] = [0.0, 0.7071067811865475, 1.0, 0.7071067811865475, 0.0]
+    mut b: f64[5] = [0.0, 0.0, 0.0, 0.0, 0.0]
+    return diffuse_1d_ftcs(&mut a, &mut b, 0.1, 0.01, 0.25, 10)

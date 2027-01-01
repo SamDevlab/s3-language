@@ -1,0 +1,8 @@
+module main
+
+fn main() -> i64:
+    mut values: i64[2] = [10, 20]
+    mut index: i64 = 0
+    while index < 3:
+        index = index + 1
+    return values[index]

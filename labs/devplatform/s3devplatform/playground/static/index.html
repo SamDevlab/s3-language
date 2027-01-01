@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="s3-api-token" content="__S3_DEVPLATFORM_TOKEN__">
+  <title>S3 Playground — local</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header>
+    <div><span class="eyebrow">LOCAL EXPERIMENTAL TOOL</span><h1>S3 Playground</h1></div>
+    <div class="compiler">Compiler <code id="compiler-sha">current checkout</code><br><span>Hosted analysis · curated execution only</span></div>
+  </header>
+  <main>
+    <section class="editor-panel">
+      <div class="toolbar">
+        <label for="example">Curated example</label>
+        <select id="example" aria-label="Curated example"></select>
+        <button id="analyze">Analyze edited source</button>
+        <button id="run" class="primary">Run curated example</button>
+        <button id="trace">Trace curated example</button>
+        <button id="download-trace" disabled>Download trace for VS Code</button>
+      </div>
+      <textarea id="source" spellcheck="false" aria-label="S3 source editor" placeholder="Select a curated example or enter S3 source to analyze"></textarea>
+      <p class="notice">Analyze compiles edited text only. Run and Trace ignore edited text and use the selected allowlisted example from the current S3 checkout.</p>
+    </section>
+    <section class="panels">
+      <article><h2>Diagnostics</h2><pre id="diagnostics">Choose an example or analyze source.</pre></article>
+      <article><h2>IR</h2><pre id="ir">Unavailable until analysis.</pre></article>
+      <article><h2>S3 Assembly</h2><pre id="assembly">Unavailable until analysis.</pre></article>
+      <article><h2>Curated result</h2><pre id="result">Not executed.</pre></article>
+      <article class="trace-panel"><h2>Trace viewer <small>historical navigation, not reverse execution</small></h2>
+        <div class="trace-controls"><button id="previous" disabled>Previous event</button><button id="next" disabled>Next event</button><span id="trace-position">No trace loaded</span></div>
+        <pre id="trace-event">Trace only loads when you explicitly select Trace curated example.</pre>
+      </article>
+    </section>
+  </main>
+  <footer>Loopback only · no arbitrary execution · no public deployment · trace data comes from a real hosted IR-emulator run.</footer>
+</body>
+</html>

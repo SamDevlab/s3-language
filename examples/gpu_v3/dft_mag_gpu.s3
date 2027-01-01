@@ -1,0 +1,36 @@
+export fn dft_power_gpu(
+    sig: &[f64],
+    cos_tw: &[f64],
+    sin_tw: &[f64],
+    power_out: &mut [f64],
+    n: i64,
+    gid_x: i64
+) -> i64:
+    mut zero: i64 = 0
+    mut one: i64 = 1
+    mut re: f64 = 0.0
+    mut im: f64 = 0.0
+    mut j: i64 = 0
+    mut tw_idx: i64 = 0
+    match (gid_x >= zero):
+        -1:
+            match (gid_x < n):
+                -1:
+                    re = 0.0
+                    im = 0.0
+                    j = 0
+                    while j < n:
+                        tw_idx = gid_x * n + j
+                        re = re + sig[j] * cos_tw[tw_idx]
+                        im = im - sig[j] * sin_tw[tw_idx]
+                        j = j + one
+                    power_out[gid_x] = re * re + im * im
+                else:
+                    return 0
+        else:
+            return 0
+    return 0
+
+fn main() -> i64:
+    return 0
+

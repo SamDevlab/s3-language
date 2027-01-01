@@ -1,0 +1,195 @@
+{
+  "campaign": "S3_COMPACT_V6",
+  "method": {
+    "host": "Linux-4.4.0-26100-Microsoft-x86_64-with-glibc2.39",
+    "machine": "x86_64",
+    "process_scope": "V5, V6 cold-cache, and V6 warm-cache are separate Python processes",
+    "python": "3.12.3 (main, Aug 31 2026, 10:18:26) [GCC 13.3.0]",
+    "runs_after_one_warmup": 7,
+    "samples": {
+      "27648": "(b'alpha beta gamma delta ' * 1024) + bytes(range(256)) * 16",
+      "65536": "(b'abcd efgh ijkl mnop ' * ((65536 + 19) // 20))[:65536]"
+    },
+    "timing": "time.perf_counter around NativeS3Huffman construction and individual encode/decode calls"
+  },
+  "v5": {
+    "build_seconds": null,
+    "cache_hit": null,
+    "cache_lookup_seconds": null,
+    "fingerprint_seconds": null,
+    "init_seconds": 3.0469517,
+    "mode": "v5",
+    "samples": {
+      "27648": {
+        "decode_median_seconds": 0.026701700000000272,
+        "decode_observations_seconds": [
+          0.02495659999999944,
+          0.025142900000000523,
+          0.02460569999999951,
+          0.029825800000000235,
+          0.03622669999999939,
+          0.02721100000000032,
+          0.026701700000000272
+        ],
+        "encode_median_seconds": 0.021647299999999703,
+        "encode_observations_seconds": [
+          0.019313900000000217,
+          0.027227400000000124,
+          0.017384300000000685,
+          0.018360799999999955,
+          0.027418199999999615,
+          0.021647299999999703,
+          0.022544899999999757
+        ],
+        "input_bytes": 27648,
+        "payload_bytes": 15960,
+        "runs_after_warmup": 7
+      },
+      "65536": {
+        "decode_median_seconds": 0.052388699999999844,
+        "decode_observations_seconds": [
+          0.052388699999999844,
+          0.062083200000000005,
+          0.05209619999999937,
+          0.05951839999999997,
+          0.05068429999999946,
+          0.0499976000000002,
+          0.053469799999999346
+        ],
+        "encode_median_seconds": 0.02391340000000053,
+        "encode_observations_seconds": [
+          0.029541199999999712,
+          0.027747399999999978,
+          0.023855199999999854,
+          0.026350899999999733,
+          0.023294300000000767,
+          0.023404999999999454,
+          0.02391340000000053
+        ],
+        "input_bytes": 65536,
+        "payload_bytes": 32812,
+        "runs_after_warmup": 7
+      }
+    }
+  },
+  "v6_cold": {
+    "build_seconds": 2.783421100000001,
+    "cache_hit": false,
+    "cache_lookup_seconds": 2.8116522,
+    "fingerprint_seconds": 0.21264400000000006,
+    "init_seconds": 3.031461,
+    "mode": "v6-cold-process",
+    "samples": {
+      "27648": {
+        "decode_median_seconds": 0.026465500000000475,
+        "decode_observations_seconds": [
+          0.026219799999999793,
+          0.026465500000000475,
+          0.027072300000000382,
+          0.02957510000000063,
+          0.026893599999999296,
+          0.025989000000000928,
+          0.025090099999999893
+        ],
+        "encode_median_seconds": 0.019032399999998617,
+        "encode_observations_seconds": [
+          0.022989799999999505,
+          0.017947400000000613,
+          0.019236400000000486,
+          0.017622799999999827,
+          0.019032399999998617,
+          0.021321699999999666,
+          0.01801770000000147
+        ],
+        "input_bytes": 27648,
+        "payload_bytes": 15960,
+        "runs_after_warmup": 7
+      },
+      "65536": {
+        "decode_median_seconds": 0.06091550000000012,
+        "decode_observations_seconds": [
+          0.06091550000000012,
+          0.054157399999999356,
+          0.06494029999999995,
+          0.054792400000000185,
+          0.053631799999999785,
+          0.07015129999999914,
+          0.06348059999999833
+        ],
+        "encode_median_seconds": 0.026663100000000384,
+        "encode_observations_seconds": [
+          0.025803399999999144,
+          0.028650100000000123,
+          0.026663100000000384,
+          0.025955100000000897,
+          0.024777300000000224,
+          0.02899560000000001,
+          0.02846620000000044
+        ],
+        "input_bytes": 65536,
+        "payload_bytes": 32812,
+        "runs_after_warmup": 7
+      }
+    }
+  },
+  "v6_warm": {
+    "build_seconds": 0.0,
+    "cache_hit": true,
+    "cache_lookup_seconds": 0.011425100000000299,
+    "fingerprint_seconds": 0.22048040000000135,
+    "init_seconds": 0.24250099999999897,
+    "mode": "v6-warm-process",
+    "samples": {
+      "27648": {
+        "decode_median_seconds": 0.0266504999999988,
+        "decode_observations_seconds": [
+          0.028377899999998846,
+          0.03393340000000045,
+          0.0266504999999988,
+          0.024966699999998454,
+          0.026349100000000902,
+          0.026697800000000882,
+          0.025477599999998546
+        ],
+        "encode_median_seconds": 0.019407300000001015,
+        "encode_observations_seconds": [
+          0.019478900000001076,
+          0.024050199999999577,
+          0.029362900000000636,
+          0.019320699999999746,
+          0.019407300000001015,
+          0.017761700000001213,
+          0.017512799999998663
+        ],
+        "input_bytes": 27648,
+        "payload_bytes": 15960,
+        "runs_after_warmup": 7
+      },
+      "65536": {
+        "decode_median_seconds": 0.053860500000000755,
+        "decode_observations_seconds": [
+          0.05740869999999987,
+          0.054196300000000974,
+          0.05305989999999916,
+          0.052496400000000776,
+          0.053860500000000755,
+          0.05296479999999981,
+          0.055544299999999325
+        ],
+        "encode_median_seconds": 0.0251582999999993,
+        "encode_observations_seconds": [
+          0.0251582999999993,
+          0.023741799999999813,
+          0.02418300000000073,
+          0.025669000000000608,
+          0.02396399999999943,
+          0.02652439999999956,
+          0.026072700000000282
+        ],
+        "input_bytes": 65536,
+        "payload_bytes": 32812,
+        "runs_after_warmup": 7
+      }
+    }
+  }
+}

@@ -1,0 +1,258 @@
+{
+  "schema_version": "1.0.0",
+  "method": "phase timings are untraced; process peak RSS is measured per child; each size has an independent timeout",
+  "environment": {
+    "python": "3.12.3",
+    "platform": "linux"
+  },
+  "runs": 1,
+  "timeout_seconds_per_size": 30.0,
+  "results": [
+    {
+      "status": "complete",
+      "cold_codec_init_after_compile_seconds": 1.5199999999992997e-05,
+      "cold_compile_phase_seconds": {
+        "assembly_generation": 0.03701830000000017,
+        "compile_orchestration_and_validation": 0.002423499999999912,
+        "ir_lowering_and_optimization": 0.049924599999999986,
+        "semantic_analysis": 0.009356900000000001,
+        "syntax_and_specialization": 0.11248480000000005
+      },
+      "cold_first_s3_decode_seconds": 0.0060717999999999606,
+      "cold_first_s3_encode_seconds": 0.02522010000000008,
+      "cold_s3_compile_seconds": 0.21120810000000012,
+      "cprofile_sample_input_bytes": 76,
+      "cprofile_top_runtime_functions": [
+        {
+          "calls": 4,
+          "cumulative_seconds": 0.1814685,
+          "function": "ir_emulator.py:123(_execute_function)",
+          "primitive_calls": 1,
+          "total_seconds": 0.0542141
+        },
+        {
+          "calls": 1697,
+          "cumulative_seconds": 0.034081900000000005,
+          "function": "ir_emulator.py:375(_write)",
+          "primitive_calls": 1697,
+          "total_seconds": 0.0054156000000000004
+        },
+        {
+          "calls": 2239,
+          "cumulative_seconds": 0.021673900000000003,
+          "function": "ir_emulator.py:384(_store_value)",
+          "primitive_calls": 2239,
+          "total_seconds": 0.008017
+        },
+        {
+          "calls": 2082,
+          "cumulative_seconds": 0.015127900000000001,
+          "function": "ir_emulator.py:365(_register_type)",
+          "primitive_calls": 2082,
+          "total_seconds": 0.0055535
+        },
+        {
+          "calls": 346,
+          "cumulative_seconds": 0.0072334,
+          "function": "ir_emulator.py:425(_execute_dynamic_builtin)",
+          "primitive_calls": 346,
+          "total_seconds": 0.0018071
+        },
+        {
+          "calls": 2082,
+          "cumulative_seconds": 0.0051547,
+          "function": "ir_emulator.py:366(<genexpr>)",
+          "primitive_calls": 2082,
+          "total_seconds": 0.0051547
+        },
+        {
+          "calls": 3905,
+          "cumulative_seconds": 0.0041562000000000005,
+          "function": "ir_emulator.py:369(_read)",
+          "primitive_calls": 3905,
+          "total_seconds": 0.0041562000000000005
+        },
+        {
+          "calls": 542,
+          "cumulative_seconds": 0.0032897,
+          "function": "ir_emulator.py:380(_memory_type)",
+          "primitive_calls": 542,
+          "total_seconds": 0.0015885
+        },
+        {
+          "calls": 153,
+          "cumulative_seconds": 0.0028245,
+          "function": "dynamic.py:491(push)",
+          "primitive_calls": 153,
+          "total_seconds": 0.0009493
+        },
+        {
+          "calls": 1008,
+          "cumulative_seconds": 0.0022411,
+          "function": "ir_emulator.py:323(<genexpr>)",
+          "primitive_calls": 1008,
+          "total_seconds": 0.0014817
+        },
+        {
+          "calls": 1423,
+          "cumulative_seconds": 0.0013937,
+          "function": "ir_emulator.py:94(_width)",
+          "primitive_calls": 1423,
+          "total_seconds": 0.0013937
+        },
+        {
+          "calls": 152,
+          "cumulative_seconds": 0.00126,
+          "function": "dynamic.py:478(get)",
+          "primitive_calls": 152,
+          "total_seconds": 0.0007858
+        }
+      ],
+      "host_archive_raw_compress_seconds_median": 0.007207899999999601,
+      "host_archive_raw_decompress_seconds_median": 0.010886800000000196,
+      "input_sha256": "8342f390b8ae703ace8035d879fc277f2fd8f56d0c04e1bae38f961af1911387",
+      "integrity_operation_seconds": {
+        "crc32_median": 0.001922200000000096,
+        "sha256_median": 7.240000000008351e-05
+      },
+      "prepared_ir_dispatch_and_s3_loop_seconds_median": 0.031303199999999975,
+      "process_peak_rss_bytes": 25899008,
+      "python_reference_codec_id": 0,
+      "python_reference_payload_bytes": 76,
+      "python_reference_rle_decode_seconds_median": 9.09999999998412e-06,
+      "python_reference_rle_encode_seconds_median": 3.750000000013465e-05,
+      "python_to_dynamicbytes_conversion_seconds_median": 2.1800000000071762e-05,
+      "result_bytes_copy_seconds_median": 8.299999999961116e-06,
+      "runs": 1,
+      "s3_codec_id": 0,
+      "s3_decode_end_to_end_seconds_median": 0.007455400000000001,
+      "s3_encode_end_to_end_seconds_median": 0.023861000000000132,
+      "s3_payload_bytes": 76,
+      "size_bytes": 76,
+      "warm_codec_init_seconds_median": 5.699999999997374e-06
+    },
+    {
+      "status": "complete",
+      "cold_codec_init_after_compile_seconds": 1.2399999999690436e-05,
+      "cold_compile_phase_seconds": {
+        "assembly_generation": 0.03752299999999975,
+        "compile_orchestration_and_validation": 0.002307000000000059,
+        "ir_lowering_and_optimization": 0.050886999999999905,
+        "semantic_analysis": 0.006880500000000289,
+        "syntax_and_specialization": 0.04393979999999997
+      },
+      "cold_first_s3_decode_seconds": 0.08872999999999998,
+      "cold_first_s3_encode_seconds": 0.3111197999999997,
+      "cold_s3_compile_seconds": 0.14153729999999998,
+      "cprofile_sample_input_bytes": 76,
+      "cprofile_top_runtime_functions": [
+        {
+          "calls": 4,
+          "cumulative_seconds": 0.1477697,
+          "function": "ir_emulator.py:123(_execute_function)",
+          "primitive_calls": 1,
+          "total_seconds": 0.0432024
+        },
+        {
+          "calls": 1697,
+          "cumulative_seconds": 0.027532800000000003,
+          "function": "ir_emulator.py:375(_write)",
+          "primitive_calls": 1697,
+          "total_seconds": 0.0044777
+        },
+        {
+          "calls": 2239,
+          "cumulative_seconds": 0.017558,
+          "function": "ir_emulator.py:384(_store_value)",
+          "primitive_calls": 2239,
+          "total_seconds": 0.0062252
+        },
+        {
+          "calls": 2082,
+          "cumulative_seconds": 0.0120712,
+          "function": "ir_emulator.py:365(_register_type)",
+          "primitive_calls": 2082,
+          "total_seconds": 0.0043125
+        },
+        {
+          "calls": 346,
+          "cumulative_seconds": 0.0056424000000000005,
+          "function": "ir_emulator.py:425(_execute_dynamic_builtin)",
+          "primitive_calls": 346,
+          "total_seconds": 0.0013093
+        },
+        {
+          "calls": 2082,
+          "cumulative_seconds": 0.0045049,
+          "function": "ir_emulator.py:366(<genexpr>)",
+          "primitive_calls": 2082,
+          "total_seconds": 0.0045049
+        },
+        {
+          "calls": 3905,
+          "cumulative_seconds": 0.0034026000000000004,
+          "function": "ir_emulator.py:369(_read)",
+          "primitive_calls": 3905,
+          "total_seconds": 0.0034026000000000004
+        },
+        {
+          "calls": 542,
+          "cumulative_seconds": 0.0025759000000000003,
+          "function": "ir_emulator.py:380(_memory_type)",
+          "primitive_calls": 542,
+          "total_seconds": 0.0012044
+        },
+        {
+          "calls": 153,
+          "cumulative_seconds": 0.0022440000000000003,
+          "function": "dynamic.py:491(push)",
+          "primitive_calls": 153,
+          "total_seconds": 0.0007131
+        },
+        {
+          "calls": 1008,
+          "cumulative_seconds": 0.0018595,
+          "function": "ir_emulator.py:323(<genexpr>)",
+          "primitive_calls": 1008,
+          "total_seconds": 0.0012649
+        },
+        {
+          "calls": 1423,
+          "cumulative_seconds": 0.0011236,
+          "function": "ir_emulator.py:94(_width)",
+          "primitive_calls": 1423,
+          "total_seconds": 0.0011236
+        },
+        {
+          "calls": 344,
+          "cumulative_seconds": 0.0009889,
+          "function": "ir_emulator.py:419(_reference_owner)",
+          "primitive_calls": 344,
+          "total_seconds": 0.0006656
+        }
+      ],
+      "host_archive_raw_compress_seconds_median": 0.018127400000000016,
+      "host_archive_raw_decompress_seconds_median": 0.017352199999999485,
+      "input_sha256": "2538f27ce4fe800a0e2c4d109158411c236ee490a066078d512639ad336d6cb0",
+      "integrity_operation_seconds": {
+        "crc32_median": 0.004931800000000486,
+        "sha256_median": 2.7199999999893976e-05
+      },
+      "prepared_ir_dispatch_and_s3_loop_seconds_median": 0.018263300000000093,
+      "process_peak_rss_bytes": 25899008,
+      "python_reference_codec_id": 0,
+      "python_reference_payload_bytes": 1024,
+      "python_reference_rle_decode_seconds_median": 9.200000000042508e-06,
+      "python_reference_rle_encode_seconds_median": 0.0005189000000003219,
+      "python_to_dynamicbytes_conversion_seconds_median": 1.6499999999197712e-05,
+      "result_bytes_copy_seconds_median": 6.899999999809836e-06,
+      "runs": 1,
+      "s3_codec_id": 0,
+      "s3_decode_end_to_end_seconds_median": 0.08074319999999968,
+      "s3_encode_end_to_end_seconds_median": 0.28091620000000006,
+      "s3_payload_bytes": 1024,
+      "size_bytes": 1024,
+      "warm_codec_init_seconds_median": 4.600000000021254e-06
+    }
+  ]
+}

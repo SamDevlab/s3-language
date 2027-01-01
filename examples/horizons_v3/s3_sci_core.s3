@@ -1,0 +1,969 @@
+module s3_sci_core
+
+# S3 Scientific Numerics Core (Campaign S3_SCIENTIFIC_HORIZONS_V3)
+# Deterministic status codes:
+#   0 = OK
+#   1 = DIMENSION_MISMATCH
+#   2 = INVALID_PARAMETER_OR_STEP
+#   3 = SINGULAR_OR_ZERO_DIVISOR
+#   4 = STABILITY_OR_FINITE_VIOLATION
+
+export record SciScalarResult:
+    status: i64
+    value: f64
+
+export record UnitQuantity:
+    value: f64
+    unit_code: i64
+    scale_si: f64
+
+export record Ode2StepResult:
+    status: i64
+    y0: f64
+    y1: f64
+
+export fn abs_f64(x: f64) -> f64:
+    match x < 0.0:
+        -1:
+            return -x
+        0:
+            return x
+        1:
+            return x
+
+export fn max_f64(a: f64, b: f64) -> f64:
+    match a > b:
+        -1:
+            return a
+        0:
+            return b
+        1:
+            return b
+
+export fn min_f64(a: f64, b: f64) -> f64:
+    match a < b:
+        -1:
+            return a
+        0:
+            return b
+        1:
+            return b
+
+export fn clamp_f64(x: f64, lo: f64, hi: f64) -> f64:
+    match x < lo:
+        -1:
+            return lo
+        0:
+            match x > hi:
+                -1:
+                    return hi
+                0:
+                    return x
+                1:
+                    return x
+        1:
+            return x
+
+export fn is_finite_f64(x: f64) -> i64:
+    match x == x:
+        -1:
+            match (x - x) == 0.0:
+                -1:
+                    return 1
+                0:
+                    return 0
+                1:
+                    return 0
+        0:
+            return 0
+        1:
+            return 0
+
+# --- 1. Explicit Parameter & Unit Helpers ---
+
+export fn validate_positive_f64(x: f64) -> i64:
+    match is_finite_f64(x) == 1:
+        -1:
+            match x > 0.0:
+                -1:
+                    return 0
+                0:
+                    return 2
+                1:
+                    return 2
+        0:
+            return 4
+        1:
+            return 4
+
+export fn validate_nonnegative_f64(x: f64) -> i64:
+    match is_finite_f64(x) == 1:
+        -1:
+            match x >= 0.0:
+                -1:
+                    return 0
+                0:
+                    return 2
+                1:
+                    return 2
+        0:
+            return 4
+        1:
+            return 4
+
+export fn unit_to_si(q: UnitQuantity) -> SciScalarResult:
+    match is_finite_f64(q.value) == 1:
+        -1:
+            match validate_positive_f64(q.scale_si) == 0:
+                -1:
+                    return SciScalarResult(status=0, value=q.value * q.scale_si)
+                0:
+                    return SciScalarResult(status=2, value=0.0)
+                1:
+                    return SciScalarResult(status=2, value=0.0)
+        0:
+            return SciScalarResult(status=4, value=0.0)
+        1:
+            return SciScalarResult(status=4, value=0.0)
+
+# --- 2. Vector Operations ---
+
+export fn vec_sum(x: &[f64]) -> f64:
+    mut n: i64 = len(x)
+    mut i: i64 = 0
+    mut acc: f64 = 0.0
+    while i < n:
+        acc = acc + x[i]
+        i = i + 1
+    return acc
+
+export fn vec_dot(a: &[f64], b: &[f64]) -> SciScalarResult:
+    mut n: i64 = len(a)
+    match n == len(b):
+        -1:
+            mut i: i64 = 0
+            mut acc: f64 = 0.0
+            while i < n:
+                acc = acc + a[i] * b[i]
+                i = i + 1
+            return SciScalarResult(status=0, value=acc)
+        0:
+            return SciScalarResult(status=1, value=0.0)
+        1:
+            return SciScalarResult(status=1, value=0.0)
+
+export fn vec_l2_norm(x: &[f64]) -> f64:
+    mut n: i64 = len(x)
+    mut i: i64 = 0
+    mut acc: f64 = 0.0
+    while i < n:
+        mut v: f64 = x[i]
+        acc = acc + v * v
+        i = i + 1
+    return sqrt(acc)
+
+export fn vec_axpy(y: &mut [f64], alpha: f64, x: &[f64]) -> i64:
+    mut n: i64 = len(y)
+    match n == len(x):
+        -1:
+            match is_finite_f64(alpha) == 1:
+                -1:
+                    mut i: i64 = 0
+                    while i < n:
+                        y[i] = y[i] + alpha * x[i]
+                        i = i + 1
+                    return 0
+                0:
+                    return 4
+                1:
+                    return 4
+        0:
+            return 1
+        1:
+            return 1
+
+export fn vec_scale(out: &mut [f64], alpha: f64, x: &[f64]) -> i64:
+    mut n: i64 = len(out)
+    match n == len(x):
+        -1:
+            mut i: i64 = 0
+            while i < n:
+                out[i] = alpha * x[i]
+                i = i + 1
+            return 0
+        0:
+            return 1
+        1:
+            return 1
+
+export fn vec_copy(dst: &mut [f64], src: &[f64]) -> i64:
+    mut n: i64 = len(dst)
+    match n == len(src):
+        -1:
+            mut i: i64 = 0
+            while i < n:
+                dst[i] = src[i]
+                i = i + 1
+            return 0
+        0:
+            return 1
+        1:
+            return 1
+
+# --- 3. Small Matrices (Row-Major Slices) ---
+
+export fn mat_vec_mul(a: &[f64], x: &[f64], y: &mut [f64], rows: i64, cols: i64) -> i64:
+    match rows <= 0:
+        -1:
+            return 2
+        0:
+            match cols <= 0:
+                -1:
+                    return 2
+                0:
+                    mut needed: i64 = rows * cols
+                    match len(a) < needed:
+                        -1:
+                            return 1
+                        0:
+                            match len(x) < cols:
+                                -1:
+                                    return 1
+                                0:
+                                    match len(y) < rows:
+                                        -1:
+                                            return 1
+                                        0:
+                                            mut r: i64 = 0
+                                            while r < rows:
+                                                mut acc: f64 = 0.0
+                                                mut c: i64 = 0
+                                                mut row_base: i64 = r * cols
+                                                while c < cols:
+                                                    acc = acc + a[row_base + c] * x[c]
+                                                    c = c + 1
+                                                y[r] = acc
+                                                r = r + 1
+                                            return 0
+                                        1:
+                                            return 1
+                                1:
+                                    return 1
+                        1:
+                            return 1
+                1:
+                    return 2
+        1:
+            return 2
+
+export fn mat_mul(a: &[f64], b: &[f64], c: &mut [f64], m: i64, k_dim: i64, n: i64) -> i64:
+    match m <= 0:
+        -1:
+            return 2
+        0:
+            match k_dim <= 0:
+                -1:
+                    return 2
+                0:
+                    match n <= 0:
+                        -1:
+                            return 2
+                        0:
+                            match len(a) < m * k_dim:
+                                -1:
+                                    return 1
+                                0:
+                                    match len(b) < k_dim * n:
+                                        -1:
+                                            return 1
+                                        0:
+                                            match len(c) < m * n:
+                                                -1:
+                                                    return 1
+                                                0:
+                                                    mut i: i64 = 0
+                                                    while i < m:
+                                                        mut j: i64 = 0
+                                                        while j < n:
+                                                            mut acc: f64 = 0.0
+                                                            mut p: i64 = 0
+                                                            while p < k_dim:
+                                                                acc = acc + a[i * k_dim + p] * b[p * n + j]
+                                                                p = p + 1
+                                                            c[i * n + j] = acc
+                                                            j = j + 1
+                                                        i = i + 1
+                                                    return 0
+                                                1:
+                                                    return 1
+                                        1:
+                                            return 1
+                                1:
+                                    return 1
+                        1:
+                            return 2
+                1:
+                    return 2
+        1:
+            return 2
+
+export fn mat_trace(a: &[f64], n: i64) -> SciScalarResult:
+    match n <= 0:
+        -1:
+            return SciScalarResult(status=2, value=0.0)
+        0:
+            match len(a) < n * n:
+                -1:
+                    return SciScalarResult(status=1, value=0.0)
+                0:
+                    mut i: i64 = 0
+                    mut acc: f64 = 0.0
+                    while i < n:
+                        acc = acc + a[i * n + i]
+                        i = i + 1
+                    return SciScalarResult(status=0, value=acc)
+                1:
+                    return SciScalarResult(status=1, value=0.0)
+        1:
+            return SciScalarResult(status=2, value=0.0)
+
+export fn mat_2x2_solve(a: &[f64], b: &[f64], x_out: &mut [f64], det_tol: f64) -> i64:
+    mut na: i64 = len(a)
+    mut nb: i64 = len(b)
+    mut nx: i64 = len(x_out)
+    match na < to_i64(4):
+        -1:
+            return 1
+        0:
+            match nb < to_i64(2):
+                -1:
+                    return 1
+                0:
+                    match nx < to_i64(2):
+                        -1:
+                            return 1
+                        0:
+                            mut det: f64 = a[0] * a[3] - a[1] * a[2]
+                            match abs_f64(det) <= det_tol:
+                                -1:
+                                    return 3
+                                0:
+                                    x_out[0] = (b[0] * a[3] - a[1] * b[1]) / det
+                                    x_out[1] = (a[0] * b[1] - b[0] * a[2]) / det
+                                    return 0
+                                1:
+                                    return 3
+                        1:
+                            return 1
+                1:
+                    return 1
+        1:
+            return 1
+
+# --- 4. Numerical Quadrature & ODE Integrators (Euler & RK4) ---
+
+export fn integrate_trapezoid(y: &[f64], dx: f64) -> SciScalarResult:
+    mut n: i64 = len(y)
+    mut one: i64 = 1
+    match validate_positive_f64(dx) == 0:
+        -1:
+            match n < to_i64(2):
+                -1:
+                    return SciScalarResult(status=1, value=0.0)
+                0:
+                    mut acc: f64 = 0.5 * (y[0] + y[n - one])
+                    mut i: i64 = 1
+                    while i + one < n:
+                        acc = acc + y[i]
+                        i = i + one
+                    return SciScalarResult(status=0, value=acc * dx)
+                1:
+                    return SciScalarResult(status=1, value=0.0)
+        0:
+            return SciScalarResult(status=2, value=0.0)
+        1:
+            return SciScalarResult(status=2, value=0.0)
+
+# Explicit Euler step for 1D linear ODE: dy/dt = rate * y + forcing
+export fn euler_step_linear1d(y: f64, rate: f64, forcing: f64, dt: f64) -> SciScalarResult:
+    match validate_positive_f64(dt) == 0:
+        -1:
+            mut dy: f64 = rate * y + forcing
+            return SciScalarResult(status=0, value=y + dt * dy)
+        0:
+            return SciScalarResult(status=2, value=0.0)
+        1:
+            return SciScalarResult(status=2, value=0.0)
+
+# Classic 4th-order Runge-Kutta step for 1D linear ODE: dy/dt = rate * y + forcing
+export fn rk4_step_linear1d(y: f64, rate: f64, forcing: f64, dt: f64) -> SciScalarResult:
+    match validate_positive_f64(dt) == 0:
+        -1:
+            mut half_dt: f64 = 0.5 * dt
+            mut k1: f64 = rate * y + forcing
+            mut k2: f64 = rate * (y + half_dt * k1) + forcing
+            mut k3: f64 = rate * (y + half_dt * k2) + forcing
+            mut k4: f64 = rate * (y + dt * k3) + forcing
+            mut y_next: f64 = y + (dt / 6.0) * (k1 + 2.0 * k2 + 2.0 * k3 + k4)
+            return SciScalarResult(status=0, value=y_next)
+        0:
+            return SciScalarResult(status=2, value=0.0)
+        1:
+            return SciScalarResult(status=2, value=0.0)
+
+# Classic RK4 step for general 2D linear system:
+#   dy0/dt = a00*y0 + a01*y1 + f0
+#   dy1/dt = a10*y0 + a11*y1 + f1
+export fn rk4_step_linear2d(
+    y0: f64, y1: f64,
+    a00: f64, a01: f64, f0: f64,
+    a10: f64, a11: f64, f1: f64,
+    dt: f64
+) -> Ode2StepResult:
+    match validate_positive_f64(dt) == 0:
+        -1:
+            mut h2: f64 = 0.5 * dt
+            mut k1_0: f64 = a00 * y0 + a01 * y1 + f0
+            mut k1_1: f64 = a10 * y0 + a11 * y1 + f1
+
+            mut s2_0: f64 = y0 + h2 * k1_0
+            mut s2_1: f64 = y1 + h2 * k1_1
+            mut k2_0: f64 = a00 * s2_0 + a01 * s2_1 + f0
+            mut k2_1: f64 = a10 * s2_0 + a11 * s2_1 + f1
+
+            mut s3_0: f64 = y0 + h2 * k2_0
+            mut s3_1: f64 = y1 + h2 * k2_1
+            mut k3_0: f64 = a00 * s3_0 + a01 * s3_1 + f0
+            mut k3_1: f64 = a10 * s3_0 + a11 * s3_1 + f1
+
+            mut s4_0: f64 = y0 + dt * k3_0
+            mut s4_1: f64 = y1 + dt * k3_1
+            mut k4_0: f64 = a00 * s4_0 + a01 * s4_1 + f0
+            mut k4_1: f64 = a10 * s4_0 + a11 * s4_1 + f1
+
+            mut w: f64 = dt / 6.0
+            mut ny0: f64 = y0 + w * (k1_0 + 2.0 * k2_0 + 2.0 * k3_0 + k4_0)
+            mut ny1: f64 = y1 + w * (k1_1 + 2.0 * k2_1 + 2.0 * k3_1 + k4_1)
+            return Ode2StepResult(status=0, y0=ny0, y1=ny1)
+        0:
+            return Ode2StepResult(status=2, y0=0.0, y1=0.0)
+        1:
+            return Ode2StepResult(status=2, y0=0.0, y1=0.0)
+
+# --- 5. Error Metrics, Invariants & Stability Conditions ---
+
+export fn abs_error(approx: f64, exact: f64) -> f64:
+    return abs_f64(approx - exact)
+
+export fn rel_error(approx: f64, exact: f64, floor_tol: f64) -> SciScalarResult:
+    mut denom: f64 = abs_f64(exact)
+    match denom <= floor_tol:
+        -1:
+            return SciScalarResult(status=3, value=0.0)
+        0:
+            return SciScalarResult(status=0, value=abs_f64(approx - exact) / denom)
+        1:
+            return SciScalarResult(status=3, value=0.0)
+
+export fn slice_max_abs_error(approx: &[f64], exact: &[f64]) -> SciScalarResult:
+    mut n: i64 = len(approx)
+    match n == len(exact):
+        -1:
+            mut i: i64 = 0
+            mut worst: f64 = 0.0
+            while i < n:
+                mut err: f64 = abs_f64(approx[i] - exact[i])
+                worst = max_f64(worst, err)
+                i = i + 1
+            return SciScalarResult(status=0, value=worst)
+        0:
+            return SciScalarResult(status=1, value=0.0)
+        1:
+            return SciScalarResult(status=1, value=0.0)
+
+export fn check_conservation_tol(observed: f64, expected: f64, tol: f64) -> i64:
+    match is_finite_f64(observed) == 1:
+        -1:
+            match is_finite_f64(expected) == 1:
+                -1:
+                    match tol >= 0.0:
+                        -1:
+                            match abs_f64(observed - expected) <= tol:
+                                -1:
+                                    return 0
+                                0:
+                                    return 4
+                                1:
+                                    return 4
+                        0:
+                            return 2
+                        1:
+                            return 2
+                0:
+                    return 2
+                1:
+                    return 2
+        0:
+            return 2
+        1:
+            return 2
+
+export fn cfl_diffusion_number(alpha: f64, dt: f64, dx: f64) -> SciScalarResult:
+    match validate_positive_f64(alpha) == 0:
+        -1:
+            match validate_positive_f64(dt) == 0:
+                -1:
+                    match validate_positive_f64(dx) == 0:
+                        -1:
+                            return SciScalarResult(status=0, value=alpha * dt / (dx * dx))
+                        0:
+                            return SciScalarResult(status=2, value=0.0)
+                        1:
+                            return SciScalarResult(status=2, value=0.0)
+                0:
+                    return SciScalarResult(status=2, value=0.0)
+                1:
+                    return SciScalarResult(status=2, value=0.0)
+        0:
+            return SciScalarResult(status=2, value=0.0)
+        1:
+            return SciScalarResult(status=2, value=0.0)
+
+export fn check_ftcs_diffusion_stability(alpha: f64, dt: f64, dx: f64) -> i64:
+    mut r: SciScalarResult = cfl_diffusion_number(alpha, dt, dx)
+    match r.status == 0:
+        -1:
+            match r.value <= 0.5:
+                -1:
+                    return 0
+                0:
+                    return 4
+                1:
+                    return 4
+        0:
+            return r.status
+        1:
+            return r.status
+
+
+# --- 6. V4 Extensions: Thomas Tridiagonal Solver, Velocity Verlet, Root Finding, CSR & Units ---
+
+fn _min2_i64(a: i64, b: i64) -> i64:
+    match a < b:
+        -1:
+            return a
+        0:
+            return b
+        1:
+            return b
+
+fn _min4_i64(a: i64, b: i64, c: i64, d: i64) -> i64:
+    return _min2_i64(_min2_i64(a, b), _min2_i64(c, d))
+
+# Thomas algorithm for tridiagonal system:
+#   a[i]*x[i-1] + b[i]*x[i] + c[i]*x[i+1] = d[i], i = 0..n-1
+# Caller provides scratch buffers cp[0..n-1], dp[0..n-1] and output x[0..n-1].
+# Returns 0 on success, 1 on invalid dimensions, 3 on zero/singular pivot.
+export fn solve_tridiagonal(
+    a: &[f64], b: &[f64], c: &[f64], d: &[f64],
+    cp: &mut [f64], dp: &mut [f64], x: &mut [f64],
+    n: i64
+) -> i64:
+    mut one: i64 = 1
+    match n < one:
+        -1:
+            return 1
+        0:
+            mut min_in: i64 = _min4_i64(len(a), len(b), len(c), len(d))
+            mut min_out: i64 = _min2_i64(_min2_i64(len(cp), len(dp)), len(x))
+            match _min2_i64(min_in, min_out) < n:
+                -1:
+                    return 1
+                0:
+                    mut eps: f64 = 1e-15
+                    mut b0: f64 = b[0]
+                    match abs_f64(b0) < eps:
+                        -1:
+                            return 3
+                        0:
+                            cp[0] = c[0] / b0
+                            dp[0] = d[0] / b0
+                            mut i: i64 = 1
+                            while i < n:
+                                mut denom: f64 = b[i] - a[i] * cp[i - one]
+                                match abs_f64(denom) < eps:
+                                    -1:
+                                        return 3
+                                    0:
+                                        cp[i] = c[i] / denom
+                                        dp[i] = (d[i] - a[i] * dp[i - one]) / denom
+                                        i = i + one
+                                    1:
+                                        return 3
+                            x[n - one] = dp[n - one]
+                            mut j: i64 = n - to_i64(2)
+                            while j >= to_i64(0):
+                                x[j] = dp[j] - cp[j] * x[j + one]
+                                j = j - one
+                            return 0
+                        1:
+                            return 3
+                1:
+                    return 1
+        1:
+            return 1
+
+# Velocity Verlet step for 1D harmonic oscillator: m*x'' + k*x = f_ext
+export fn verlet_step_1d(x: f64, v: f64, k_over_m: f64, f_over_m: f64, dt: f64) -> Ode2StepResult:
+    match validate_positive_f64(dt) == 0:
+        -1:
+            mut half_dt2: f64 = 0.5 * dt * dt
+            mut a0: f64 = -k_over_m * x + f_over_m
+            mut x_next: f64 = x + v * dt + a0 * half_dt2
+            mut a1: f64 = -k_over_m * x_next + f_over_m
+            mut v_next: f64 = v + 0.5 * (a0 + a1) * dt
+            return Ode2StepResult(status=0, y0=x_next, y1=v_next)
+        0:
+            return Ode2StepResult(status=2, y0=0.0, y1=0.0)
+        1:
+            return Ode2StepResult(status=2, y0=0.0, y1=0.0)
+
+# Velocity Verlet step for 2-DOF conservative coupled oscillators:
+#   m1*x1'' = -(k1+k2)*x1 + k2*x2 + f1
+#   m2*x2'' = k2*x1 - (k2+k3)*x2 + f2
+# Writes [x1_next, v1_next, x2_next, v2_next] into out[0..3].
+export fn verlet_step_2dof_coupled(
+    x1: f64, v1: f64, x2: f64, v2: f64,
+    m1: f64, m2: f64, k1: f64, k2: f64, k3: f64,
+    f1: f64, f2: f64, dt: f64, out: &mut [f64]
+) -> i64:
+    match len(out) < to_i64(4):
+        -1:
+            return 1
+        0:
+            match validate_positive_f64(m1) == 0:
+                -1:
+                    match validate_positive_f64(m2) == 0:
+                        -1:
+                            match validate_positive_f64(dt) == 0:
+                                -1:
+                                    mut half_dt2: f64 = 0.5 * dt * dt
+                                    mut a1_0: f64 = (-(k1 + k2) * x1 + k2 * x2 + f1) / m1
+                                    mut a2_0: f64 = (k2 * x1 - (k2 + k3) * x2 + f2) / m2
+                                    mut x1_n: f64 = x1 + v1 * dt + a1_0 * half_dt2
+                                    mut x2_n: f64 = x2 + v2 * dt + a2_0 * half_dt2
+                                    mut a1_1: f64 = (-(k1 + k2) * x1_n + k2 * x2_n + f1) / m1
+                                    mut a2_1: f64 = (k2 * x1_n - (k2 + k3) * x2_n + f2) / m2
+                                    out[0] = x1_n
+                                    out[1] = v1 + 0.5 * (a1_0 + a1_1) * dt
+                                    out[2] = x2_n
+                                    out[3] = v2 + 0.5 * (a2_0 + a2_1) * dt
+                                    return 0
+                                0:
+                                    return 2
+                                1:
+                                    return 2
+                        0:
+                            return 2
+                        1:
+                            return 2
+                0:
+                    return 2
+                1:
+                    return 2
+        1:
+            return 1
+
+# Bounded Bisection root finder for quadratic f(x) = a*x^2 + b*x + c on [lo, hi]
+export fn bisect_quadratic(a: f64, b: f64, c: f64, lo: f64, hi: f64, tol: f64, max_iter: i64) -> SciScalarResult:
+    match validate_positive_f64(tol) == 0:
+        -1:
+            match max_iter > to_i64(0):
+                -1:
+                    match lo < hi:
+                        -1:
+                            mut flo: f64 = (a * lo + b) * lo + c
+                            mut fhi: f64 = (a * hi + b) * hi + c
+                            match flo * fhi > 0.0:
+                                -1:
+                                    return SciScalarResult(status=2, value=0.0)
+                                0:
+                                    mut a_lo: f64 = lo
+                                    mut b_hi: f64 = hi
+                                    mut fa: f64 = flo
+                                    mut it: i64 = 0
+                                    mut one: i64 = 1
+                                    mut mid: f64 = 0.5 * (a_lo + b_hi)
+                                    while it < max_iter:
+                                        mid = 0.5 * (a_lo + b_hi)
+                                        mut fm: f64 = (a * mid + b) * mid + c
+                                        match abs_f64(fm) <= tol:
+                                            -1:
+                                                return SciScalarResult(status=0, value=mid)
+                                            0:
+                                                match 0.5 * (b_hi - a_lo) <= tol:
+                                                    -1:
+                                                        return SciScalarResult(status=0, value=mid)
+                                                    0:
+                                                        match fa * fm <= 0.0:
+                                                            -1:
+                                                                b_hi = mid
+                                                            0:
+                                                                a_lo = mid
+                                                                fa = fm
+                                                            1:
+                                                                a_lo = mid
+                                                                fa = fm
+                                                        it = it + one
+                                                    1:
+                                                        return SciScalarResult(status=0, value=mid)
+                                            1:
+                                                return SciScalarResult(status=0, value=mid)
+                                    return SciScalarResult(status=0, value=mid)
+                                1:
+                                    return SciScalarResult(status=2, value=0.0)
+                        0:
+                            return SciScalarResult(status=2, value=0.0)
+                        1:
+                            return SciScalarResult(status=2, value=0.0)
+                0:
+                    return SciScalarResult(status=2, value=0.0)
+                1:
+                    return SciScalarResult(status=2, value=0.0)
+        0:
+            return SciScalarResult(status=2, value=0.0)
+        1:
+            return SciScalarResult(status=2, value=0.0)
+
+# Bounded Newton-Raphson for cubic f(x) = a*x^3 + b*x^2 + c*x + d
+export fn newton_cubic(a: f64, b: f64, c: f64, d: f64, x0: f64, tol: f64, max_iter: i64) -> SciScalarResult:
+    match validate_positive_f64(tol) == 0:
+        -1:
+            match max_iter > to_i64(0):
+                -1:
+                    mut x: f64 = x0
+                    mut it: i64 = 0
+                    mut one: i64 = 1
+                    mut eps: f64 = 1e-14
+                    while it < max_iter:
+                        mut fx: f64 = ((a * x + b) * x + c) * x + d
+                        match abs_f64(fx) <= tol:
+                            -1:
+                                return SciScalarResult(status=0, value=x)
+                            0:
+                                mut dfx: f64 = (3.0 * a * x + 2.0 * b) * x + c
+                                match abs_f64(dfx) < eps:
+                                    -1:
+                                        return SciScalarResult(status=3, value=x)
+                                    0:
+                                        mut x_next: f64 = x - fx / dfx
+                                        match abs_f64(x_next - x) <= tol:
+                                            -1:
+                                                return SciScalarResult(status=0, value=x_next)
+                                            0:
+                                                x = x_next
+                                                it = it + one
+                                            1:
+                                                x = x_next
+                                                it = it + one
+                                    1:
+                                        return SciScalarResult(status=3, value=x)
+                            1:
+                                return SciScalarResult(status=0, value=x)
+                    return SciScalarResult(status=4, value=x)
+                0:
+                    return SciScalarResult(status=2, value=0.0)
+                1:
+                    return SciScalarResult(status=2, value=0.0)
+        0:
+            return SciScalarResult(status=2, value=0.0)
+        1:
+            return SciScalarResult(status=2, value=0.0)
+
+export fn vec_linf_norm(x: &[f64], n: i64) -> SciScalarResult:
+    match n < to_i64(1):
+        -1:
+            return SciScalarResult(status=1, value=0.0)
+        0:
+            match len(x) < n:
+                -1:
+                    return SciScalarResult(status=1, value=0.0)
+                0:
+                    mut m: f64 = 0.0
+                    mut i: i64 = 0
+                    mut one: i64 = 1
+                    while i < n:
+                        mut v: f64 = abs_f64(x[i])
+                        match v > m:
+                            -1:
+                                m = v
+                            0:
+                                m = m
+                            1:
+                                m = m
+                        i = i + one
+                    return SciScalarResult(status=0, value=m)
+                1:
+                    return SciScalarResult(status=1, value=0.0)
+        1:
+            return SciScalarResult(status=1, value=0.0)
+
+# Sparse CSR matrix-vector multiply: y = A * x
+export fn csr_mat_vec_mul(
+    values: &[f64], col_idx: &[i64], row_ptr: &[i64],
+    x: &[f64], y: &mut [f64], nrows: i64
+) -> i64:
+    mut one: i64 = 1
+    match nrows < one:
+        -1:
+            return 1
+        0:
+            match len(row_ptr) < nrows + one:
+                -1:
+                    return 1
+                0:
+                    match len(y) < nrows:
+                        -1:
+                            return 1
+                        0:
+                            mut nx: i64 = len(x)
+                            mut nv: i64 = len(values)
+                            mut nc: i64 = len(col_idx)
+                            mut r: i64 = 0
+                            while r < nrows:
+                                mut start: i64 = row_ptr[r]
+                                mut end: i64 = row_ptr[r + one]
+                                match start < to_i64(0):
+                                    -1:
+                                        return 1
+                                    0:
+                                        match end < start:
+                                            -1:
+                                                return 1
+                                            0:
+                                                match end > _min2_i64(nv, nc):
+                                                    -1:
+                                                        return 1
+                                                    0:
+                                                        mut acc: f64 = 0.0
+                                                        mut k: i64 = start
+                                                        while k < end:
+                                                            mut col: i64 = col_idx[k]
+                                                            match col < to_i64(0):
+                                                                -1:
+                                                                    return 1
+                                                                0:
+                                                                    match col >= nx:
+                                                                        -1:
+                                                                            return 1
+                                                                        0:
+                                                                            acc = acc + values[k] * x[col]
+                                                                            k = k + one
+                                                                        1:
+                                                                            return 1
+                                                                1:
+                                                                    return 1
+                                                        y[r] = acc
+                                                        r = r + one
+                                                    1:
+                                                        return 1
+                                            1:
+                                                return 1
+                                    1:
+                                        return 1
+                            return 0
+                        1:
+                            return 1
+                1:
+                    return 1
+        1:
+            return 1
+
+# Scientific unit conversion contract:
+#   Length: 1=m, 10=mm
+#   Time:   2=s, 20=ms
+#   Mass:   3=kg
+#   Force:  4=N
+#   Energy: 5=J
+#   Temp:   6=K
+#   Press:  7=Pa, 70=kPa
+export fn unit_convert(value: f64, from_unit: i64, to_unit: i64) -> SciScalarResult:
+    match from_unit == to_unit:
+        -1:
+            return SciScalarResult(status=0, value=value)
+        0:
+            match from_unit == to_i64(1):
+                -1:
+                    match to_unit == to_i64(10):
+                        -1:
+                            return SciScalarResult(status=0, value=value * 1000.0)
+                        0:
+                            return SciScalarResult(status=2, value=0.0)
+                        1:
+                            return SciScalarResult(status=2, value=0.0)
+                0:
+                    match from_unit == to_i64(10):
+                        -1:
+                            match to_unit == to_i64(1):
+                                -1:
+                                    return SciScalarResult(status=0, value=value * 1e-3)
+                                0:
+                                    return SciScalarResult(status=2, value=0.0)
+                                1:
+                                    return SciScalarResult(status=2, value=0.0)
+                        0:
+                            match from_unit == to_i64(2):
+                                -1:
+                                    match to_unit == to_i64(20):
+                                        -1:
+                                            return SciScalarResult(status=0, value=value * 1000.0)
+                                        0:
+                                            return SciScalarResult(status=2, value=0.0)
+                                        1:
+                                            return SciScalarResult(status=2, value=0.0)
+                                0:
+                                    match from_unit == to_i64(20):
+                                        -1:
+                                            match to_unit == to_i64(2):
+                                                -1:
+                                                    return SciScalarResult(status=0, value=value * 1e-3)
+                                                0:
+                                                    return SciScalarResult(status=2, value=0.0)
+                                                1:
+                                                    return SciScalarResult(status=2, value=0.0)
+                                        0:
+                                            match from_unit == to_i64(7):
+                                                -1:
+                                                    match to_unit == to_i64(70):
+                                                        -1:
+                                                            return SciScalarResult(status=0, value=value * 1e-3)
+                                                        0:
+                                                            return SciScalarResult(status=2, value=0.0)
+                                                        1:
+                                                            return SciScalarResult(status=2, value=0.0)
+                                                0:
+                                                    match from_unit == to_i64(70):
+                                                        -1:
+                                                            match to_unit == to_i64(7):
+                                                                -1:
+                                                                    return SciScalarResult(status=0, value=value * 1000.0)
+                                                                0:
+                                                                    return SciScalarResult(status=2, value=0.0)
+                                                                1:
+                                                                    return SciScalarResult(status=2, value=0.0)
+                                                        0:
+                                                            return SciScalarResult(status=2, value=0.0)
+                                                        1:
+                                                            return SciScalarResult(status=2, value=0.0)
+                                                1:
+                                                    return SciScalarResult(status=2, value=0.0)
+                                        1:
+                                            return SciScalarResult(status=2, value=0.0)
+                                1:
+                                    return SciScalarResult(status=2, value=0.0)
+                        1:
+                            return SciScalarResult(status=2, value=0.0)
+                1:
+                    return SciScalarResult(status=2, value=0.0)
+        1:
+            return SciScalarResult(status=0, value=value)

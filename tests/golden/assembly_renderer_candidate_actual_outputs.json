@@ -1,0 +1,49 @@
+{
+  "actual_output_root": "tests/golden/assembly_renderer_candidate_actual",
+  "comparison_plan": "tests/golden/assembly_renderer_candidate_comparison_plan.json",
+  "component": "assembly_renderer_candidate_actual_outputs",
+  "outputs": [
+    {
+      "actual_byte_count": 377,
+      "actual_line_count": 16,
+      "actual_output_exists": true,
+      "actual_output_status": "available",
+      "actual_sha256": "31a70bf2e3b61ba920b0ca680702d287f7db9a4caa6ed2241cbfdba998a69316",
+      "comparison_status": "passed",
+      "expected_assembly": "tests/golden/inspect/first.assembly.txt",
+      "name": "first",
+      "planned_actual_output": "tests/golden/assembly_renderer_candidate_actual/first.assembly.txt",
+      "reason": "first actual output matches expected assembly byte-for-byte",
+      "source": "examples/first.s3"
+    },
+    {
+      "actual_byte_count": 448,
+      "actual_line_count": 21,
+      "actual_output_exists": true,
+      "actual_output_status": "available",
+      "actual_sha256": "a5cd6a06c66b44f328ce3d0c1368b4acf35a980f5d2040b051f903126f02552b",
+      "comparison_status": "passed",
+      "expected_assembly": "tests/golden/inspect/simple_call.assembly.txt",
+      "name": "simple_call",
+      "planned_actual_output": "tests/golden/assembly_renderer_candidate_actual/simple_call.assembly.txt",
+      "reason": "simple_call actual output matches expected assembly byte-for-byte",
+      "source": "examples/simple_call.s3"
+    },
+    {
+      "actual_byte_count": 829,
+      "actual_line_count": 32,
+      "actual_output_exists": true,
+      "actual_output_status": "available",
+      "actual_sha256": "3a6d74bfafbd620372c23e5055376bd8d1269ec0cc3f60c7a412a3dde4e6e44b",
+      "comparison_status": "passed",
+      "expected_assembly": "tests/golden/inspect/sign.assembly.txt",
+      "name": "sign",
+      "planned_actual_output": "tests/golden/assembly_renderer_candidate_actual/sign.assembly.txt",
+      "reason": "sign actual output matches expected assembly byte-for-byte",
+      "source": "examples/sign.s3"
+    }
+  ],
+  "reason": "first, simple_call, and sign actual outputs are produced by the S3 renderer candidate",
+  "status": "passed",
+  "version": "1.0.0"
+}

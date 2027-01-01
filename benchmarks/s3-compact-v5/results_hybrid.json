@@ -1,0 +1,201 @@
+{
+  "benchmark_scope": "warm in-process operation timing; native engine and experimental Huffman library initialized before measurements; all encoded blocks round-trip verified",
+  "block_size_bytes": 65536,
+  "campaign": "S3_COMPACT_V5_LZ_HUFFMAN_EXPERIMENT",
+  "environment": {
+    "compiler": "/usr/bin/cc",
+    "compiler_version": "cc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0\nCopyright (C) 2023 Free Software Foundation, Inc.\nThis is free software; see the source for copying conditions.  There is NO\nwarranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.",
+    "machine": "x86_64",
+    "platform": "Linux-4.4.0-26100-Microsoft-x86_64-with-glibc2.39",
+    "python": "3.12.3 (main, Aug 31 2026, 10:18:26) [GCC 13.3.0]"
+  },
+  "initialization_seconds": {
+    "hybrid_codec_and_huffman_build": 6.255304000000001,
+    "native_engine": 0.3669227999999993
+  },
+  "input_bytes": 1571270,
+  "max_temporary_c_buffers_bytes_per_huffman_call": 6200000,
+  "peak_rss_bytes_process": 62951424,
+  "per_sample_limit_bytes": 524288,
+  "profile": "balanced (32 KiB window, chain 16)",
+  "results": {
+    "adaptive_lz_huffman": {
+      "candidate_payload_totals": {
+        "lz_extended": 247792,
+        "lz_huffman": 216443,
+        "raw": 1571270,
+        "rle": 1571270
+      },
+      "decode_median_cpu_seconds": 0.515625,
+      "decode_median_mib_per_second": 2.6483518372397623,
+      "decode_median_seconds": 0.5658159999999981,
+      "encode_median_cpu_seconds": 1.921875,
+      "encode_median_mib_per_second": 0.6825674497719256,
+      "encode_median_seconds": 2.1953578999999976,
+      "encoded_stream_sha256": "3a1776f58249e2bf95aec50e0a79aeb22289c8a8ae84fa76b9696c536fb20786",
+      "experimental_huffman_blocks": 25,
+      "per_sample_stored_bytes": {
+        "census-aggregated-csv": 18349,
+        "cpython-parser-c": 55483,
+        "synthetic-log-fixture": 71673,
+        "uci-derived-jsonl": 70938
+      },
+      "ratio": 0.13775035480853068,
+      "runs": [
+        {
+          "block_count": 25,
+          "candidate_payload_totals": {
+            "lz_extended": 247792,
+            "lz_huffman": 216443,
+            "raw": 1571270,
+            "rle": 1571270
+          },
+          "decode_cpu_seconds": 0.515625,
+          "decode_wall_seconds": 0.5658159999999981,
+          "encode_cpu_seconds": 1.921875,
+          "encode_wall_seconds": 2.2040183000000013,
+          "encoded_stream_sha256": "3a1776f58249e2bf95aec50e0a79aeb22289c8a8ae84fa76b9696c536fb20786",
+          "experimental_huffman_blocks": 25,
+          "per_sample_stored_bytes": {
+            "census-aggregated-csv": 18349,
+            "cpython-parser-c": 55483,
+            "synthetic-log-fixture": 71673,
+            "uci-derived-jsonl": 70938
+          },
+          "run": 1,
+          "stored_bytes": 216443
+        },
+        {
+          "block_count": 25,
+          "candidate_payload_totals": {
+            "lz_extended": 247792,
+            "lz_huffman": 216443,
+            "raw": 1571270,
+            "rle": 1571270
+          },
+          "decode_cpu_seconds": 0.484375,
+          "decode_wall_seconds": 0.5632683000000007,
+          "encode_cpu_seconds": 1.90625,
+          "encode_wall_seconds": 2.046813199999999,
+          "encoded_stream_sha256": "3a1776f58249e2bf95aec50e0a79aeb22289c8a8ae84fa76b9696c536fb20786",
+          "experimental_huffman_blocks": 25,
+          "per_sample_stored_bytes": {
+            "census-aggregated-csv": 18349,
+            "cpython-parser-c": 55483,
+            "synthetic-log-fixture": 71673,
+            "uci-derived-jsonl": 70938
+          },
+          "run": 2,
+          "stored_bytes": 216443
+        },
+        {
+          "block_count": 25,
+          "candidate_payload_totals": {
+            "lz_extended": 247792,
+            "lz_huffman": 216443,
+            "raw": 1571270,
+            "rle": 1571270
+          },
+          "decode_cpu_seconds": 0.515625,
+          "decode_wall_seconds": 0.6483260000000008,
+          "encode_cpu_seconds": 1.96875,
+          "encode_wall_seconds": 2.1953578999999976,
+          "encoded_stream_sha256": "3a1776f58249e2bf95aec50e0a79aeb22289c8a8ae84fa76b9696c536fb20786",
+          "experimental_huffman_blocks": 25,
+          "per_sample_stored_bytes": {
+            "census-aggregated-csv": 18349,
+            "cpython-parser-c": 55483,
+            "synthetic-log-fixture": 71673,
+            "uci-derived-jsonl": 70938
+          },
+          "run": 3,
+          "stored_bytes": 216443
+        }
+      ],
+      "stored_bytes": 216443
+    },
+    "lz_extended": {
+      "candidate_payload_totals": null,
+      "decode_median_cpu_seconds": 0.0625,
+      "decode_median_mib_per_second": 18.773778787658088,
+      "decode_median_seconds": 0.07981769999999955,
+      "encode_median_cpu_seconds": 1.234375,
+      "encode_median_mib_per_second": 1.0103139324870978,
+      "encode_median_seconds": 1.483182399999997,
+      "encoded_stream_sha256": "11f30256be23baedab59026f22a30e2a641ac74c9b4f31e6b88a1e835debb280",
+      "experimental_huffman_blocks": 0,
+      "per_sample_stored_bytes": {
+        "census-aggregated-csv": 21643,
+        "cpython-parser-c": 59181,
+        "synthetic-log-fixture": 91243,
+        "uci-derived-jsonl": 75725
+      },
+      "ratio": 0.15770173172020086,
+      "runs": [
+        {
+          "block_count": 25,
+          "candidate_payload_totals": null,
+          "decode_cpu_seconds": 0.046875,
+          "decode_wall_seconds": 0.09261539999999968,
+          "encode_cpu_seconds": 1.296875,
+          "encode_wall_seconds": 2.2970193000000023,
+          "encoded_stream_sha256": "11f30256be23baedab59026f22a30e2a641ac74c9b4f31e6b88a1e835debb280",
+          "experimental_huffman_blocks": 0,
+          "per_sample_stored_bytes": {
+            "census-aggregated-csv": 21643,
+            "cpython-parser-c": 59181,
+            "synthetic-log-fixture": 91243,
+            "uci-derived-jsonl": 75725
+          },
+          "run": 1,
+          "stored_bytes": 247792
+        },
+        {
+          "block_count": 25,
+          "candidate_payload_totals": null,
+          "decode_cpu_seconds": 0.0625,
+          "decode_wall_seconds": 0.07981769999999955,
+          "encode_cpu_seconds": 1.234375,
+          "encode_wall_seconds": 1.483182399999997,
+          "encoded_stream_sha256": "11f30256be23baedab59026f22a30e2a641ac74c9b4f31e6b88a1e835debb280",
+          "experimental_huffman_blocks": 0,
+          "per_sample_stored_bytes": {
+            "census-aggregated-csv": 21643,
+            "cpython-parser-c": 59181,
+            "synthetic-log-fixture": 91243,
+            "uci-derived-jsonl": 75725
+          },
+          "run": 2,
+          "stored_bytes": 247792
+        },
+        {
+          "block_count": 25,
+          "candidate_payload_totals": null,
+          "decode_cpu_seconds": 0.078125,
+          "decode_wall_seconds": 0.07737729999999843,
+          "encode_cpu_seconds": 1.234375,
+          "encode_wall_seconds": 1.4209373999999997,
+          "encoded_stream_sha256": "11f30256be23baedab59026f22a30e2a641ac74c9b4f31e6b88a1e835debb280",
+          "experimental_huffman_blocks": 0,
+          "per_sample_stored_bytes": {
+            "census-aggregated-csv": 21643,
+            "cpython-parser-c": 59181,
+            "synthetic-log-fixture": 91243,
+            "uci-derived-jsonl": 75725
+          },
+          "run": 3,
+          "stored_bytes": 247792
+        }
+      ],
+      "stored_bytes": 247792
+    }
+  },
+  "runs": 3,
+  "sample_hashes": {
+    "census-aggregated-csv": "d9be9c833ad936ee309a83fa6428a3ae2f82d5d8e5b2c69c4d6ff1e79ba57fcd",
+    "cpython-parser-c": "5e2d05bab0725567474fb7dd073f0908f2b1e2cae6cd7cf143ea6d1e7fa47d89",
+    "synthetic-log-fixture": "747578a6a9c84e77bfd21034206a89c263b2dd2c2dba2d53da8f18e5ab8d2498",
+    "uci-derived-jsonl": "65667b4b9eb7d3bce9c6e8e111b0c796430ab336a1a58e5e8406f655236ef9e0"
+  },
+  "schema_version": "1.0.0"
+}

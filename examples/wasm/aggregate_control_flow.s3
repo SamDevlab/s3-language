@@ -1,0 +1,20 @@
+fn choose(flag: trit, values: tryte[2]) -> tryte[2]:
+    match flag:
+        -1:
+            mut incremented: tryte[2] = [0, 0]
+            incremented[0] = values[0] + 1
+            incremented[1] = values[1] + 1
+            return incremented
+        0:
+            return values
+        1:
+            mut reversed: tryte[2] = [0, 0]
+            reversed[0] = values[1]
+            reversed[1] = values[0]
+            return reversed
+
+fn main() -> tryte:
+    values: tryte[2] = [3, 8]
+    left: tryte[2] = choose(-1, values)
+    right: tryte[2] = choose(1, values)
+    return left[0] + left[1] + right[0] + right[1]

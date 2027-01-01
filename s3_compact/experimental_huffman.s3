@@ -1,0 +1,836 @@
+module s3_compact_native_huffman
+
+fn valid_byte(value: tryte) -> trit:
+    match to_i64(value) <=> to_i64(0):
+        -1:
+            return 0
+        0:
+            return -1
+        1:
+            match to_i64(value) <=> to_i64(255):
+                -1:
+                    return -1
+                0:
+                    return -1
+                1:
+                    return 0
+
+fn validate_bytes(input: &[tryte]) -> trit:
+    mut index: i64 = 0
+    while index < len(input):
+        match valid_byte(input[index]):
+            -1:
+                index = index + to_i64(1)
+            0:
+                return 0
+            1:
+                return 0
+    return -1
+
+fn clear_workspace(scratch: &mut [i64]) -> trit:
+    mut required: i64 = 3643
+    match len(scratch) < required:
+        -1:
+            return 0
+        0:
+            mut index: i64 = 0
+            while index < required:
+                scratch[index] = to_i64(0)
+                index = index + to_i64(1)
+            return -1
+        1:
+            return 0
+
+fn choose_second_candidate(scratch: &mut [i64], node: i64, previous: i64) -> i64:
+    mut weight_offset: i64 = 256
+    match previous <=> to_i64(-1):
+        -1:
+            return node
+        0:
+            return node
+        1:
+            match scratch[weight_offset + node] <=> scratch[weight_offset + previous]:
+                -1:
+                    return node
+                0:
+                    return previous
+                1:
+                    return previous
+
+fn update_tree_candidates(scratch: &mut [i64], node: i64) -> tryte:
+    mut weight_offset: i64 = 256
+    mut first_slot: i64 = 3640
+    mut second_slot: i64 = 3641
+    mut first: i64 = scratch[first_slot]
+    mut second: i64 = scratch[second_slot]
+    match first <=> to_i64(-1):
+        -1:
+            scratch[first_slot] = node
+            return to_tryte(to_i64(0))
+        0:
+            scratch[first_slot] = node
+            return to_tryte(to_i64(0))
+        1:
+            match scratch[weight_offset + node] <=> scratch[weight_offset + first]:
+                -1:
+                    scratch[second_slot] = first
+                    scratch[first_slot] = node
+                0:
+                    scratch[second_slot] = choose_second_candidate(scratch, node, second)
+                1:
+                    scratch[second_slot] = choose_second_candidate(scratch, node, second)
+            return to_tryte(to_i64(0))
+
+fn build_code_lengths(scratch: &mut [i64]) -> trit:
+    mut weight_offset: i64 = 256
+    mut active_offset: i64 = 767
+    mut left_offset: i64 = 1278
+    mut right_offset: i64 = 1789
+    mut parent_offset: i64 = 2300
+    mut length_offset: i64 = 2811
+    mut candidate_first_slot: i64 = 3640
+    mut candidate_second_slot: i64 = 3641
+    mut candidate_status_slot: i64 = 3642
+    mut symbol_count: i64 = 0
+    mut symbol: i64 = 0
+    while symbol < to_i64(256):
+        match scratch[symbol] <=> to_i64(0):
+            -1:
+                return 0
+            0:
+                symbol = symbol
+            1:
+                symbol_count = symbol_count + to_i64(1)
+        symbol = symbol + to_i64(1)
+
+    match symbol_count <=> to_i64(0):
+        -1:
+            return 0
+        0:
+            return 0
+        1:
+            mut node: i64 = 0
+            while node < to_i64(256):
+                scratch[parent_offset + node] = to_i64(-1)
+                match scratch[node] <=> to_i64(0):
+                    -1:
+                        return 0
+                    0:
+                        scratch[weight_offset + node] = to_i64(0)
+                        scratch[active_offset + node] = to_i64(0)
+                    1:
+                        scratch[weight_offset + node] = scratch[node]
+                        scratch[active_offset + node] = to_i64(1)
+                node = node + to_i64(1)
+
+            mut node_count: i64 = to_i64(256)
+            mut active_nodes: i64 = symbol_count
+            while active_nodes > to_i64(1):
+                mut first_node: i64 = to_i64(-1)
+                mut second_node: i64 = to_i64(-1)
+                mut scan_node: i64 = to_i64(0)
+                while scan_node < node_count:
+                    match scratch[active_offset + scan_node] <=> to_i64(1):
+                        -1:
+                            scan_node = scan_node
+                        0:
+                            scratch[candidate_first_slot] = first_node
+                            scratch[candidate_second_slot] = second_node
+                            scratch[candidate_status_slot] = to_i64(update_tree_candidates(scratch, scan_node))
+                            first_node = scratch[candidate_first_slot]
+                            second_node = scratch[candidate_second_slot]
+                        1:
+                            scan_node = scan_node
+                    scan_node = scan_node + to_i64(1)
+                match first_node <=> to_i64(-1):
+                    0:
+                        return 0
+                    -1:
+                        return 0
+                    1:
+                        match second_node <=> to_i64(-1):
+                            0:
+                                return 0
+                            -1:
+                                return 0
+                            1:
+                                mut new_node: i64 = node_count
+                                scratch[active_offset + first_node] = to_i64(0)
+                                scratch[active_offset + second_node] = to_i64(0)
+                                scratch[weight_offset + new_node] = scratch[weight_offset + first_node] + scratch[weight_offset + second_node]
+                                scratch[left_offset + new_node] = first_node
+                                scratch[right_offset + new_node] = second_node
+                                scratch[parent_offset + first_node] = new_node
+                                scratch[parent_offset + second_node] = new_node
+                                scratch[parent_offset + new_node] = to_i64(-1)
+                                scratch[active_offset + new_node] = to_i64(1)
+                                node_count = node_count + to_i64(1)
+                                active_nodes = active_nodes - to_i64(1)
+
+            symbol = to_i64(0)
+            while symbol < to_i64(256):
+                match scratch[symbol] <=> to_i64(0):
+                    -1:
+                        return 0
+                    0:
+                        scratch[length_offset + symbol] = to_i64(0)
+                    1:
+                        mut depth: i64 = to_i64(0)
+                        mut cursor: i64 = symbol
+                        while scratch[parent_offset + cursor] >= to_i64(0):
+                            depth = depth + to_i64(1)
+                            cursor = scratch[parent_offset + cursor]
+                        match depth <=> to_i64(0):
+                            0:
+                                scratch[length_offset + symbol] = to_i64(1)
+                            -1:
+                                return 0
+                            1:
+                                match depth <=> to_i64(15):
+                                    -1:
+                                        scratch[length_offset + symbol] = depth
+                                    0:
+                                        scratch[length_offset + symbol] = depth
+                                    1:
+                                        return 1
+                symbol = symbol + to_i64(1)
+            return -1
+
+fn build_canonical_codes(scratch: &mut [i64]) -> trit:
+    mut length_offset: i64 = 2811
+    mut code_offset: i64 = 3067
+    mut count_offset: i64 = 3323
+    mut next_offset: i64 = 3339
+    mut symbol: i64 = 0
+    while symbol < to_i64(256):
+        mut length: i64 = scratch[length_offset + symbol]
+        match length <=> to_i64(0):
+            -1:
+                return 0
+            0:
+                length = length
+            1:
+                scratch[count_offset + length] = scratch[count_offset + length] + to_i64(1)
+        symbol = symbol + to_i64(1)
+    mut code: i64 = to_i64(0)
+    mut length: i64 = to_i64(1)
+    while length <= to_i64(15):
+        code = (code + scratch[count_offset + length - to_i64(1)]) * to_i64(2)
+        mut limit: i64 = to_i64(1)
+        mut power_index: i64 = to_i64(0)
+        while power_index < length:
+            limit = limit * to_i64(2)
+            power_index = power_index + to_i64(1)
+        match code + scratch[count_offset + length] <=> limit:
+            1:
+                return 0
+            -1:
+                scratch[next_offset + length] = code
+            0:
+                scratch[next_offset + length] = code
+        length = length + to_i64(1)
+    symbol = to_i64(0)
+    while symbol < to_i64(256):
+        mut symbol_length: i64 = scratch[length_offset + symbol]
+        match symbol_length <=> to_i64(0):
+            -1:
+                return 0
+            0:
+                scratch[code_offset + symbol] = to_i64(0)
+            1:
+                scratch[code_offset + symbol] = scratch[next_offset + symbol_length]
+                scratch[next_offset + symbol_length] = scratch[next_offset + symbol_length] + to_i64(1)
+        symbol = symbol + to_i64(1)
+    return -1
+
+fn store_u16(output: &mut [tryte], offset: i64, value: i64) -> tryte:
+    mut divisor: i64 = 256
+    mut low: i64 = value - (value / divisor) * divisor
+    mut high: i64 = value / divisor
+    output[offset] = to_tryte(low)
+    output[offset + to_i64(1)] = to_tryte(high)
+    return to_tryte(to_i64(0))
+
+fn store_u32(output: &mut [tryte], offset: i64, value: i64) -> tryte:
+    mut divisor: i64 = 256
+    mut quotient: i64 = value
+    mut index: i64 = to_i64(0)
+    while index < to_i64(4):
+        mut byte_value: i64 = quotient - (quotient / divisor) * divisor
+        output[offset + index] = to_tryte(byte_value)
+        quotient = quotient / divisor
+        index = index + to_i64(1)
+    return to_tryte(to_i64(0))
+
+fn load_u16(input: &[tryte], offset: i64) -> i64:
+    mut low: i64 = to_i64(input[offset])
+    mut high: i64 = to_i64(input[offset + to_i64(1)])
+    return low + high * to_i64(256)
+
+fn load_u32(input: &[tryte], offset: i64) -> i64:
+    mut place: i64 = 1
+    mut result: i64 = to_i64(0)
+    mut index: i64 = to_i64(0)
+    while index < to_i64(4):
+        result = result + to_i64(input[offset + index]) * place
+        place = place * to_i64(256)
+        index = index + to_i64(1)
+    return result
+
+export fn s3_native_huffman_encode(input: &[tryte], output: &mut [tryte], scratch: &mut [i64]) -> i64:
+    mut max_block: i64 = 1048576
+    mut header_bytes: i64 = 10
+    mut frequency_offset: i64 = 0
+    mut length_offset: i64 = 2811
+    mut code_offset: i64 = 3067
+    mut scratch_status_slot: i64 = 3642
+    mut input_length: i64 = len(input)
+    match input_length > max_block:
+        1:
+            return -1
+        -1:
+            return -1
+        0:
+            match validate_bytes(input):
+                -1:
+                    match clear_workspace(scratch):
+                        -1:
+                            mut index: i64 = 0
+                            while index < input_length:
+                                mut symbol: i64 = to_i64(input[index])
+                                scratch[frequency_offset + symbol] = scratch[frequency_offset + symbol] + to_i64(1)
+                                index = index + to_i64(1)
+                            match build_code_lengths(scratch):
+                                -1:
+                                    match build_canonical_codes(scratch):
+                                        -1:
+                                            mut symbol_count: i64 = to_i64(0)
+                                            mut bit_count: i64 = to_i64(0)
+                                            mut symbol: i64 = 0
+                                            while symbol < to_i64(256):
+                                                mut frequency: i64 = scratch[frequency_offset + symbol]
+                                                mut code_length: i64 = scratch[length_offset + symbol]
+                                                match frequency <=> to_i64(0):
+                                                    -1:
+                                                        return -1
+                                                    0:
+                                                        frequency = frequency
+                                                    1:
+                                                        symbol_count = symbol_count + to_i64(1)
+                                                        bit_count = bit_count + frequency * code_length
+                                                symbol = symbol + to_i64(1)
+                                            mut required: i64 = header_bytes + symbol_count * to_i64(2) + (bit_count + to_i64(7)) / to_i64(8)
+                                            match len(output) < required:
+                                                -1:
+                                                    return -1
+                                                0:
+                                                    scratch[scratch_status_slot] = to_i64(store_u32(output, to_i64(0), input_length))
+                                                    scratch[scratch_status_slot] = to_i64(store_u32(output, to_i64(4), bit_count))
+                                                    scratch[scratch_status_slot] = to_i64(store_u16(output, to_i64(8), symbol_count))
+                                                    mut table_position: i64 = header_bytes
+                                                    symbol = to_i64(0)
+                                                    while symbol < to_i64(256):
+                                                        match scratch[frequency_offset + symbol] <=> to_i64(0):
+                                                            -1:
+                                                                return -1
+                                                            0:
+                                                                symbol = symbol
+                                                            1:
+                                                                output[table_position] = to_tryte(symbol)
+                                                                output[table_position + to_i64(1)] = to_tryte(scratch[length_offset + symbol])
+                                                                table_position = table_position + to_i64(2)
+                                                        symbol = symbol + to_i64(1)
+                                                    mut write_position: i64 = table_position
+                                                    mut accumulator: i64 = to_i64(0)
+                                                    mut accumulator_bits: i64 = to_i64(0)
+                                                    index = to_i64(0)
+                                                    while index < input_length:
+                                                        mut input_symbol: i64 = to_i64(input[index])
+                                                        mut code: i64 = scratch[code_offset + input_symbol]
+                                                        mut code_length: i64 = scratch[length_offset + input_symbol]
+                                                        mut mask: i64 = to_i64(1)
+                                                        mut mask_power: i64 = to_i64(1)
+                                                        while mask_power < code_length:
+                                                            mask = mask * to_i64(2)
+                                                            mask_power = mask_power + to_i64(1)
+                                                        while mask > to_i64(0):
+                                                            mut quotient: i64 = code / mask
+                                                            mut bit: i64 = quotient - (quotient / to_i64(2)) * to_i64(2)
+                                                            accumulator = accumulator * to_i64(2) + bit
+                                                            accumulator_bits = accumulator_bits + to_i64(1)
+                                                            match accumulator_bits <=> to_i64(8):
+                                                                0:
+                                                                    output[write_position] = to_tryte(accumulator)
+                                                                    write_position = write_position + to_i64(1)
+                                                                    accumulator = to_i64(0)
+                                                                    accumulator_bits = to_i64(0)
+                                                                -1:
+                                                                    accumulator = accumulator
+                                                                1:
+                                                                    accumulator = accumulator
+                                                            mask = mask / to_i64(2)
+                                                        index = index + to_i64(1)
+                                                    match accumulator_bits > to_i64(0):
+                                                        -1:
+                                                            while accumulator_bits < to_i64(8):
+                                                                accumulator = accumulator * to_i64(2)
+                                                                accumulator_bits = accumulator_bits + to_i64(1)
+                                                            output[write_position] = to_tryte(accumulator)
+                                                            write_position = write_position + to_i64(1)
+                                                        0:
+                                                            write_position = write_position
+                                                        1:
+                                                            write_position = write_position
+                                                    return write_position
+                                                1:
+                                                    return -1
+                                        0:
+                                            return -1
+                                        1:
+                                            return -1
+                                0:
+                                    mut empty_required: i64 = header_bytes
+                                    match len(output) < empty_required:
+                                        -1:
+                                            return -1
+                                        0:
+                                            scratch[scratch_status_slot] = to_i64(store_u32(output, to_i64(0), to_i64(0)))
+                                            scratch[scratch_status_slot] = to_i64(store_u32(output, to_i64(4), to_i64(0)))
+                                            scratch[scratch_status_slot] = to_i64(store_u16(output, to_i64(8), to_i64(0)))
+                                            return header_bytes
+                                        1:
+                                            return -1
+                                1:
+                                    return -2
+                        0:
+                            return -1
+                        1:
+                            return -1
+                0:
+                    return -1
+                1:
+                    return -1
+
+export fn s3_native_huffman_decode(payload: &[tryte], expected_length: i64, output: &mut [tryte], scratch: &mut [i64]) -> i64:
+    mut max_block: i64 = 1048576
+    mut header_bytes: i64 = 10
+    mut length_offset: i64 = 2811
+    mut count_offset: i64 = 3323
+    mut next_offset: i64 = 3339
+    mut ordered_offset: i64 = 3355
+    mut first_code_offset: i64 = 3611
+    mut first_symbol_offset: i64 = 3627
+    mut payload_length: i64 = len(payload)
+    mut expected_length_guard: i64 = expected_length
+    match expected_length_guard < to_i64(0):
+        -1:
+            return -1
+        0:
+            expected_length_guard = expected_length_guard
+        1:
+            expected_length_guard = expected_length_guard
+    match to_i64(0) <=> to_i64(0):
+        -1:
+            return -1
+        0:
+            match expected_length > max_block:
+                1:
+                    return -1
+                -1:
+                    return -1
+                0:
+                    match len(output) < expected_length:
+                        -1:
+                            return -1
+                        0:
+                            match payload_length < header_bytes:
+                                -1:
+                                    return -1
+                                0:
+                                    match clear_workspace(scratch):
+                                        -1:
+                                            mut payload_index: i64 = to_i64(0)
+                                            while payload_index < payload_length:
+                                                match valid_byte(payload[payload_index]):
+                                                    -1:
+                                                        payload_index = payload_index + to_i64(1)
+                                                    0:
+                                                        return -1
+                                                    1:
+                                                        return -1
+                                            mut declared_length: i64 = load_u32(payload, to_i64(0))
+                                            mut bit_count: i64 = load_u32(payload, to_i64(4))
+                                            mut symbol_count: i64 = load_u16(payload, to_i64(8))
+                                            match declared_length <=> expected_length:
+                                                -1:
+                                                    return -1
+                                                0:
+                                                    mut max_payload: i64 = header_bytes + to_i64(256) * to_i64(2) + (expected_length * to_i64(15) + to_i64(7)) / to_i64(8)
+                                                    match payload_length > max_payload:
+                                                        -1:
+                                                            return -1
+                                                        0:
+                                                            match symbol_count > to_i64(256):
+                                                                -1:
+                                                                    return -1
+                                                                0:
+                                                                    mut table_end: i64 = header_bytes + symbol_count * to_i64(2)
+                                                                    match table_end > payload_length:
+                                                                        -1:
+                                                                            return -1
+                                                                        0:
+                                                                            match bit_count > expected_length * to_i64(15):
+                                                                                -1:
+                                                                                    return -1
+                                                                                0:
+                                                                                    mut parse_table_status: trit = -1
+                                                                                    mut table_position: i64 = header_bytes
+                                                                                    mut previous_symbol: i64 = to_i64(-1)
+                                                                                    mut parsed_symbols: i64 = to_i64(0)
+                                                                                    while table_position < table_end:
+                                                                                        mut table_symbol: i64 = to_i64(payload[table_position])
+                                                                                        mut table_length: i64 = to_i64(payload[table_position + to_i64(1)])
+                                                                                        match table_symbol <=> previous_symbol:
+                                                                                            -1:
+                                                                                                return -1
+                                                                                            0:
+                                                                                                return -1
+                                                                                            1:
+                                                                                                match table_length <=> to_i64(0):
+                                                                                                    -1:
+                                                                                                        return -1
+                                                                                                    0:
+                                                                                                        return -1
+                                                                                                    1:
+                                                                                                        match table_length <=> to_i64(15):
+                                                                                                            1:
+                                                                                                                return -1
+                                                                                                            -1:
+                                                                                                                scratch[length_offset + table_symbol] = table_length
+                                                                                                                scratch[count_offset + table_length] = scratch[count_offset + table_length] + to_i64(1)
+                                                                                                                parsed_symbols = parsed_symbols + to_i64(1)
+                                                                                                            0:
+                                                                                                                scratch[length_offset + table_symbol] = table_length
+                                                                                                                scratch[count_offset + table_length] = scratch[count_offset + table_length] + to_i64(1)
+                                                                                                                parsed_symbols = parsed_symbols + to_i64(1)
+                                                                                        previous_symbol = table_symbol
+                                                                                        table_position = table_position + to_i64(2)
+                                                                                    match parsed_symbols <=> symbol_count:
+                                                                                        -1:
+                                                                                            return -1
+                                                                                        0:
+                                                                                            mut stream_bytes: i64 = (bit_count + to_i64(7)) / to_i64(8)
+                                                                                            match payload_length <=> table_end + stream_bytes:
+                                                                                                -1:
+                                                                                                    return -1
+                                                                                                0:
+                                                                                                    match expected_length <=> to_i64(0):
+                                                                                                        0:
+                                                                                                            match symbol_count <=> to_i64(0):
+                                                                                                                0:
+                                                                                                                    match bit_count <=> to_i64(0):
+                                                                                                                        0:
+                                                                                                                            return to_i64(0)
+                                                                                                                        -1:
+                                                                                                                            return -1
+                                                                                                                        1:
+                                                                                                                            return -1
+                                                                                                                -1:
+                                                                                                                    return -1
+                                                                                                                1:
+                                                                                                                    return -1
+                                                                                                        1:
+                                                                                                            match symbol_count > to_i64(0):
+                                                                                                                -1:
+                                                                                                                    match bit_count < expected_length:
+                                                                                                                        -1:
+                                                                                                                            return -1
+                                                                                                                        0:
+                                                                                                                            mut slots: i64 = to_i64(1)
+                                                                                                                            mut check_length: i64 = to_i64(1)
+                                                                                                                            while check_length <= to_i64(15):
+                                                                                                                                slots = slots * to_i64(2) - scratch[count_offset + check_length]
+                                                                                                                                match slots <=> to_i64(0):
+                                                                                                                                    -1:
+                                                                                                                                        return -1
+                                                                                                                                    0:
+                                                                                                                                        slots = slots
+                                                                                                                                    1:
+                                                                                                                                        slots = slots
+                                                                                                                                check_length = check_length + to_i64(1)
+                                                                                                                            match symbol_count <=> to_i64(1):
+                                                                                                                                -1:
+                                                                                                                                    return -1
+                                                                                                                                0:
+                                                                                                                                    mut single_length: i64 = to_i64(0)
+                                                                                                                                    mut single_index: i64 = to_i64(0)
+                                                                                                                                    while single_index < to_i64(256):
+                                                                                                                                        match scratch[length_offset + single_index] <=> to_i64(0):
+                                                                                                                                            1:
+                                                                                                                                                single_length = scratch[length_offset + single_index]
+                                                                                                                                            -1:
+                                                                                                                                                return -1
+                                                                                                                                            0:
+                                                                                                                                                single_index = single_index
+                                                                                                                                        single_index = single_index + to_i64(1)
+                                                                                                                                    match single_length <=> to_i64(1):
+                                                                                                                                        0:
+                                                                                                                                            scratch[first_code_offset + to_i64(1)] = to_i64(0)
+                                                                                                                                            scratch[first_symbol_offset + to_i64(1)] = to_i64(0)
+                                                                                                                                            scratch[ordered_offset] = previous_symbol
+                                                                                                                                            scratch[next_offset + to_i64(1)] = to_i64(1)
+                                                                                                                                        -1:
+                                                                                                                                            return -1
+                                                                                                                                        1:
+                                                                                                                                            return -1
+                                                                                                                                    mut bit_position: i64 = to_i64(0)
+                                                                                                                                    mut produced: i64 = to_i64(0)
+                                                                                                                                    while produced < expected_length:
+                                                                                                                                        mut code: i64 = to_i64(0)
+                                                                                                                                        mut code_length: i64 = to_i64(0)
+                                                                                                                                        mut found_symbol: i64 = to_i64(-1)
+                                                                                                                                        mut decoding: trit = -1
+                                                                                                                                        while decoding:
+                                                                                                                                            match code_length < to_i64(15):
+                                                                                                                                                -1:
+                                                                                                                                                    match bit_position < bit_count:
+                                                                                                                                                        -1:
+                                                                                                                                                            mut byte_offset: i64 = bit_position / to_i64(8)
+                                                                                                                                                            mut bit_offset: i64 = bit_position - byte_offset * to_i64(8)
+                                                                                                                                                            mut mask: i64 = to_i64(128)
+                                                                                                                                                            mut shift: i64 = to_i64(0)
+                                                                                                                                                            while shift < bit_offset:
+                                                                                                                                                                mask = mask / to_i64(2)
+                                                                                                                                                                shift = shift + to_i64(1)
+                                                                                                                                                            mut bit_byte: i64 = to_i64(payload[table_end + byte_offset])
+                                                                                                                                                            mut quotient: i64 = bit_byte / mask
+                                                                                                                                                            mut bit: i64 = quotient - (quotient / to_i64(2)) * to_i64(2)
+                                                                                                                                                            code = code * to_i64(2) + bit
+                                                                                                                                                            code_length = code_length + to_i64(1)
+                                                                                                                                                            bit_position = bit_position + to_i64(1)
+                                                                                                                                                            match scratch[count_offset + code_length] <=> to_i64(0):
+                                                                                                                                                                1:
+                                                                                                                                                                    mut first_code: i64 = scratch[first_code_offset + code_length]
+                                                                                                                                                                    match code <=> first_code:
+                                                                                                                                                                        -1:
+                                                                                                                                                                            code = code
+                                                                                                                                                                        0:
+                                                                                                                                                                            found_symbol = scratch[ordered_offset + scratch[first_symbol_offset + code_length]]
+                                                                                                                                                                            decoding = 0
+                                                                                                                                                                        1:
+                                                                                                                                                                            mut delta: i64 = code - first_code
+                                                                                                                                                                            match delta <=> scratch[count_offset + code_length]:
+                                                                                                                                                                                -1:
+                                                                                                                                                                                    found_symbol = scratch[ordered_offset + scratch[first_symbol_offset + code_length] + delta]
+                                                                                                                                                                                    decoding = 0
+                                                                                                                                                                                0:
+                                                                                                                                                                                    code = code
+                                                                                                                                                                                1:
+                                                                                                                                                                                    code = code
+                                                                                                                                                                -1:
+                                                                                                                                                                    return -1
+                                                                                                                                                                0:
+                                                                                                                                                                    code = code
+                                                                                                                                                        0:
+                                                                                                                                                            return -1
+                                                                                                                                                        1:
+                                                                                                                                                            return -1
+                                                                                                                                                0:
+                                                                                                                                                    decoding = 0
+                                                                                                                                                1:
+                                                                                                                                                    decoding = 0
+                                                                                                                                        match found_symbol <=> to_i64(-1):
+                                                                                                                                            0:
+                                                                                                                                                return -1
+                                                                                                                                            -1:
+                                                                                                                                                return -1
+                                                                                                                                            1:
+                                                                                                                                                output[produced] = to_tryte(found_symbol)
+                                                                                                                                                produced = produced + to_i64(1)
+                                                                                                                                    match bit_position <=> bit_count:
+                                                                                                                                        -1:
+                                                                                                                                            return -1
+                                                                                                                                        0:
+                                                                                                                                            mut remainder: i64 = bit_count - (bit_count / to_i64(8)) * to_i64(8)
+                                                                                                                                            match remainder > to_i64(0):
+                                                                                                                                                -1:
+                                                                                                                                                    mut pad_bits: i64 = to_i64(8) - remainder
+                                                                                                                                                    mut divisor: i64 = to_i64(1)
+                                                                                                                                                    mut index: i64 = to_i64(0)
+                                                                                                                                                    while index < pad_bits:
+                                                                                                                                                        divisor = divisor * to_i64(2)
+                                                                                                                                                        index = index + to_i64(1)
+                                                                                                                                                    mut payload_length: i64 = len(payload)
+                                                                                                                                                    mut final_byte: i64 = to_i64(payload[payload_length - to_i64(1)])
+                                                                                                                                                    match final_byte - (final_byte / divisor) * divisor <=> to_i64(0):
+                                                                                                                                                        0:
+                                                                                                                                                            return expected_length
+                                                                                                                                                        -1:
+                                                                                                                                                            return -1
+                                                                                                                                                        1:
+                                                                                                                                                            return -1
+                                                                                                                                                0:
+                                                                                                                                                    return expected_length
+                                                                                                                                                1:
+                                                                                                                                                    return expected_length
+                                                                                                                                        1:
+                                                                                                                                            return -1
+
+                                                                                                                                1:
+                                                                                                                                    match slots <=> to_i64(0):
+                                                                                                                                        -1:
+                                                                                                                                            return -1
+                                                                                                                                        0:
+                                                                                                                                            mut canonical_code: i64 = to_i64(0)
+                                                                                                                                            mut symbol_offset: i64 = to_i64(0)
+                                                                                                                                            mut code_length: i64 = to_i64(1)
+                                                                                                                                            while code_length <= to_i64(15):
+                                                                                                                                                canonical_code = (canonical_code + scratch[count_offset + code_length - to_i64(1)]) * to_i64(2)
+                                                                                                                                                scratch[first_code_offset + code_length] = canonical_code
+                                                                                                                                                scratch[first_symbol_offset + code_length] = symbol_offset
+                                                                                                                                                scratch[next_offset + code_length] = symbol_offset
+                                                                                                                                                symbol_offset = symbol_offset + scratch[count_offset + code_length]
+                                                                                                                                                code_length = code_length + to_i64(1)
+                                                                                                                                            mut symbol: i64 = to_i64(0)
+                                                                                                                                            while symbol < to_i64(256):
+                                                                                                                                                mut symbol_length: i64 = scratch[length_offset + symbol]
+                                                                                                                                                match symbol_length <=> to_i64(0):
+                                                                                                                                                    -1:
+                                                                                                                                                        return -1
+                                                                                                                                                    0:
+                                                                                                                                                        symbol = symbol
+                                                                                                                                                    1:
+                                                                                                                                                        mut sorted_index: i64 = scratch[next_offset + symbol_length]
+                                                                                                                                                        scratch[ordered_offset + sorted_index] = symbol
+                                                                                                                                                        scratch[next_offset + symbol_length] = sorted_index + to_i64(1)
+                                                                                                                                                symbol = symbol + to_i64(1)
+                                                                                                                                        1:
+                                                                                                                                            return -1
+                                                                                                                                    mut bit_position: i64 = to_i64(0)
+                                                                                                                                    mut produced: i64 = to_i64(0)
+                                                                                                                                    while produced < expected_length:
+                                                                                                                                        mut code: i64 = to_i64(0)
+                                                                                                                                        mut code_length: i64 = to_i64(0)
+                                                                                                                                        mut found_symbol: i64 = to_i64(-1)
+                                                                                                                                        mut decoding: trit = -1
+                                                                                                                                        while decoding:
+                                                                                                                                            match code_length < to_i64(15):
+                                                                                                                                                -1:
+                                                                                                                                                    match bit_position < bit_count:
+                                                                                                                                                        -1:
+                                                                                                                                                            mut byte_offset: i64 = bit_position / to_i64(8)
+                                                                                                                                                            mut bit_offset: i64 = bit_position - byte_offset * to_i64(8)
+                                                                                                                                                            mut mask: i64 = to_i64(128)
+                                                                                                                                                            mut shift: i64 = to_i64(0)
+                                                                                                                                                            while shift < bit_offset:
+                                                                                                                                                                mask = mask / to_i64(2)
+                                                                                                                                                                shift = shift + to_i64(1)
+                                                                                                                                                            mut bit_byte: i64 = to_i64(payload[table_end + byte_offset])
+                                                                                                                                                            mut quotient: i64 = bit_byte / mask
+                                                                                                                                                            mut bit: i64 = quotient - (quotient / to_i64(2)) * to_i64(2)
+                                                                                                                                                            code = code * to_i64(2) + bit
+                                                                                                                                                            code_length = code_length + to_i64(1)
+                                                                                                                                                            bit_position = bit_position + to_i64(1)
+                                                                                                                                                            match scratch[count_offset + code_length] <=> to_i64(0):
+                                                                                                                                                                1:
+                                                                                                                                                                    mut first_code: i64 = scratch[first_code_offset + code_length]
+                                                                                                                                                                    match code <=> first_code:
+                                                                                                                                                                        -1:
+                                                                                                                                                                            code = code
+                                                                                                                                                                        0:
+                                                                                                                                                                            found_symbol = scratch[ordered_offset + scratch[first_symbol_offset + code_length]]
+                                                                                                                                                                            decoding = 0
+                                                                                                                                                                        1:
+                                                                                                                                                                            mut delta: i64 = code - first_code
+                                                                                                                                                                            match delta <=> scratch[count_offset + code_length]:
+                                                                                                                                                                                -1:
+                                                                                                                                                                                    found_symbol = scratch[ordered_offset + scratch[first_symbol_offset + code_length] + delta]
+                                                                                                                                                                                    decoding = 0
+                                                                                                                                                                                0:
+                                                                                                                                                                                    code = code
+                                                                                                                                                                                1:
+                                                                                                                                                                                    code = code
+                                                                                                                                                                -1:
+                                                                                                                                                                    return -1
+                                                                                                                                                                0:
+                                                                                                                                                                    code = code
+                                                                                                                                                        0:
+                                                                                                                                                            return -1
+                                                                                                                                                        1:
+                                                                                                                                                            return -1
+                                                                                                                                                0:
+                                                                                                                                                    decoding = 0
+                                                                                                                                                1:
+                                                                                                                                                    decoding = 0
+                                                                                                                                        match found_symbol <=> to_i64(-1):
+                                                                                                                                            0:
+                                                                                                                                                return -1
+                                                                                                                                            -1:
+                                                                                                                                                return -1
+                                                                                                                                            1:
+                                                                                                                                                output[produced] = to_tryte(found_symbol)
+                                                                                                                                                produced = produced + to_i64(1)
+                                                                                                                                    match bit_position <=> bit_count:
+                                                                                                                                        -1:
+                                                                                                                                            return -1
+                                                                                                                                        0:
+                                                                                                                                            mut remainder: i64 = bit_count - (bit_count / to_i64(8)) * to_i64(8)
+                                                                                                                                            match remainder > to_i64(0):
+                                                                                                                                                -1:
+                                                                                                                                                    mut pad_bits: i64 = to_i64(8) - remainder
+                                                                                                                                                    mut divisor: i64 = to_i64(1)
+                                                                                                                                                    mut index: i64 = to_i64(0)
+                                                                                                                                                    while index < pad_bits:
+                                                                                                                                                        divisor = divisor * to_i64(2)
+                                                                                                                                                        index = index + to_i64(1)
+                                                                                                                                                    mut payload_length: i64 = len(payload)
+                                                                                                                                                    mut final_byte: i64 = to_i64(payload[payload_length - to_i64(1)])
+                                                                                                                                                    match final_byte - (final_byte / divisor) * divisor <=> to_i64(0):
+                                                                                                                                                        0:
+                                                                                                                                                            return expected_length
+                                                                                                                                                        -1:
+                                                                                                                                                            return -1
+                                                                                                                                                        1:
+                                                                                                                                                            return -1
+                                                                                                                                                0:
+                                                                                                                                                    return expected_length
+                                                                                                                                                1:
+                                                                                                                                                    return expected_length
+                                                                                                                                        1:
+                                                                                                                                            return -1
+
+                                                                                                                        1:
+                                                                                                                            return -1
+                                                                                                                0:
+                                                                                                                    return -1
+                                                                                                                1:
+                                                                                                                    return -1
+                                                                                                        -1:
+                                                                                                            return -1
+                                                                                                1:
+                                                                                                    return -1
+                                                                                        1:
+                                                                                            return -1
+                                                                                1:
+                                                                                    return -1
+                                                                        1:
+                                                                            return -1
+                                                                1:
+                                                                    return -1
+                                                        1:
+                                                            return -1
+                                                1:
+                                                    return -1
+                                        0:
+                                            return -1
+                                        1:
+                                            return -1
+                                1:
+                                    return -1
+                        1:
+                            return -1
+        1:
+            return -1
+
+fn main() -> i64:
+    return 0

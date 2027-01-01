@@ -1,0 +1,1107 @@
+{
+  "block_size_bytes": 65536,
+  "campaign": "S3_COMPACT_V5_MIXED_DIRECTORY",
+  "environment": {
+    "external_tool_versions": {
+      "7z": "7-Zip 23.01 (x64) : Copyright (c) 1999-2023 Igor Pavlov : 2023-06-20\n 64-bit locale=C.UTF-8 Threads:8 OPEN_MAX:1024\n\nUsage: 7z <command> [<switches>...] <archive_name> [<file_names>...] [@listfile]\n\n<Commands>\n  a : Add files to archive\n  b : Benchmark\n  d : Delete files from archive\n  e : Extract files from archive (without using directory names)\n  h : Calculate hash values for files\n  i : Show information about supported formats\n  l : List contents of archive\n  rn : Rename files in archive\n  t : Test integrity of archive\n  u : Update files to archive\n  x : eXtract files with full paths\n\n<Switches>\n  -- : Stop switches and @listfile parsing\n  -ai[r[-|0]]{@listfile|!wildcard} : Include archives\n  -ax[r[-|0]]{@listfile|!wildcard} : eXclude archives\n  -ao{a|s|t|u} : set Overwrite mode\n  -an : disable archive_name field\n  -bb[0-3] : set output log level\n  -bd : disable progress indicator\n  -bs{o|e|p}{0|1|2} : set output stream for output/error/progress line\n  -bt : show execution time statistics\n  -i[r[-|0]]{@listfile|!wildcard} : Include filenames\n  -m{Parameters} : set compression Method\n    -mmt[N] : set number of CPU threads\n    -mx[N] : set compression level: -mx1 (fastest) ... -mx9 (ultra)\n  -o{Directory} : set Output directory\n  -p{Password} : set Password\n  -r[-|0] : Recurse subdirectories for name search\n  -sa{a|e|s} : set Archive name mode\n  -scc{UTF-8|WIN|DOS} : set charset for console input/output\n  -scs{UTF-8|UTF-16LE|UTF-16BE|WIN|DOS|{id}} : set charset for list files\n  -scrc[CRC32|CRC64|SHA1|SHA256|*] : set hash function for x, e, h commands\n  -sdel : delete files after compression\n  -seml[.] : send archive by email\n  -sfx[{name}] : Create SFX archive\n  -si[{name}] : read data from stdin\n  -slp : set Large Pages mode\n  -slt : show technical information for l (List) command\n  -snh : store hard links as links\n  -snl : store symbolic links as links\n  -sni : store NT security information\n  -sns[-] : store NTFS alternate streams\n  -so : write data to stdout\n  -spd : disable wildcard matching for file names\n  -spe : eliminate duplication of root folder for extract command\n  -spf[2] : use fully qualified file paths\n  -ssc[-] : set sensitive case mode\n  -sse : stop archive creating, if it can't open some input file\n  -ssp : do not change Last Access Time of source files while archiving\n  -ssw : compress shared files\n  -stl : set archive timestamp from the most recently modified file\n  -stm{HexMask} : set CPU thread affinity mask (hexadecimal number)\n  -stx{Type} : exclude archive type\n  -t{Type} : Set type of archive\n  -u[-][p#][q#][r#][x#][y#][z#][!newArchiveName] : Update options\n  -v{Size}[b|k|m|g] : Create volumes\n  -w[{path}] : assign Work directory. Empty path means a temporary directory\n  -x[r[-|0]]{@listfile|!wildcard} : eXclude filenames\n  -y : assume Yes on all queries",
+      "brotli": "brotli 1.1.0",
+      "lz4": "*** LZ4 command line interface 64-bits v1.9.4, by Yann Collet ***",
+      "zstd": "*** Zstandard CLI (64-bit) v1.5.5, by Yann Collet ***"
+    },
+    "fixture_creation_and_v4_source_hash_validation_seconds": 0.3993913,
+    "native_s3_balanced_initialization_seconds": 0.4260078999999999,
+    "peak_rss_bytes_process_global": 56340480,
+    "peak_rss_scope": "benchmark parent process high-water mark; external tools use isolated child-process metrics",
+    "platform": "Linux-4.4.0-26100-Microsoft-x86_64-with-glibc2.39",
+    "python": "3.12.3 (main, Aug 31 2026, 10:18:26) [GCC 13.3.0]",
+    "scratch_scope": "temporary local WSL /tmp; fixture and outputs are removed after the report is written"
+  },
+  "file_count": 38,
+  "fixture": {
+    "description": "V4-derived mixed directory: 32 small JSON records, medium CSV/log/JSONL, full parser.c and an exact duplicate, plus deterministic high-entropy bytes",
+    "file_count": 38,
+    "fixture_path_is_temporary": true,
+    "input_bytes": 4243954,
+    "path_size_content_sequence_sha256": "92b2a6459ecc05636c693d358516d353c297080c9e97b0235912d081ebb53689",
+    "sources_and_generated_files": [
+      {
+        "bytes": 245,
+        "copied_prefix": false,
+        "fixture_path": "small/red/000001.json",
+        "sha256": "8b85bf6ae0f7675a640786dee436c5344deb34eb38eeff3093e96fc35cf11a7c",
+        "source_bytes": 245,
+        "source_sha256": "8b85bf6ae0f7675a640786dee436c5344deb34eb38eeff3093e96fc35cf11a7c",
+        "v4_source_path": "datasets/wine-quality-records/red/000001.json"
+      },
+      {
+        "bytes": 245,
+        "copied_prefix": false,
+        "fixture_path": "small/red/000002.json",
+        "sha256": "8b72deade6dd3480db287d4d69c2ebdb5d0a41dd0529c5e003045f683113ce46",
+        "source_bytes": 245,
+        "source_sha256": "8b72deade6dd3480db287d4d69c2ebdb5d0a41dd0529c5e003045f683113ce46",
+        "v4_source_path": "datasets/wine-quality-records/red/000002.json"
+      },
+      {
+        "bytes": 248,
+        "copied_prefix": false,
+        "fixture_path": "small/red/000003.json",
+        "sha256": "ef61145fe233eb6ff941139098d9bf43a2d1b9747946fdb64eccf956300e92c5",
+        "source_bytes": 248,
+        "source_sha256": "ef61145fe233eb6ff941139098d9bf43a2d1b9747946fdb64eccf956300e92c5",
+        "v4_source_path": "datasets/wine-quality-records/red/000003.json"
+      },
+      {
+        "bytes": 249,
+        "copied_prefix": false,
+        "fixture_path": "small/red/000004.json",
+        "sha256": "0f934d8c9a908e365ff60dcee159f960a31adba17e9e1aa4b1c06a4bd8b6fdeb",
+        "source_bytes": 249,
+        "source_sha256": "0f934d8c9a908e365ff60dcee159f960a31adba17e9e1aa4b1c06a4bd8b6fdeb",
+        "v4_source_path": "datasets/wine-quality-records/red/000004.json"
+      },
+      {
+        "bytes": 245,
+        "copied_prefix": false,
+        "fixture_path": "small/red/000005.json",
+        "sha256": "8b85bf6ae0f7675a640786dee436c5344deb34eb38eeff3093e96fc35cf11a7c",
+        "source_bytes": 245,
+        "source_sha256": "8b85bf6ae0f7675a640786dee436c5344deb34eb38eeff3093e96fc35cf11a7c",
+        "v4_source_path": "datasets/wine-quality-records/red/000005.json"
+      },
+      {
+        "bytes": 246,
+        "copied_prefix": false,
+        "fixture_path": "small/red/000006.json",
+        "sha256": "8abe48a5eade6414b24cfd09e9be42accb8a2748e6a06f795519010cd9f35b4b",
+        "source_bytes": 246,
+        "source_sha256": "8abe48a5eade6414b24cfd09e9be42accb8a2748e6a06f795519010cd9f35b4b",
+        "v4_source_path": "datasets/wine-quality-records/red/000006.json"
+      },
+      {
+        "bytes": 247,
+        "copied_prefix": false,
+        "fixture_path": "small/red/000007.json",
+        "sha256": "8f62376ac006664c0ecb80f2440d52611c1ab70291622839f1faea40d936bdb2",
+        "source_bytes": 247,
+        "source_sha256": "8f62376ac006664c0ecb80f2440d52611c1ab70291622839f1faea40d936bdb2",
+        "v4_source_path": "datasets/wine-quality-records/red/000007.json"
+      },
+      {
+        "bytes": 245,
+        "copied_prefix": false,
+        "fixture_path": "small/red/000008.json",
+        "sha256": "86fef6b897af377bd80c07978ec44aa97e21c0adbff51de8366d68139790e821",
+        "source_bytes": 245,
+        "source_sha256": "86fef6b897af377bd80c07978ec44aa97e21c0adbff51de8366d68139790e821",
+        "v4_source_path": "datasets/wine-quality-records/red/000008.json"
+      },
+      {
+        "bytes": 246,
+        "copied_prefix": false,
+        "fixture_path": "small/red/000009.json",
+        "sha256": "77e7c4e2c61396351a099676b1a84e333aa480ec884be4de8a849574f3a50f1e",
+        "source_bytes": 246,
+        "source_sha256": "77e7c4e2c61396351a099676b1a84e333aa480ec884be4de8a849574f3a50f1e",
+        "v4_source_path": "datasets/wine-quality-records/red/000009.json"
+      },
+      {
+        "bytes": 249,
+        "copied_prefix": false,
+        "fixture_path": "small/red/000010.json",
+        "sha256": "ccdc927b0f6a95e782c92fecbcde8732b8be59735d23d2ae80e6eeaf22721ea1",
+        "source_bytes": 249,
+        "source_sha256": "ccdc927b0f6a95e782c92fecbcde8732b8be59735d23d2ae80e6eeaf22721ea1",
+        "v4_source_path": "datasets/wine-quality-records/red/000010.json"
+      },
+      {
+        "bytes": 249,
+        "copied_prefix": false,
+        "fixture_path": "small/red/000011.json",
+        "sha256": "c31c6ae470e4c3bb66fa211f3a3acb9cffefc7f746f1008899029cb2b740dc72",
+        "source_bytes": 249,
+        "source_sha256": "c31c6ae470e4c3bb66fa211f3a3acb9cffefc7f746f1008899029cb2b740dc72",
+        "v4_source_path": "datasets/wine-quality-records/red/000011.json"
+      },
+      {
+        "bytes": 249,
+        "copied_prefix": false,
+        "fixture_path": "small/red/000012.json",
+        "sha256": "ccdc927b0f6a95e782c92fecbcde8732b8be59735d23d2ae80e6eeaf22721ea1",
+        "source_bytes": 249,
+        "source_sha256": "ccdc927b0f6a95e782c92fecbcde8732b8be59735d23d2ae80e6eeaf22721ea1",
+        "v4_source_path": "datasets/wine-quality-records/red/000012.json"
+      },
+      {
+        "bytes": 247,
+        "copied_prefix": false,
+        "fixture_path": "small/red/000013.json",
+        "sha256": "7bf476f14446aab001dae932fca0a98d58760fefc4cf44675777fe4792aa22a1",
+        "source_bytes": 247,
+        "source_sha256": "7bf476f14446aab001dae932fca0a98d58760fefc4cf44675777fe4792aa22a1",
+        "v4_source_path": "datasets/wine-quality-records/red/000013.json"
+      },
+      {
+        "bytes": 248,
+        "copied_prefix": false,
+        "fixture_path": "small/red/000014.json",
+        "sha256": "e60263e77dfd1e08f90c8fcbcb5fefc94f86b3f5ca81d85dcc2da7eeca5931d4",
+        "source_bytes": 248,
+        "source_sha256": "e60263e77dfd1e08f90c8fcbcb5fefc94f86b3f5ca81d85dcc2da7eeca5931d4",
+        "v4_source_path": "datasets/wine-quality-records/red/000014.json"
+      },
+      {
+        "bytes": 250,
+        "copied_prefix": false,
+        "fixture_path": "small/red/000015.json",
+        "sha256": "68f3f978ed7d9b9d62fb819e3644458e9997f32e6694e412608978fa2dbe3c4e",
+        "source_bytes": 250,
+        "source_sha256": "68f3f978ed7d9b9d62fb819e3644458e9997f32e6694e412608978fa2dbe3c4e",
+        "v4_source_path": "datasets/wine-quality-records/red/000015.json"
+      },
+      {
+        "bytes": 249,
+        "copied_prefix": false,
+        "fixture_path": "small/red/000016.json",
+        "sha256": "0fb2f3003b7d8547c9897264278f4e8e6b448553e9766153ec5ead7ca0af85ff",
+        "source_bytes": 249,
+        "source_sha256": "0fb2f3003b7d8547c9897264278f4e8e6b448553e9766153ec5ead7ca0af85ff",
+        "v4_source_path": "datasets/wine-quality-records/red/000016.json"
+      },
+      {
+        "bytes": 245,
+        "copied_prefix": false,
+        "fixture_path": "small/white/000001.json",
+        "sha256": "4b84b4edcb0756e02b13d89e34c501a2823395080cef53b773ed3fb260787a69",
+        "source_bytes": 245,
+        "source_sha256": "4b84b4edcb0756e02b13d89e34c501a2823395080cef53b773ed3fb260787a69",
+        "v4_source_path": "datasets/wine-quality-records/white/000001.json"
+      },
+      {
+        "bytes": 247,
+        "copied_prefix": false,
+        "fixture_path": "small/white/000002.json",
+        "sha256": "c5144b147bba3301cf9b6eed4220f491a69c7a22c4472debb618c63f1810ef62",
+        "source_bytes": 247,
+        "source_sha256": "c5144b147bba3301cf9b6eed4220f491a69c7a22c4472debb618c63f1810ef62",
+        "v4_source_path": "datasets/wine-quality-records/white/000002.json"
+      },
+      {
+        "bytes": 248,
+        "copied_prefix": false,
+        "fixture_path": "small/white/000003.json",
+        "sha256": "cef1731d41d09810693945bf332faa45fafa443b4bc96edce8b313a7ef8867a8",
+        "source_bytes": 248,
+        "source_sha256": "cef1731d41d09810693945bf332faa45fafa443b4bc96edce8b313a7ef8867a8",
+        "v4_source_path": "datasets/wine-quality-records/white/000003.json"
+      },
+      {
+        "bytes": 249,
+        "copied_prefix": false,
+        "fixture_path": "small/white/000004.json",
+        "sha256": "fdac8ccbe469e6a31c7844896cdb6381e8ee6f64ca25849abdb184d5d5325ede",
+        "source_bytes": 249,
+        "source_sha256": "fdac8ccbe469e6a31c7844896cdb6381e8ee6f64ca25849abdb184d5d5325ede",
+        "v4_source_path": "datasets/wine-quality-records/white/000004.json"
+      },
+      {
+        "bytes": 249,
+        "copied_prefix": false,
+        "fixture_path": "small/white/000005.json",
+        "sha256": "fdac8ccbe469e6a31c7844896cdb6381e8ee6f64ca25849abdb184d5d5325ede",
+        "source_bytes": 249,
+        "source_sha256": "fdac8ccbe469e6a31c7844896cdb6381e8ee6f64ca25849abdb184d5d5325ede",
+        "v4_source_path": "datasets/wine-quality-records/white/000005.json"
+      },
+      {
+        "bytes": 248,
+        "copied_prefix": false,
+        "fixture_path": "small/white/000006.json",
+        "sha256": "cef1731d41d09810693945bf332faa45fafa443b4bc96edce8b313a7ef8867a8",
+        "source_bytes": 248,
+        "source_sha256": "cef1731d41d09810693945bf332faa45fafa443b4bc96edce8b313a7ef8867a8",
+        "v4_source_path": "datasets/wine-quality-records/white/000006.json"
+      },
+      {
+        "bytes": 248,
+        "copied_prefix": false,
+        "fixture_path": "small/white/000007.json",
+        "sha256": "280e34cff5578aaa3686f0394932bbcef838f4e296f1ff0b8df3f755e1f564c4",
+        "source_bytes": 248,
+        "source_sha256": "280e34cff5578aaa3686f0394932bbcef838f4e296f1ff0b8df3f755e1f564c4",
+        "v4_source_path": "datasets/wine-quality-records/white/000007.json"
+      },
+      {
+        "bytes": 245,
+        "copied_prefix": false,
+        "fixture_path": "small/white/000008.json",
+        "sha256": "4b84b4edcb0756e02b13d89e34c501a2823395080cef53b773ed3fb260787a69",
+        "source_bytes": 245,
+        "source_sha256": "4b84b4edcb0756e02b13d89e34c501a2823395080cef53b773ed3fb260787a69",
+        "v4_source_path": "datasets/wine-quality-records/white/000008.json"
+      },
+      {
+        "bytes": 247,
+        "copied_prefix": false,
+        "fixture_path": "small/white/000009.json",
+        "sha256": "c5144b147bba3301cf9b6eed4220f491a69c7a22c4472debb618c63f1810ef62",
+        "source_bytes": 247,
+        "source_sha256": "c5144b147bba3301cf9b6eed4220f491a69c7a22c4472debb618c63f1810ef62",
+        "v4_source_path": "datasets/wine-quality-records/white/000009.json"
+      },
+      {
+        "bytes": 249,
+        "copied_prefix": false,
+        "fixture_path": "small/white/000010.json",
+        "sha256": "8927a8310d886e13694dc016bc44b59ce495a5584929440afcef8112fe0ed6f1",
+        "source_bytes": 249,
+        "source_sha256": "8927a8310d886e13694dc016bc44b59ce495a5584929440afcef8112fe0ed6f1",
+        "v4_source_path": "datasets/wine-quality-records/white/000010.json"
+      },
+      {
+        "bytes": 249,
+        "copied_prefix": false,
+        "fixture_path": "small/white/000011.json",
+        "sha256": "f0dfb1f49ea5ec39352a0556340ed4313931d6f539f0133b2bd1130af583f87a",
+        "source_bytes": 249,
+        "source_sha256": "f0dfb1f49ea5ec39352a0556340ed4313931d6f539f0133b2bd1130af583f87a",
+        "v4_source_path": "datasets/wine-quality-records/white/000011.json"
+      },
+      {
+        "bytes": 249,
+        "copied_prefix": false,
+        "fixture_path": "small/white/000012.json",
+        "sha256": "adb9aa966080bc938226f308489461096c1ec191c30187b360d9fd8b10e53f20",
+        "source_bytes": 249,
+        "source_sha256": "adb9aa966080bc938226f308489461096c1ec191c30187b360d9fd8b10e53f20",
+        "v4_source_path": "datasets/wine-quality-records/white/000012.json"
+      },
+      {
+        "bytes": 248,
+        "copied_prefix": false,
+        "fixture_path": "small/white/000013.json",
+        "sha256": "4a53e1912a6266bc28855f14342f87039a0be7c331f528044e5d110d59ee8375",
+        "source_bytes": 248,
+        "source_sha256": "4a53e1912a6266bc28855f14342f87039a0be7c331f528044e5d110d59ee8375",
+        "v4_source_path": "datasets/wine-quality-records/white/000013.json"
+      },
+      {
+        "bytes": 250,
+        "copied_prefix": false,
+        "fixture_path": "small/white/000014.json",
+        "sha256": "ecdd244fbfe955f8e5a72903a5128a8db4c7500a70fe09f3253e99675a0c29cd",
+        "source_bytes": 250,
+        "source_sha256": "ecdd244fbfe955f8e5a72903a5128a8db4c7500a70fe09f3253e99675a0c29cd",
+        "v4_source_path": "datasets/wine-quality-records/white/000014.json"
+      },
+      {
+        "bytes": 251,
+        "copied_prefix": false,
+        "fixture_path": "small/white/000015.json",
+        "sha256": "32ac98000cb13c62f4131d64dbb1e53cf1e26b112e2fa9390608f72b166759a8",
+        "source_bytes": 251,
+        "source_sha256": "32ac98000cb13c62f4131d64dbb1e53cf1e26b112e2fa9390608f72b166759a8",
+        "v4_source_path": "datasets/wine-quality-records/white/000015.json"
+      },
+      {
+        "bytes": 251,
+        "copied_prefix": false,
+        "fixture_path": "small/white/000016.json",
+        "sha256": "4ddc3d43e1cbf3f255411643480bec38834b8eef3dddf65d96d2bed4bae0296a",
+        "source_bytes": 251,
+        "source_sha256": "4ddc3d43e1cbf3f255411643480bec38834b8eef3dddf65d96d2bed4bae0296a",
+        "v4_source_path": "datasets/wine-quality-records/white/000016.json"
+      },
+      {
+        "bytes": 39917,
+        "copied_prefix": false,
+        "fixture_path": "medium/census-history.csv",
+        "sha256": "d9be9c833ad936ee309a83fa6428a3ae2f82d5d8e5b2c69c4d6ff1e79ba57fcd",
+        "source_bytes": 39917,
+        "source_sha256": "d9be9c833ad936ee309a83fa6428a3ae2f82d5d8e5b2c69c4d6ff1e79ba57fcd",
+        "v4_source_path": "data/census-apportionment-history.csv"
+      },
+      {
+        "bytes": 482777,
+        "copied_prefix": false,
+        "fixture_path": "medium/benchmark-events.log",
+        "sha256": "747578a6a9c84e77bfd21034206a89c263b2dd2c2dba2d53da8f18e5ab8d2498",
+        "source_bytes": 482777,
+        "source_sha256": "747578a6a9c84e77bfd21034206a89c263b2dd2c2dba2d53da8f18e5ab8d2498",
+        "v4_source_path": "synthetic/benchmark-events.log"
+      },
+      {
+        "bytes": 524288,
+        "copied_prefix": true,
+        "fixture_path": "medium/winequality-white.jsonl",
+        "sha256": "65667b4b9eb7d3bce9c6e8e111b0c796430ab336a1a58e5e8406f655236ef9e0",
+        "source_bytes": 1224264,
+        "source_sha256": "4f4f82f294dbaa8dba3a3776962e1caf0b73141d0f95026a8e341c98a3c3733b",
+        "v4_source_path": "data/winequality-white.jsonl"
+      },
+      {
+        "bytes": 1463449,
+        "copied_prefix": false,
+        "fixture_path": "large/parser.c",
+        "sha256": "be422327571aa2804c39c6aedaf4c3c040caa4865147ab4b91bf9ed5ce65ecae",
+        "source_bytes": 1463449,
+        "source_sha256": "be422327571aa2804c39c6aedaf4c3c040caa4865147ab4b91bf9ed5ce65ecae",
+        "v4_source_path": "projects/cpython-3.12.3/Parser/parser.c"
+      },
+      {
+        "bytes": 1463449,
+        "copied_prefix": false,
+        "fixture_path": "repeated/parser-copy.c",
+        "sha256": "be422327571aa2804c39c6aedaf4c3c040caa4865147ab4b91bf9ed5ce65ecae",
+        "source_bytes": 1463449,
+        "source_sha256": "be422327571aa2804c39c6aedaf4c3c040caa4865147ab4b91bf9ed5ce65ecae",
+        "v4_source_path": "projects/cpython-3.12.3/Parser/parser.c"
+      },
+      {
+        "bytes": 262144,
+        "counter_start": 0,
+        "fixture_path": "high-entropy/sha256-counter.bin",
+        "generator": "SHA-256 counter stream",
+        "purpose": "deterministic high-entropy stress input; not external corpus data",
+        "seed_hex": "53332d436f6d706163742d56352d6d697865642d6469726563746f72792d686967682d656e74726f70792d7631",
+        "sha256": "98fa1be6bce1d0cf7704ea8bf693be6b5bad3d5668bb395d06e53b9ce8657c73"
+      }
+    ],
+    "v4_corpus_manifest_sha256": "60189c82b795cef644f023fa3ba85b77e6264dab56bd135aafcdb5c180c474e7",
+    "v4_corpus_sources_sha256": "6cb982f2fe4f1a67ea4deabb3d963f973ed2679b4414c63f7a4814e2ef983306"
+  },
+  "input_bytes": 4243954,
+  "limitations": [
+    "This is a V4-derived mixed fixture, not a complete unique V4 corpus; selected V4 data may overlap other reports.",
+    "The deterministic high-entropy fixture is generated from a fixed SHA-256 counter stream and is not an external licensed corpus file.",
+    "The direct S3C V3 API has no path-selective extraction; the experiment marks it unsupported rather than timing a synthetic path lookup.",
+    "Tar+codec comparisons include complete tar paths and metadata but must decode the stream before selecting one member.",
+    "Internal peak RSS is process-global; per-variant internal RSS is not isolated."
+  ],
+  "metadata_bearing_tar": {
+    "sha256": "696da3c9ebda27f8c71e9844c142555ec2a7b2a4e00404a9defae1aa10e83add",
+    "size_bytes": 4280320
+  },
+  "metadata_equivalence": {
+    "7zip": "direct complete tree paths and solid LZMA2 blocks",
+    "s3c_v3": "direct per-file paths, sizes, block framing, CRC-32 and SHA-256",
+    "s3solid": "complete file index, metadata SHA-256, per-file SHA-256 and per-group CRC-32",
+    "tar_streams": "deterministic PAX tar with one pathname/metadata record per source file, verified byte-for-byte after decode",
+    "zip": "direct paths, per-file headers and ZIP CRC-32"
+  },
+  "native_profile": "Balanced",
+  "path_sequence_sha256": "92b2a6459ecc05636c693d358516d353c297080c9e97b0235912d081ebb53689",
+  "results": {
+    "7zip_lzma2_level5_solid": {
+      "archive_bytes": 394878,
+      "archive_sha256": "94673d1288ff9c0228c7b7855d9d8ada3b99c8a2a6b69b4f7058a4b0f25ddb13",
+      "decode_median_cpu_seconds": 0.140625,
+      "decode_median_mib_per_second": 28.822536532873706,
+      "decode_median_seconds": 0.14042310000000668,
+      "encode_median_cpu_seconds": 0.96875,
+      "encode_median_mib_per_second": 5.215544884291243,
+      "encode_median_seconds": 0.7760166999999996,
+      "format": "direct solid 7z tree archive, LZMA2 level 5",
+      "individual_random_extraction": {
+        "cpu_seconds": 0.046875,
+        "note": "solid 7z may replay data preceding a selected member",
+        "path": "large/parser.c",
+        "path_sha256": "be422327571aa2804c39c6aedaf4c3c040caa4865147ab4b91bf9ed5ce65ecae",
+        "peak_rss_bytes": 10051584,
+        "sha256_verified": true,
+        "supported": true,
+        "targets_measured": 1,
+        "wall_seconds": 0.07323889999999267
+      },
+      "ratio": 0.09304483507596925,
+      "runs": [
+        {
+          "archive_bytes": 394878,
+          "archive_sha256": "94673d1288ff9c0228c7b7855d9d8ada3b99c8a2a6b69b4f7058a4b0f25ddb13",
+          "decode_cpu_seconds": 0.140625,
+          "decode_outer_wall_seconds": 0.2813501000000116,
+          "decode_peak_rss_bytes": 10047488,
+          "decode_wall_seconds": 0.14042310000000668,
+          "encode_cpu_seconds": 0.96875,
+          "encode_outer_wall_seconds": 0.9110015000000118,
+          "encode_peak_rss_bytes": 65359872,
+          "encode_wall_seconds": 0.7760166999999996,
+          "roundtrip_sha256_verified": true,
+          "run": 1
+        },
+        {
+          "archive_bytes": 394878,
+          "archive_sha256": "94673d1288ff9c0228c7b7855d9d8ada3b99c8a2a6b69b4f7058a4b0f25ddb13",
+          "decode_cpu_seconds": 0.109375,
+          "decode_outer_wall_seconds": 0.2843191000000047,
+          "decode_peak_rss_bytes": 10047488,
+          "decode_wall_seconds": 0.1401314999999954,
+          "encode_cpu_seconds": 1.046875,
+          "encode_outer_wall_seconds": 0.9994297000000074,
+          "encode_peak_rss_bytes": 65359872,
+          "encode_wall_seconds": 0.8602824000000027,
+          "roundtrip_sha256_verified": true,
+          "run": 2
+        },
+        {
+          "archive_bytes": 394878,
+          "archive_sha256": "94673d1288ff9c0228c7b7855d9d8ada3b99c8a2a6b69b4f7058a4b0f25ddb13",
+          "decode_cpu_seconds": 0.15625,
+          "decode_outer_wall_seconds": 0.3970364999999987,
+          "decode_peak_rss_bytes": 10047488,
+          "decode_wall_seconds": 0.20970160000000249,
+          "encode_cpu_seconds": 0.953125,
+          "encode_outer_wall_seconds": 0.9245286000000021,
+          "encode_peak_rss_bytes": 65359872,
+          "encode_wall_seconds": 0.7737662999999912,
+          "roundtrip_sha256_verified": true,
+          "run": 3
+        }
+      ],
+      "tool_version": "7-Zip 23.01 (x64) : Copyright (c) 1999-2023 Igor Pavlov : 2023-06-20\n 64-bit locale=C.UTF-8 Threads:8 OPEN_MAX:1024\n\nUsage: 7z <command> [<switches>...] <archive_name> [<file_names>...] [@listfile]\n\n<Commands>\n  a : Add files to archive\n  b : Benchmark\n  d : Delete files from archive\n  e : Extract files from archive (without using directory names)\n  h : Calculate hash values for files\n  i : Show information about supported formats\n  l : List contents of archive\n  rn : Rename files in archive\n  t : Test integrity of archive\n  u : Update files to archive\n  x : eXtract files with full paths\n\n<Switches>\n  -- : Stop switches and @listfile parsing\n  -ai[r[-|0]]{@listfile|!wildcard} : Include archives\n  -ax[r[-|0]]{@listfile|!wildcard} : eXclude archives\n  -ao{a|s|t|u} : set Overwrite mode\n  -an : disable archive_name field\n  -bb[0-3] : set output log level\n  -bd : disable progress indicator\n  -bs{o|e|p}{0|1|2} : set output stream for output/error/progress line\n  -bt : show execution time statistics\n  -i[r[-|0]]{@listfile|!wildcard} : Include filenames\n  -m{Parameters} : set compression Method\n    -mmt[N] : set number of CPU threads\n    -mx[N] : set compression level: -mx1 (fastest) ... -mx9 (ultra)\n  -o{Directory} : set Output directory\n  -p{Password} : set Password\n  -r[-|0] : Recurse subdirectories for name search\n  -sa{a|e|s} : set Archive name mode\n  -scc{UTF-8|WIN|DOS} : set charset for console input/output\n  -scs{UTF-8|UTF-16LE|UTF-16BE|WIN|DOS|{id}} : set charset for list files\n  -scrc[CRC32|CRC64|SHA1|SHA256|*] : set hash function for x, e, h commands\n  -sdel : delete files after compression\n  -seml[.] : send archive by email\n  -sfx[{name}] : Create SFX archive\n  -si[{name}] : read data from stdin\n  -slp : set Large Pages mode\n  -slt : show technical information for l (List) command\n  -snh : store hard links as links\n  -snl : store symbolic links as links\n  -sni : store NT security information\n  -sns[-] : store NTFS alternate streams\n  -so : write data to stdout\n  -spd : disable wildcard matching for file names\n  -spe : eliminate duplication of root folder for extract command\n  -spf[2] : use fully qualified file paths\n  -ssc[-] : set sensitive case mode\n  -sse : stop archive creating, if it can't open some input file\n  -ssp : do not change Last Access Time of source files while archiving\n  -ssw : compress shared files\n  -stl : set archive timestamp from the most recently modified file\n  -stm{HexMask} : set CPU thread affinity mask (hexadecimal number)\n  -stx{Type} : exclude archive type\n  -t{Type} : Set type of archive\n  -u[-][p#][q#][r#][x#][y#][z#][!newArchiveName] : Update options\n  -v{Size}[b|k|m|g] : Create volumes\n  -w[{path}] : assign Work directory. Empty path means a temporary directory\n  -x[r[-|0]]{@listfile|!wildcard} : eXclude filenames\n  -y : assume Yes on all queries"
+    },
+    "s3c_v3_direct_directory": {
+      "archive_bytes": 755968,
+      "archive_sha256": "066b168d0b0cbfd335be5af3dac0be8f888e2b26a874ef6412381e9fb3803447",
+      "decode_median_cpu_seconds": 0.390625,
+      "decode_median_mib_per_second": 8.7285666219951,
+      "decode_median_seconds": 0.4636901,
+      "encode_median_cpu_seconds": 3.140625,
+      "encode_median_mib_per_second": 1.1416279351495107,
+      "encode_median_seconds": 3.5452442999999985,
+      "format": "S3C V3, direct per-file framing, 64 KiB blocks, Balanced profile",
+      "individual_random_extraction": {
+        "reason": "the current S3C API exposes full archive extraction but no path-selective extraction",
+        "supported": false
+      },
+      "metadata_bytes": 4429,
+      "payload_bytes": 751539,
+      "ratio": 0.17812822664901645,
+      "runs": [
+        {
+          "archive_bytes": 755968,
+          "archive_sha256": "066b168d0b0cbfd335be5af3dac0be8f888e2b26a874ef6412381e9fb3803447",
+          "decode_cpu_seconds": 0.421875,
+          "decode_wall_seconds": 0.4636901,
+          "encode_cpu_seconds": 2.984375,
+          "encode_wall_seconds": 3.1954230000000003,
+          "file_count": 38,
+          "metadata_bytes": 4429,
+          "payload_bytes": 751539,
+          "roundtrip_sha256_verified": true,
+          "run": 1
+        },
+        {
+          "archive_bytes": 755968,
+          "archive_sha256": "066b168d0b0cbfd335be5af3dac0be8f888e2b26a874ef6412381e9fb3803447",
+          "decode_cpu_seconds": 0.390625,
+          "decode_wall_seconds": 0.4975752,
+          "encode_cpu_seconds": 3.921875,
+          "encode_wall_seconds": 4.8676366,
+          "file_count": 38,
+          "metadata_bytes": 4429,
+          "payload_bytes": 751539,
+          "roundtrip_sha256_verified": true,
+          "run": 2
+        },
+        {
+          "archive_bytes": 755968,
+          "archive_sha256": "066b168d0b0cbfd335be5af3dac0be8f888e2b26a874ef6412381e9fb3803447",
+          "decode_cpu_seconds": 0.359375,
+          "decode_wall_seconds": 0.3947851,
+          "encode_cpu_seconds": 3.140625,
+          "encode_wall_seconds": 3.5452442999999985,
+          "file_count": 38,
+          "metadata_bytes": 4429,
+          "payload_bytes": 751539,
+          "roundtrip_sha256_verified": true,
+          "run": 3
+        }
+      ]
+    },
+    "s3solid_native_1048576": {
+      "archive_bytes": 699243,
+      "archive_sha256": "3694d285177aa35f8e5c96625abead04c5ea7e20d6fbaa511a82a9b2e196861f",
+      "decode_median_cpu_seconds": 0.40625,
+      "decode_median_mib_per_second": 8.348072198928795,
+      "decode_median_seconds": 0.484824500000002,
+      "encode_median_cpu_seconds": 4.15625,
+      "encode_median_mib_per_second": 0.8479733700739027,
+      "encode_median_seconds": 4.772968200000001,
+      "file_index_bytes": 2479,
+      "format": "S3SOLID v1, native S3 LZ Extended, independent groups",
+      "group_count": 5,
+      "group_index_bytes": 67,
+      "individual_random_extraction": {
+        "all_target_sha256_verified": true,
+        "median_seconds": 0.021071800000001417,
+        "note": "extraction decodes only groups referenced by each file; targets include files of different sizes",
+        "supported": true,
+        "target_count": 17,
+        "target_latencies_seconds": [
+          0.1029016000000027,
+          0.10025180000000233,
+          0.062134299999996756,
+          0.024913099999999133,
+          0.019124500000003763,
+          0.021632200000006208,
+          0.020671600000000012,
+          0.02026570000000305,
+          0.02032400000000223,
+          0.020370399999997346,
+          0.021071800000001417,
+          0.0205273000000048,
+          0.0240848999999983,
+          0.02214219999999756,
+          0.018978699999998128,
+          0.020090000000003272,
+          0.022505700000003515
+        ]
+      },
+      "max_group_bytes": 1048576,
+      "metadata_bytes": 2614,
+      "metadata_sha256": "6ba228dd7bb5825ac945d133761997b664e23f4ffc7fb73c200d5a43ae22dede",
+      "payload_bytes": 696629,
+      "ratio": 0.16476215340694078,
+      "runs": [
+        {
+          "archive_bytes": 699243,
+          "archive_sha256": "3694d285177aa35f8e5c96625abead04c5ea7e20d6fbaa511a82a9b2e196861f",
+          "decode_cpu_seconds": 0.40625,
+          "decode_wall_seconds": 0.484824500000002,
+          "encode_cpu_seconds": 4.015625,
+          "encode_wall_seconds": 4.684679699999997,
+          "file_index_bytes": 2479,
+          "group_codec_histogram": {
+            "3": 5
+          },
+          "group_count": 5,
+          "group_index_bytes": 67,
+          "metadata_bytes": 2614,
+          "payload_bytes": 696629,
+          "roundtrip_sha256_verified": true,
+          "run": 1
+        },
+        {
+          "archive_bytes": 699243,
+          "archive_sha256": "3694d285177aa35f8e5c96625abead04c5ea7e20d6fbaa511a82a9b2e196861f",
+          "decode_cpu_seconds": 0.515625,
+          "decode_wall_seconds": 0.6091481999999999,
+          "encode_cpu_seconds": 4.421875,
+          "encode_wall_seconds": 5.008735800000004,
+          "file_index_bytes": 2479,
+          "group_codec_histogram": {
+            "3": 5
+          },
+          "group_count": 5,
+          "group_index_bytes": 67,
+          "metadata_bytes": 2614,
+          "payload_bytes": 696629,
+          "roundtrip_sha256_verified": true,
+          "run": 2
+        },
+        {
+          "archive_bytes": 699243,
+          "archive_sha256": "3694d285177aa35f8e5c96625abead04c5ea7e20d6fbaa511a82a9b2e196861f",
+          "decode_cpu_seconds": 0.375,
+          "decode_wall_seconds": 0.4295975999999939,
+          "encode_cpu_seconds": 4.15625,
+          "encode_wall_seconds": 4.772968200000001,
+          "file_index_bytes": 2479,
+          "group_codec_histogram": {
+            "3": 5
+          },
+          "group_count": 5,
+          "group_index_bytes": 67,
+          "metadata_bytes": 2614,
+          "payload_bytes": 696629,
+          "roundtrip_sha256_verified": true,
+          "run": 3
+        }
+      ]
+    },
+    "s3solid_native_262144": {
+      "archive_bytes": 707762,
+      "archive_sha256": "2077b0e5200000cfd22ea1c8878d2452fb4899b4cea6de1bc0ec469ab15b7d94",
+      "decode_median_cpu_seconds": 0.40625,
+      "decode_median_mib_per_second": 8.929548336316802,
+      "decode_median_seconds": 0.4532535999999965,
+      "encode_median_cpu_seconds": 3.578125,
+      "encode_median_mib_per_second": 0.9866489032749035,
+      "encode_median_seconds": 4.102117700000001,
+      "file_index_bytes": 2532,
+      "format": "S3SOLID v1, native S3 LZ Extended, independent groups",
+      "group_count": 17,
+      "group_index_bytes": 235,
+      "individual_random_extraction": {
+        "all_target_sha256_verified": true,
+        "median_seconds": 0.023987399999995773,
+        "note": "extraction decodes only groups referenced by each file; targets include files of different sizes",
+        "supported": true,
+        "target_count": 17,
+        "target_latencies_seconds": [
+          0.11202490000000154,
+          0.0756150000000062,
+          0.03600490000000178,
+          0.02327139999999872,
+          0.020971399999993423,
+          0.021274099999999407,
+          0.02096610000000254,
+          0.02676389999999884,
+          0.020823899999996343,
+          0.022067499999998574,
+          0.021329000000001486,
+          0.023987399999995773,
+          0.028692100000000664,
+          0.024815900000000113,
+          0.023438499999997475,
+          0.027876800000001367,
+          0.027969499999997538
+        ]
+      },
+      "max_group_bytes": 262144,
+      "metadata_bytes": 2835,
+      "metadata_sha256": "a1c93f09b7bd6ab94f45b410691361428a0d1a50f72914b95b17072769dbbfc7",
+      "payload_bytes": 704927,
+      "ratio": 0.1667694795937939,
+      "runs": [
+        {
+          "archive_bytes": 707762,
+          "archive_sha256": "2077b0e5200000cfd22ea1c8878d2452fb4899b4cea6de1bc0ec469ab15b7d94",
+          "decode_cpu_seconds": 0.40625,
+          "decode_wall_seconds": 0.4512590000000003,
+          "encode_cpu_seconds": 3.5625,
+          "encode_wall_seconds": 4.003786199999997,
+          "file_index_bytes": 2532,
+          "group_codec_histogram": {
+            "0": 1,
+            "3": 16
+          },
+          "group_count": 17,
+          "group_index_bytes": 235,
+          "metadata_bytes": 2835,
+          "payload_bytes": 704927,
+          "roundtrip_sha256_verified": true,
+          "run": 1
+        },
+        {
+          "archive_bytes": 707762,
+          "archive_sha256": "2077b0e5200000cfd22ea1c8878d2452fb4899b4cea6de1bc0ec469ab15b7d94",
+          "decode_cpu_seconds": 0.421875,
+          "decode_wall_seconds": 0.506838700000003,
+          "encode_cpu_seconds": 3.578125,
+          "encode_wall_seconds": 4.102117700000001,
+          "file_index_bytes": 2532,
+          "group_codec_histogram": {
+            "0": 1,
+            "3": 16
+          },
+          "group_count": 17,
+          "group_index_bytes": 235,
+          "metadata_bytes": 2835,
+          "payload_bytes": 704927,
+          "roundtrip_sha256_verified": true,
+          "run": 2
+        },
+        {
+          "archive_bytes": 707762,
+          "archive_sha256": "2077b0e5200000cfd22ea1c8878d2452fb4899b4cea6de1bc0ec469ab15b7d94",
+          "decode_cpu_seconds": 0.375,
+          "decode_wall_seconds": 0.4532535999999965,
+          "encode_cpu_seconds": 4.03125,
+          "encode_wall_seconds": 4.3791677000000035,
+          "file_index_bytes": 2532,
+          "group_codec_histogram": {
+            "0": 1,
+            "3": 16
+          },
+          "group_count": 17,
+          "group_index_bytes": 235,
+          "metadata_bytes": 2835,
+          "payload_bytes": 704927,
+          "roundtrip_sha256_verified": true,
+          "run": 3
+        }
+      ]
+    },
+    "s3solid_native_65536": {
+      "archive_bytes": 751224,
+      "archive_sha256": "4af1c249748d377ae33ec771958b06cbef4e278be95009959e0d3771c55a6d36",
+      "decode_median_cpu_seconds": 0.484375,
+      "decode_median_mib_per_second": 8.158852920130126,
+      "decode_median_seconds": 0.4960684999999998,
+      "encode_median_cpu_seconds": 3.359375,
+      "encode_median_mib_per_second": 1.0635352391285242,
+      "encode_median_seconds": 3.805562600000002,
+      "file_index_bytes": 2772,
+      "format": "S3SOLID v1, native S3 LZ Extended, independent groups",
+      "group_count": 65,
+      "group_index_bytes": 849,
+      "individual_random_extraction": {
+        "all_target_sha256_verified": true,
+        "median_seconds": 0.019931700000000774,
+        "note": "extraction decodes only groups referenced by each file; targets include files of different sizes",
+        "supported": true,
+        "target_count": 17,
+        "target_latencies_seconds": [
+          0.10740580000000222,
+          0.050712399999998325,
+          0.026180000000000092,
+          0.024690100000000825,
+          0.020184799999999115,
+          0.019931700000000774,
+          0.018214600000000303,
+          0.017988400000000127,
+          0.01938290000000009,
+          0.01773250000000104,
+          0.02083250000000092,
+          0.023886199999999747,
+          0.017346299999999815,
+          0.018922500000002174,
+          0.01698989999999867,
+          0.019845000000000113,
+          0.02107379999999992
+        ]
+      },
+      "max_group_bytes": 65536,
+      "metadata_bytes": 3689,
+      "metadata_sha256": "5e66068b9123511e6f2831ba5f4fe845fe37ffcbc2e5766768d0a653f6b1a2f6",
+      "payload_bytes": 747535,
+      "ratio": 0.17701040114949407,
+      "runs": [
+        {
+          "archive_bytes": 751224,
+          "archive_sha256": "4af1c249748d377ae33ec771958b06cbef4e278be95009959e0d3771c55a6d36",
+          "decode_cpu_seconds": 0.4375,
+          "decode_wall_seconds": 0.48229299999999853,
+          "encode_cpu_seconds": 3.03125,
+          "encode_wall_seconds": 3.4338811999999983,
+          "file_index_bytes": 2772,
+          "group_codec_histogram": {
+            "0": 4,
+            "3": 61
+          },
+          "group_count": 65,
+          "group_index_bytes": 849,
+          "metadata_bytes": 3689,
+          "payload_bytes": 747535,
+          "roundtrip_sha256_verified": true,
+          "run": 1
+        },
+        {
+          "archive_bytes": 751224,
+          "archive_sha256": "4af1c249748d377ae33ec771958b06cbef4e278be95009959e0d3771c55a6d36",
+          "decode_cpu_seconds": 0.484375,
+          "decode_wall_seconds": 0.5459646000000014,
+          "encode_cpu_seconds": 3.703125,
+          "encode_wall_seconds": 4.2784939999999985,
+          "file_index_bytes": 2772,
+          "group_codec_histogram": {
+            "0": 4,
+            "3": 61
+          },
+          "group_count": 65,
+          "group_index_bytes": 849,
+          "metadata_bytes": 3689,
+          "payload_bytes": 747535,
+          "roundtrip_sha256_verified": true,
+          "run": 2
+        },
+        {
+          "archive_bytes": 751224,
+          "archive_sha256": "4af1c249748d377ae33ec771958b06cbef4e278be95009959e0d3771c55a6d36",
+          "decode_cpu_seconds": 0.484375,
+          "decode_wall_seconds": 0.4960684999999998,
+          "encode_cpu_seconds": 3.359375,
+          "encode_wall_seconds": 3.805562600000002,
+          "file_index_bytes": 2772,
+          "group_codec_histogram": {
+            "0": 4,
+            "3": 61
+          },
+          "group_count": 65,
+          "group_index_bytes": 849,
+          "metadata_bytes": 3689,
+          "payload_bytes": 747535,
+          "roundtrip_sha256_verified": true,
+          "run": 3
+        }
+      ]
+    },
+    "tar_brotli_quality5": {
+      "archive_bytes": 416202,
+      "archive_metadata_bytes_included": true,
+      "archive_sha256": "33e78462569776cee087de66735e0657e65aab2992c587c584ad34ab6a8bd95e",
+      "decode_median_cpu_seconds": 0.03125,
+      "decode_median_mib_per_second": 78.6200037259276,
+      "decode_median_seconds": 0.0514798999999897,
+      "encode_median_cpu_seconds": 0.125,
+      "encode_median_mib_per_second": 28.064830809493415,
+      "encode_median_seconds": 0.14421430000000157,
+      "format": "metadata-bearing deterministic PAX tar compressed as one stream",
+      "individual_random_extraction": {
+        "reason": "the compressed PAX tar stream is decoded and scanned before selecting a member",
+        "supported_without_full_stream_decode": false
+      },
+      "ratio": 0.09806939472011242,
+      "runs": [
+        {
+          "archive_bytes": 416202,
+          "archive_sha256": "33e78462569776cee087de66735e0657e65aab2992c587c584ad34ab6a8bd95e",
+          "decode_cpu_seconds": 0.03125,
+          "decode_outer_wall_seconds": 0.22503060000000374,
+          "decode_peak_rss_bytes": 10039296,
+          "decode_wall_seconds": 0.05646169999999984,
+          "encode_cpu_seconds": 0.125,
+          "encode_outer_wall_seconds": 0.320840699999998,
+          "encode_peak_rss_bytes": 10731520,
+          "encode_wall_seconds": 0.14039569999999912,
+          "roundtrip_tar_sha256_verified": true,
+          "run": 1,
+          "tar_bytes_before_codec": 4280320
+        },
+        {
+          "archive_bytes": 416202,
+          "archive_sha256": "33e78462569776cee087de66735e0657e65aab2992c587c584ad34ab6a8bd95e",
+          "decode_cpu_seconds": 0.046875,
+          "decode_outer_wall_seconds": 0.22221550000000434,
+          "decode_peak_rss_bytes": 10039296,
+          "decode_wall_seconds": 0.04946450000000624,
+          "encode_cpu_seconds": 0.140625,
+          "encode_outer_wall_seconds": 0.3092485000000025,
+          "encode_peak_rss_bytes": 10727424,
+          "encode_wall_seconds": 0.14433080000000587,
+          "roundtrip_tar_sha256_verified": true,
+          "run": 2,
+          "tar_bytes_before_codec": 4280320
+        },
+        {
+          "archive_bytes": 416202,
+          "archive_sha256": "33e78462569776cee087de66735e0657e65aab2992c587c584ad34ab6a8bd95e",
+          "decode_cpu_seconds": 0.03125,
+          "decode_outer_wall_seconds": 0.23921930000000202,
+          "decode_peak_rss_bytes": 10039296,
+          "decode_wall_seconds": 0.0514798999999897,
+          "encode_cpu_seconds": 0.125,
+          "encode_outer_wall_seconds": 0.33023090000000366,
+          "encode_peak_rss_bytes": 10731520,
+          "encode_wall_seconds": 0.14421430000000157,
+          "roundtrip_tar_sha256_verified": true,
+          "run": 3,
+          "tar_bytes_before_codec": 4280320
+        }
+      ],
+      "tar_bytes_before_codec": 4280320,
+      "tar_sha256": "696da3c9ebda27f8c71e9844c142555ec2a7b2a4e00404a9defae1aa10e83add",
+      "tool_version": "brotli 1.1.0"
+    },
+    "tar_lz4_default": {
+      "archive_bytes": 783009,
+      "archive_metadata_bytes_included": true,
+      "archive_sha256": "5d0986a6d8ba5e1b8c1ba1dbb0353c1a30d342e5cad0933c07c959da9b1b2a55",
+      "decode_median_cpu_seconds": 0.03125,
+      "decode_median_mib_per_second": 98.3027406729675,
+      "decode_median_seconds": 0.041172299999999495,
+      "encode_median_cpu_seconds": 0.03125,
+      "encode_median_mib_per_second": 90.89306289672732,
+      "encode_median_seconds": 0.044528700000000754,
+      "format": "metadata-bearing deterministic PAX tar compressed as one stream",
+      "individual_random_extraction": {
+        "reason": "the compressed PAX tar stream is decoded and scanned before selecting a member",
+        "supported_without_full_stream_decode": false
+      },
+      "ratio": 0.18449987912215826,
+      "runs": [
+        {
+          "archive_bytes": 783009,
+          "archive_sha256": "5d0986a6d8ba5e1b8c1ba1dbb0353c1a30d342e5cad0933c07c959da9b1b2a55",
+          "decode_cpu_seconds": 0.03125,
+          "decode_outer_wall_seconds": 0.22118640000000767,
+          "decode_peak_rss_bytes": 10043392,
+          "decode_wall_seconds": 0.04826160000000357,
+          "encode_cpu_seconds": 0.015625,
+          "encode_outer_wall_seconds": 0.22667979999999943,
+          "encode_peak_rss_bytes": 10039296,
+          "encode_wall_seconds": 0.04504359999999963,
+          "roundtrip_tar_sha256_verified": true,
+          "run": 1,
+          "tar_bytes_before_codec": 4280320
+        },
+        {
+          "archive_bytes": 783009,
+          "archive_sha256": "5d0986a6d8ba5e1b8c1ba1dbb0353c1a30d342e5cad0933c07c959da9b1b2a55",
+          "decode_cpu_seconds": 0.03125,
+          "decode_outer_wall_seconds": 0.20779910000000257,
+          "decode_peak_rss_bytes": 10043392,
+          "decode_wall_seconds": 0.041172299999999495,
+          "encode_cpu_seconds": 0.03125,
+          "encode_outer_wall_seconds": 0.23178000000000054,
+          "encode_peak_rss_bytes": 10039296,
+          "encode_wall_seconds": 0.044528700000000754,
+          "roundtrip_tar_sha256_verified": true,
+          "run": 2,
+          "tar_bytes_before_codec": 4280320
+        },
+        {
+          "archive_bytes": 783009,
+          "archive_sha256": "5d0986a6d8ba5e1b8c1ba1dbb0353c1a30d342e5cad0933c07c959da9b1b2a55",
+          "decode_cpu_seconds": 0.03125,
+          "decode_outer_wall_seconds": 0.1858135999999888,
+          "decode_peak_rss_bytes": 10039296,
+          "decode_wall_seconds": 0.03400470000001121,
+          "encode_cpu_seconds": 0.03125,
+          "encode_outer_wall_seconds": 0.21481489999999326,
+          "encode_peak_rss_bytes": 10039296,
+          "encode_wall_seconds": 0.03996820000000412,
+          "roundtrip_tar_sha256_verified": true,
+          "run": 3,
+          "tar_bytes_before_codec": 4280320
+        }
+      ],
+      "tar_bytes_before_codec": 4280320,
+      "tar_sha256": "696da3c9ebda27f8c71e9844c142555ec2a7b2a4e00404a9defae1aa10e83add",
+      "tool_version": "*** LZ4 command line interface 64-bits v1.9.4, by Yann Collet ***"
+    },
+    "tar_zstd_level3": {
+      "archive_bytes": 533143,
+      "archive_metadata_bytes_included": true,
+      "archive_sha256": "10234d95623e832957b5b90e2ddc10f9e94b6f4cb62f976a67c6c70a97332faf",
+      "decode_median_cpu_seconds": 0.03125,
+      "decode_median_mib_per_second": 109.55868827359413,
+      "decode_median_seconds": 0.03694229999999976,
+      "encode_median_cpu_seconds": 0.0625,
+      "encode_median_mib_per_second": 67.2527289221453,
+      "encode_median_seconds": 0.06018120000000238,
+      "format": "metadata-bearing deterministic PAX tar compressed as one stream",
+      "individual_random_extraction": {
+        "reason": "the compressed PAX tar stream is decoded and scanned before selecting a member",
+        "supported_without_full_stream_decode": false
+      },
+      "ratio": 0.12562412316438867,
+      "runs": [
+        {
+          "archive_bytes": 533143,
+          "archive_sha256": "10234d95623e832957b5b90e2ddc10f9e94b6f4cb62f976a67c6c70a97332faf",
+          "decode_cpu_seconds": 0.03125,
+          "decode_outer_wall_seconds": 0.2530666000000039,
+          "decode_peak_rss_bytes": 10039296,
+          "decode_wall_seconds": 0.04491179999999417,
+          "encode_cpu_seconds": 0.078125,
+          "encode_outer_wall_seconds": 0.28148370000000256,
+          "encode_peak_rss_bytes": 10039296,
+          "encode_wall_seconds": 0.07320980000000077,
+          "roundtrip_tar_sha256_verified": true,
+          "run": 1,
+          "tar_bytes_before_codec": 4280320
+        },
+        {
+          "archive_bytes": 533143,
+          "archive_sha256": "10234d95623e832957b5b90e2ddc10f9e94b6f4cb62f976a67c6c70a97332faf",
+          "decode_cpu_seconds": 0.03125,
+          "decode_outer_wall_seconds": 0.21035850000000522,
+          "decode_peak_rss_bytes": 10039296,
+          "decode_wall_seconds": 0.03408430000000351,
+          "encode_cpu_seconds": 0.046875,
+          "encode_outer_wall_seconds": 0.25535969999999963,
+          "encode_peak_rss_bytes": 10039296,
+          "encode_wall_seconds": 0.05874229999999869,
+          "roundtrip_tar_sha256_verified": true,
+          "run": 2,
+          "tar_bytes_before_codec": 4280320
+        },
+        {
+          "archive_bytes": 533143,
+          "archive_sha256": "10234d95623e832957b5b90e2ddc10f9e94b6f4cb62f976a67c6c70a97332faf",
+          "decode_cpu_seconds": 0.03125,
+          "decode_outer_wall_seconds": 0.22081469999999825,
+          "decode_peak_rss_bytes": 10039296,
+          "decode_wall_seconds": 0.03694229999999976,
+          "encode_cpu_seconds": 0.0625,
+          "encode_outer_wall_seconds": 0.22997099999999904,
+          "encode_peak_rss_bytes": 10039296,
+          "encode_wall_seconds": 0.06018120000000238,
+          "roundtrip_tar_sha256_verified": true,
+          "run": 3,
+          "tar_bytes_before_codec": 4280320
+        }
+      ],
+      "tar_bytes_before_codec": 4280320,
+      "tar_sha256": "696da3c9ebda27f8c71e9844c142555ec2a7b2a4e00404a9defae1aa10e83add",
+      "tool_version": "*** Zstandard CLI (64-bit) v1.5.5, by Yann Collet ***"
+    },
+    "zip_deflate6_direct": {
+      "archive_bytes": 544986,
+      "archive_sha256": "f14cc1ec0321062946d91c4ca54cce706520b02646853a40a3096d0ebf3633ff",
+      "decode_median_cpu_seconds": 0.109375,
+      "decode_median_mib_per_second": 37.80594932002452,
+      "decode_median_seconds": 0.10705589999999887,
+      "encode_median_cpu_seconds": 0.09375,
+      "encode_median_mib_per_second": 34.2500872028924,
+      "encode_median_seconds": 0.11817050000000506,
+      "format": "direct ZIP tree archive, DEFLATE level 6, fixed timestamps and Unix modes",
+      "individual_random_extraction": {
+        "all_target_sha256_verified": true,
+        "median_seconds": 8.36000000035142e-05,
+        "supported": true,
+        "target_count": 17,
+        "target_latencies_seconds": [
+          0.004345000000000709,
+          0.0022739999999998872,
+          0.0010886999999968339,
+          0.00017390000000006012,
+          6.369999999833453e-05,
+          8.900000000267028e-05,
+          8.650000000187674e-05,
+          8.139999999912106e-05,
+          8.37000000046828e-05,
+          0.00010890000000074451,
+          5.660000000062837e-05,
+          7.569999999645916e-05,
+          7.399999999790907e-05,
+          8.36000000035142e-05,
+          7.339999999800284e-05,
+          7.500000000248974e-05,
+          5.660000000062837e-05
+        ]
+      },
+      "ratio": 0.12841468121473512,
+      "runs": [
+        {
+          "archive_bytes": 544986,
+          "archive_sha256": "f14cc1ec0321062946d91c4ca54cce706520b02646853a40a3096d0ebf3633ff",
+          "decode_cpu_seconds": 0.109375,
+          "decode_wall_seconds": 0.10705589999999887,
+          "encode_cpu_seconds": 0.09375,
+          "encode_wall_seconds": 0.11228250000000628,
+          "metadata_bytes_not_exposed_by_library": null,
+          "roundtrip_sha256_verified": true,
+          "run": 1
+        },
+        {
+          "archive_bytes": 544986,
+          "archive_sha256": "f14cc1ec0321062946d91c4ca54cce706520b02646853a40a3096d0ebf3633ff",
+          "decode_cpu_seconds": 0.109375,
+          "decode_wall_seconds": 0.1312540999999996,
+          "encode_cpu_seconds": 0.09375,
+          "encode_wall_seconds": 0.11817050000000506,
+          "metadata_bytes_not_exposed_by_library": null,
+          "roundtrip_sha256_verified": true,
+          "run": 2
+        },
+        {
+          "archive_bytes": 544986,
+          "archive_sha256": "f14cc1ec0321062946d91c4ca54cce706520b02646853a40a3096d0ebf3633ff",
+          "decode_cpu_seconds": 0.09375,
+          "decode_wall_seconds": 0.10622910000000019,
+          "encode_cpu_seconds": 0.125,
+          "encode_wall_seconds": 0.13180069999999944,
+          "metadata_bytes_not_exposed_by_library": null,
+          "roundtrip_sha256_verified": true,
+          "run": 3
+        }
+      ]
+    }
+  },
+  "runs": 3,
+  "schema_version": "1.0.0"
+}

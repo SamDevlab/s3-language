@@ -1,0 +1,40 @@
+export fn conway_gpu(grid_in: &[i64], grid_out: &mut [i64], w: i64, h: i64, gid_x: i64, gid_y: i64) -> i64:
+    mut one: i64 = 1
+    mut zero: i64 = 0
+    mut idx: i64 = 0
+    mut nbrs: i64 = 0
+    mut alive: i64 = 0
+    mut next_state: i64 = 0
+    match (gid_x > zero):
+        -1:
+            match (gid_x < w - one):
+                -1:
+                    match (gid_y > zero):
+                        -1:
+                            match (gid_y < h - one):
+                                -1:
+                                    idx = gid_y * w + gid_x
+                                    alive = grid_in[idx]
+                                    nbrs = grid_in[idx - w - one] + grid_in[idx - w] + grid_in[idx - w + one] + grid_in[idx - one] + grid_in[idx + one] + grid_in[idx + w - one] + grid_in[idx + w] + grid_in[idx + w + one]
+                                    match (nbrs == 3):
+                                        -1:
+                                            next_state = 1
+                                        else:
+                                            match (nbrs == 2):
+                                                -1:
+                                                    next_state = alive
+                                                else:
+                                                    next_state = 0
+                                    grid_out[idx] = next_state
+                                else:
+                                    return 0
+                        else:
+                            return 0
+                else:
+                    return 0
+        else:
+            return 0
+    return 0
+
+fn main() -> i64:
+    return 0

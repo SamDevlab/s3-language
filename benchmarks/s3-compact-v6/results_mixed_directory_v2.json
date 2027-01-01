@@ -1,0 +1,52 @@
+{
+  "benchmark_scope": "S3SOLID v1 versus v2; same input and block codec; full CRC/SHA verification",
+  "effective_codec": "auto",
+  "external_archiver_comparison": false,
+  "group_bytes": 1048576,
+  "index_codec": "auto",
+  "input_bytes": 4243954,
+  "input_files": 38,
+  "input_manifest_sha256": "92b2a6459ecc05636c693d358516d353c297080c9e97b0235912d081ebb53689",
+  "input_path": "/tmp/s3c-v6-mixed-fixture",
+  "peak_memory_measured": false,
+  "profile": "balanced",
+  "rendered": "S3SOLID layout benchmark\ninput: 38 files, 4243954 bytes, manifest sha256=92b2a6459ecc05636c693d358516d353c297080c9e97b0235912d081ebb53689\ncodec: auto (requested auto); runs: 3; group: 1048576 bytes\nformat  archive(B)  metadata(B)  metadata(%)  pack(s)  verify(s)  pack(MiB/s)  verify(MiB/s)\nv1          699243         2614        0.37    2.828      0.211         1.43          19.15\nv2          698411         1782        0.26    2.496      0.208         1.62          19.49\nscope: both archives were fully verified; external archivers and peak memory were not measured",
+  "requested_codec": "auto",
+  "results": [
+    {
+      "archive_bytes_each_run": [
+        699243,
+        699243,
+        699243
+      ],
+      "archive_bytes_median": 699243,
+      "format_version": 1,
+      "metadata_bytes_median": 2614,
+      "metadata_percent": 0.37383284494803665,
+      "pack_mib_per_second": 1.4309719599034287,
+      "pack_seconds_median": 2.8283921999999997,
+      "payload_bytes_median": 696629,
+      "runs": 3,
+      "verify_mib_per_second": 19.15133799264571,
+      "verify_seconds_median": 0.21133509999999944
+    },
+    {
+      "archive_bytes_each_run": [
+        698411,
+        698411,
+        698411
+      ],
+      "archive_bytes_median": 698411,
+      "format_version": 2,
+      "metadata_bytes_median": 1782,
+      "metadata_percent": 0.255150620479918,
+      "pack_mib_per_second": 1.6216209004613071,
+      "pack_seconds_median": 2.4958668999999993,
+      "payload_bytes_median": 696629,
+      "runs": 3,
+      "verify_mib_per_second": 19.490178366711167,
+      "verify_seconds_median": 0.2076609999999981
+    }
+  ],
+  "schema_version": "1.0.0"
+}

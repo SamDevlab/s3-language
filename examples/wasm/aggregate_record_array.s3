@@ -1,0 +1,36 @@
+record Metadata:
+    alive: trit
+    timer: tryte
+
+record Enemy:
+    kind: tryte
+    state: tryte
+    metadata: Metadata
+
+fn advance(enemy: Enemy, amount: tryte) -> Enemy:
+    return Enemy(
+        kind=enemy.kind,
+        state=enemy.state + amount,
+        metadata=Metadata(
+            alive=enemy.metadata.alive,
+            timer=enemy.metadata.timer - 1
+        )
+    )
+
+fn update_batch(input: Enemy[2], selected: tryte) -> Enemy[2]:
+    mut output: Enemy[2] = input
+    output[selected] = advance(output[selected], 3)
+    output[selected].metadata.timer = output[selected].metadata.timer + 2
+    output = input
+    output[selected].metadata.timer = output[selected].metadata.timer + 1
+    return output
+
+fn main() -> tryte:
+    mut original: Enemy[2] = [
+        Enemy(kind=1, state=2, metadata=Metadata(alive=1, timer=3)),
+        Enemy(kind=2, state=4, metadata=Metadata(alive=1, timer=5))
+    ]
+    mut output: Enemy[2] = update_batch(original, 1)
+    original[0].state = 99
+    output[0] = advance(output[0], 3)
+    return original[0].state + original[1].state + output[0].state + output[1].state

@@ -1,0 +1,25 @@
+{
+  "schema_version": "1.0.0",
+  "host": "Linux-4.4.0-26100-Microsoft-x86_64-with-glibc2.39",
+  "machine": "x86_64",
+  "runner": "Linux x86-64 isolated toolchain probe",
+  "claim_scope": "native build plus S3 codec round-trip smoke only; not a performance comparison",
+  "results": {
+    "RLE": {
+      "status": "complete",
+      "compiler": "/usr/bin/cc",
+      "returncode": 0,
+      "stdout": "program returned: 0\n",
+      "stderr": "",
+      "codec_roundtrip_verified": true
+    },
+    "LZ77": {
+      "status": "complete",
+      "compiler": "/usr/bin/cc",
+      "returncode": 0,
+      "stdout": "program returned: 0\n",
+      "stderr": "",
+      "codec_roundtrip_verified": true
+    }
+  }
+}

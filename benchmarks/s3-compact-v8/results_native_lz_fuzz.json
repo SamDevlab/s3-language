@@ -1,0 +1,26 @@
+{
+  "campaign": "S3_COMPACT_V8",
+  "cases": 4096,
+  "cpu_seconds": 0.046875,
+  "elapsed_seconds": 0.04413809999999996,
+  "experiment": "bounded_deterministic_native_lz_malformed_packet_fuzz",
+  "host": {
+    "machine": "x86_64",
+    "python": "3.12.3 (main, Aug 31 2026, 10:18:26) [GCC 13.3.0]",
+    "release": "4.4.0-26100-Microsoft",
+    "system": "Linux"
+  },
+  "instruction_budget": 50000000000,
+  "maximum_expected_output_bytes": 128,
+  "maximum_payload_bytes": 128,
+  "memory_limit_bytes": 1073741824,
+  "outcomes": {
+    "REJECTED_CODEC_ERROR": 4096
+  },
+  "peak_rss_bytes": 28594176,
+  "scope": "actual S3 native LZ decoder through the C bridge; one loaded artifact and its 50-billion budget are shared by all calls",
+  "seed": 1446532664,
+  "status": "PASS",
+  "total_payload_bytes": 262532,
+  "unexpected": []
+}

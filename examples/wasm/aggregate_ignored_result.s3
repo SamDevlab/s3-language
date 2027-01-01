@@ -1,0 +1,10 @@
+fn produce(values: tryte[2]) -> tryte[2]:
+    mut result: tryte[2] = [0, 0]
+    result[0] = values[0] + 1
+    result[1] = values[1] + 1
+    return result
+
+fn main() -> tryte:
+    values: tryte[2] = [2, 3]
+    discard produce(values)
+    return values[0] + values[1]

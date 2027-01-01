@@ -1,0 +1,49 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "s3-bootstrap"
+version = "1.2.0"
+description = "Reference bootstrap toolchain for the S3 balanced-ternary language"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+authors = [{ name = "S3 contributors" }]
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "pytest-xdist>=3.5"]
+crypto = ["cryptography>=43"]
+formal = ["z3-solver>=4.13,<5"]
+devplatform = ["cryptography>=43"]
+
+[project.urls]
+Homepage = "https://github.com/SamDevlab/s3-language"
+Repository = "https://github.com/SamDevlab/s3-language"
+Issues = "https://github.com/SamDevlab/s3-language/issues"
+
+[project.scripts]
+s3 = "bootstrap.s3.cli:main"
+s3c = "s3_compact.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["bootstrap*", "s3_compact*", "stdlib*"]
+
+[tool.setuptools.package-data]
+"bootstrap.s3" = ["*.c", "*.h", "*.inc"]
+s3_compact = ["*.s3", "*.c", "*.h"]
+"stdlib.s3.v1" = ["*.s3"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+markers = [
+    "s3_fast: deterministic first-response correctness capability",
+    "s3_contract: explicit compiler, IR, optimizer, ABI, frame, renderer, or backend contract",
+    "s3_differential: semantic comparison across execution or compilation modes",
+    "s3_native: requires native compilation, assembly, linking, or native execution",
+    "s3_slow: deliberately expensive or stress-oriented correctness test",
+    "s3_benchmark: s3bench infrastructure and schema correctness test",
+]

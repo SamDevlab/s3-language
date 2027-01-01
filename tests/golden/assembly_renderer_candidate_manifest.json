@@ -1,0 +1,129 @@
+{
+  "blockers": [],
+  "candidate_api": {
+    "entrypoint": "main",
+    "status_function": "renderer_candidate_status",
+    "status_return": {
+      "ready": 1,
+      "stub": -1
+    }
+  },
+  "candidate_capabilities": {
+    "directive_count_function": "renderer_supported_directive_count",
+    "expected_directive_count": 6,
+    "expected_opcode_count": 7,
+    "opcode_count_function": "renderer_supported_opcode_count"
+  },
+  "candidate_execution": {
+    "entrypoint": "main",
+    "expected_status": 1,
+    "meaning": "implemented",
+    "mode": "hosted"
+  },
+  "candidate_manifest_version": "1.0.0",
+  "candidate_smoke": {
+    "expected_return": 1,
+    "function": "renderer_candidate_capability_smoke",
+    "kind": "hosted_assertion"
+  },
+  "candidate_symbol_ids": {
+    "directives": {
+      ".end": {
+        "function": "renderer_directive_end_id",
+        "id": 0
+      },
+      ".function": {
+        "function": "renderer_directive_function_id",
+        "id": 1
+      },
+      ".label": {
+        "function": "renderer_directive_label_id",
+        "id": 2
+      },
+      ".param": {
+        "function": "renderer_directive_param_id",
+        "id": 3
+      },
+      ".register": {
+        "function": "renderer_directive_register_id",
+        "id": 4
+      },
+      ".s3asm": {
+        "function": "renderer_directive_s3asm_id",
+        "id": 5
+      }
+    },
+    "opcodes": {
+      "TADD": {
+        "function": "renderer_opcode_tadd_id",
+        "id": 0
+      },
+      "TBR3": {
+        "function": "renderer_opcode_tbr3_id",
+        "id": 1
+      },
+      "TCALL": {
+        "function": "renderer_opcode_tcall_id",
+        "id": 2
+      },
+      "TCMP": {
+        "function": "renderer_opcode_tcmp_id",
+        "id": 3
+      },
+      "TCONST": {
+        "function": "renderer_opcode_tconst_id",
+        "id": 4
+      },
+      "TMOV": {
+        "function": "renderer_opcode_tmov_id",
+        "id": 5
+      },
+      "TRET": {
+        "function": "renderer_opcode_tret_id",
+        "id": 6
+      }
+    }
+  },
+  "candidate_symbol_predicates": {
+    "directive_function": "renderer_supports_directive_id",
+    "opcode_function": "renderer_supports_opcode_id",
+    "supported_return": 1,
+    "unsupported_return": -1
+  },
+  "candidate_symbol_ranges": {
+    "directives": {
+      "first_function": "renderer_first_directive_id",
+      "first_id": 0,
+      "last_function": "renderer_last_directive_id",
+      "last_id": 5
+    },
+    "opcodes": {
+      "first_function": "renderer_first_opcode_id",
+      "first_id": 0,
+      "last_function": "renderer_last_opcode_id",
+      "last_id": 6
+    }
+  },
+  "comparison": {
+    "reason": "S3 renderer is implemented for the bounded candidate subset",
+    "status": "passed"
+  },
+  "component": "assembly_renderer_subset",
+  "program_inventory": {
+    "covered_by_s3_program_check": true,
+    "hosted_expected_return": 1,
+    "path": "examples/self_hosting/assembly_renderer_generic_text.s3"
+  },
+  "python_reference": {
+    "data_contract": "tests/golden/assembly_program_data_contract.json",
+    "status": "available",
+    "subset_manifest": "tests/golden/assembly_renderer_subset_manifest.json"
+  },
+  "s3_candidate": {
+    "api_status": "ready",
+    "expected": "compiles",
+    "implements_renderer": true,
+    "path": "examples/self_hosting/assembly_renderer_generic_text.s3",
+    "status": "ready"
+  }
+}

@@ -1,0 +1,543 @@
+module s3_compact_native_shared_dictionary
+
+fn hash_bucket(input: &[tryte], position: i64) -> i64:
+    mut first: i64 = to_i64(input[position])
+    mut second: i64 = 0
+    mut third: i64 = 0
+    match position + to_i64(1) < len(input):
+        -1:
+            second = to_i64(input[position + to_i64(1)])
+        0:
+            second = 0
+        1:
+            second = 0
+    match position + to_i64(2) < len(input):
+        -1:
+            third = to_i64(input[position + to_i64(2)])
+        0:
+            third = 0
+        1:
+            third = 0
+    mut hash_value: i64 = first * 257 + second * 17 + third
+    mut hash_space: i64 = 65536
+    return hash_value - (hash_value / hash_space) * hash_space
+
+fn insert_position(input: &[tryte], scratch: &mut [i64], position: i64) -> tryte:
+    mut hash_space: i64 = 65536
+    mut bucket: i64 = hash_bucket(input, position)
+    scratch[hash_space + position] = scratch[bucket]
+    scratch[bucket] = position + to_i64(1)
+    return 0
+
+fn find_match(input: &[tryte], scratch: &mut [i64], index: i64) -> i64:
+    mut input_length: i64 = len(input)
+    mut hash_space: i64 = 65536
+    mut window_index: i64 = hash_space + input_length
+    mut window_size: i64 = scratch[window_index]
+    mut chain_limit: i64 = scratch[window_index + to_i64(1)]
+    match index + to_i64(2) < input_length:
+        -1:
+            mut bucket: i64 = hash_bucket(input, index)
+            mut candidate_plus_one: i64 = scratch[bucket]
+            mut best_length: i64 = 0
+            mut best_distance: i64 = 0
+            mut chain_depth: i64 = 0
+            mut searching: trit = -1
+            while searching:
+                match candidate_plus_one > to_i64(0):
+                    -1:
+                        match chain_depth < chain_limit:
+                            -1:
+                                mut candidate: i64 = candidate_plus_one - to_i64(1)
+                                mut distance: i64 = index - candidate
+                                match distance > window_size:
+                                    -1:
+                                        searching = 0
+                                    0:
+                                        mut match_length: i64 = 0
+                                        mut comparing: trit = -1
+                                        while comparing:
+                                            match match_length < to_i64(130):
+                                                -1:
+                                                    match index + match_length < input_length:
+                                                        -1:
+                                                            match input[candidate + match_length] == input[index + match_length]:
+                                                                -1:
+                                                                    match_length = match_length + to_i64(1)
+                                                                0:
+                                                                    comparing = 0
+                                                                1:
+                                                                    comparing = 0
+                                                        0:
+                                                            comparing = 0
+                                                        1:
+                                                            comparing = 0
+                                                0:
+                                                    comparing = 0
+                                                1:
+                                                    comparing = 0
+                                        match match_length >= to_i64(3):
+                                            -1:
+                                                match match_length > best_length:
+                                                    -1:
+                                                        best_length = match_length
+                                                        best_distance = distance
+                                                    0:
+                                                        best_length = best_length
+                                                    1:
+                                                        best_length = best_length
+                                            0:
+                                                best_length = best_length
+                                            1:
+                                                best_length = best_length
+                                        match best_length >= to_i64(130):
+                                            -1:
+                                                searching = 0
+                                            0:
+                                                candidate_plus_one = scratch[hash_space + candidate]
+                                                chain_depth = chain_depth + to_i64(1)
+                                            1:
+                                                candidate_plus_one = scratch[hash_space + candidate]
+                                                chain_depth = chain_depth + to_i64(1)
+                                    1:
+                                        candidate_plus_one = scratch[hash_space + candidate]
+                                        chain_depth = chain_depth + to_i64(1)
+                            0:
+                                searching = 0
+                            1:
+                                searching = 0
+                    0:
+                        searching = 0
+                    1:
+                        searching = 0
+            return best_length * hash_space + best_distance
+        0:
+            return 0
+        1:
+            return 0
+
+fn validate_bytes(input: &[tryte]) -> trit:
+    mut index: i64 = 0
+    while index < len(input):
+        mut value: i64 = to_i64(input[index])
+        match value < to_i64(0):
+            -1:
+                return 0
+            0:
+                match value > to_i64(255):
+                    -1:
+                        return 0
+                    0:
+                        index = index + to_i64(1)
+                    1:
+                        return 0
+            1:
+                return 0
+    return -1
+
+fn valid_encoder_arguments(input: &[tryte], output: &mut [tryte], scratch: &mut [i64]) -> trit:
+    mut input_length: i64 = len(input)
+    mut hash_space: i64 = 65536
+    mut max_length: i64 = 1048576
+    mut required_scratch: i64 = hash_space + input_length + 3
+    match len(scratch) < required_scratch:
+        -1:
+            return 0
+        0:
+            mut history_length: i64 = scratch[0]
+            mut window_size: i64 = scratch[1]
+            mut chain_limit: i64 = scratch[2]
+            mut max_history: i64 = 65535
+            mut raw_length: i64 = input_length - history_length
+            mut required_output: i64 = raw_length * 2 + 3
+            match input_length > max_length:
+                -1:
+                    return 0
+                0:
+                    match history_length < to_i64(0):
+                        -1:
+                            return 0
+                        0:
+                            match history_length > input_length:
+                                -1:
+                                    return 0
+                                0:
+                                    match history_length > max_history:
+                                        -1:
+                                            return 0
+                                        0:
+                                            match window_size < to_i64(1):
+                                                -1:
+                                                    return 0
+                                                0:
+                                                    match window_size > max_history:
+                                                        -1:
+                                                            return 0
+                                                        0:
+                                                            match chain_limit < to_i64(1):
+                                                                -1:
+                                                                    return 0
+                                                                0:
+                                                                    match chain_limit > to_i64(128):
+                                                                        -1:
+                                                                            return 0
+                                                                        0:
+                                                                            match len(output) < required_output:
+                                                                                -1:
+                                                                                    return 0
+                                                                                0:
+                                                                                    match validate_bytes(input):
+                                                                                        -1:
+                                                                                            return -1
+                                                                                        0:
+                                                                                            return 0
+                                                                                        1:
+                                                                                            return 0
+                                                                                1:
+                                                                                    return 0
+                                                                        1:
+                                                                            return 0
+                                                                1:
+                                                                    return 0
+                                                        1:
+                                                            return 0
+                                                1:
+                                                    return 0
+                                        1:
+                                            return 0
+                                1:
+                                    return 0
+                        1:
+                            return 0
+                1:
+                    return 0
+        1:
+            return 0
+
+export fn s3_shared_dictionary_encode(input: &[tryte], output: &mut [tryte], scratch: &mut [i64]) -> i64:
+    mut input_length: i64 = len(input)
+    mut hash_space: i64 = 65536
+    mut history_length: i64 = scratch[0]
+    mut window_size: i64 = scratch[1]
+    mut chain_limit: i64 = scratch[2]
+    match valid_encoder_arguments(input, output, scratch):
+        -1:
+            mut clear_index: i64 = 0
+            while clear_index < hash_space:
+                scratch[clear_index] = 0
+                clear_index = clear_index + to_i64(1)
+            mut window_index: i64 = hash_space + input_length
+            scratch[window_index] = window_size
+            scratch[window_index + to_i64(1)] = chain_limit
+            mut seed_index: i64 = 0
+            while seed_index < history_length:
+                discard insert_position(input, scratch, seed_index)
+                seed_index = seed_index + to_i64(1)
+            mut raw_length: i64 = input_length - history_length
+            match raw_length > to_i64(0):
+                -1:
+                    mut write_index: i64 = 1
+                    mut index: i64 = history_length
+                    mut literal_start: i64 = index
+                    output[0] = 1
+                    while index < input_length:
+                        mut match_result: i64 = find_match(input, scratch, index)
+                        mut best_length: i64 = match_result / hash_space
+                        mut best_distance: i64 = match_result - best_length * hash_space
+                        match best_length >= to_i64(3):
+                            -1:
+                                mut literal_cursor: i64 = literal_start
+                                while literal_cursor < index:
+                                    mut literal_length: i64 = index - literal_cursor
+                                    match literal_length > to_i64(128):
+                                        -1:
+                                            literal_length = 128
+                                        0:
+                                            literal_length = literal_length
+                                        1:
+                                            literal_length = 128
+                                    output[write_index] = to_tryte(literal_length - to_i64(1))
+                                    write_index = write_index + to_i64(1)
+                                    mut literal_index: i64 = 0
+                                    while literal_index < literal_length:
+                                        output[write_index] = input[literal_cursor + literal_index]
+                                        write_index = write_index + to_i64(1)
+                                        literal_index = literal_index + to_i64(1)
+                                    literal_cursor = literal_cursor + literal_length
+                                output[write_index] = to_tryte(to_i64(125) + best_length)
+                                output[write_index + to_i64(1)] = to_tryte(best_distance - (best_distance / to_i64(256)) * to_i64(256))
+                                output[write_index + to_i64(2)] = to_tryte(best_distance / to_i64(256))
+                                write_index = write_index + to_i64(3)
+                                mut insert_offset: i64 = 0
+                                while insert_offset < best_length:
+                                    discard insert_position(input, scratch, index + insert_offset)
+                                    insert_offset = insert_offset + to_i64(1)
+                                index = index + best_length
+                                literal_start = index
+                            0:
+                                discard insert_position(input, scratch, index)
+                                index = index + to_i64(1)
+                            1:
+                                discard insert_position(input, scratch, index)
+                                index = index + to_i64(1)
+                    mut literal_cursor: i64 = literal_start
+                    while literal_cursor < input_length:
+                        mut literal_length: i64 = input_length - literal_cursor
+                        match literal_length > to_i64(128):
+                            -1:
+                                literal_length = 128
+                            0:
+                                literal_length = literal_length
+                            1:
+                                literal_length = 128
+                        output[write_index] = to_tryte(literal_length - to_i64(1))
+                        write_index = write_index + to_i64(1)
+                        mut literal_index: i64 = 0
+                        while literal_index < literal_length:
+                            output[write_index] = input[literal_cursor + literal_index]
+                            write_index = write_index + to_i64(1)
+                            literal_index = literal_index + to_i64(1)
+                        literal_cursor = literal_cursor + literal_length
+                    match write_index - to_i64(1) < raw_length:
+                        -1:
+                            return write_index
+                        0:
+                            output[0] = 0
+                            mut raw_index: i64 = 0
+                            while raw_index < raw_length:
+                                output[raw_index + to_i64(1)] = input[history_length + raw_index]
+                                raw_index = raw_index + to_i64(1)
+                            return raw_length + to_i64(1)
+                        1:
+                            output[0] = 0
+                            mut raw_index: i64 = 0
+                            while raw_index < raw_length:
+                                output[raw_index + to_i64(1)] = input[history_length + raw_index]
+                                raw_index = raw_index + to_i64(1)
+                            return raw_length + to_i64(1)
+                0:
+                    output[0] = 0
+                    return to_i64(1)
+                1:
+                    output[0] = 0
+                    return to_i64(1)
+        0:
+            return to_i64(-1)
+        1:
+            return to_i64(-1)
+
+fn valid_decoder_arguments(input: &[tryte], output: &mut [tryte], scratch: &mut [i64]) -> trit:
+    match len(scratch) < to_i64(4):
+        -1:
+            return 0
+        0:
+            mut history_length: i64 = scratch[0]
+            mut mode: i64 = scratch[1]
+            mut expected_length: i64 = scratch[2]
+            mut window_size: i64 = scratch[3]
+            mut max_block_length: i64 = 1048576
+            mut max_history_length: i64 = 65535
+            match history_length < to_i64(0):
+                -1:
+                    return 0
+                0:
+                    match history_length > max_history_length:
+                        -1:
+                            return 0
+                        0:
+                            match expected_length < to_i64(0):
+                                -1:
+                                    return 0
+                                0:
+                                    match expected_length > max_block_length:
+                                        -1:
+                                            return 0
+                                        0:
+                                            match history_length > len(input):
+                                                -1:
+                                                    return 0
+                                                0:
+                                                    match len(output) < expected_length:
+                                                        -1:
+                                                            return 0
+                                                        0:
+                                                            match window_size < to_i64(1):
+                                                                -1:
+                                                                    return 0
+                                                                0:
+                                                                    match window_size > max_history_length:
+                                                                        -1:
+                                                                            return 0
+                                                                        0:
+                                                                            match mode < to_i64(0):
+                                                                                -1:
+                                                                                    return 0
+                                                                                0:
+                                                                                    match mode > to_i64(1):
+                                                                                        -1:
+                                                                                            return 0
+                                                                                        0:
+                                                                                            return -1
+                                                                                        1:
+                                                                                            return 0
+                                                                                1:
+                                                                                    return 0
+                                                                        1:
+                                                                            return 0
+                                                                1:
+                                                                    return 0
+                                                        1:
+                                                            return 0
+                                                1:
+                                                    return 0
+                                        1:
+                                            return 0
+                                1:
+                                    return 0
+                        1:
+                            return 0
+                1:
+                    return 0
+        1:
+            return 0
+
+export fn s3_shared_dictionary_decode(input: &[tryte], output: &mut [tryte], scratch: &mut [i64]) -> i64:
+    mut history_length: i64 = scratch[0]
+    mut mode: i64 = scratch[1]
+    mut expected_length: i64 = scratch[2]
+    mut window_size: i64 = scratch[3]
+    mut input_length: i64 = len(input)
+    mut payload_length: i64 = input_length - history_length
+    match valid_decoder_arguments(input, output, scratch):
+        -1:
+            match mode <=> 0:
+                -1:
+                    return to_i64(-1)
+                0:
+                    match payload_length <=> expected_length:
+                        -1:
+                            return to_i64(-1)
+                        0:
+                            mut raw_index: i64 = 0
+                            while raw_index < expected_length:
+                                output[raw_index] = input[history_length + raw_index]
+                                raw_index = raw_index + to_i64(1)
+                            return expected_length
+                        1:
+                            return to_i64(-1)
+                1:
+                    match mode <=> 1:
+                        -1:
+                            return to_i64(-1)
+                        0:
+                            match payload_length < expected_length:
+                                -1:
+                                    mut cursor: i64 = history_length
+                                    mut produced: i64 = 0
+                                    mut reading: trit = -1
+                                    while reading:
+                                        match cursor < input_length:
+                                            -1:
+                                                mut control: i64 = to_i64(input[cursor])
+                                                cursor = cursor + to_i64(1)
+                                                match control < to_i64(128):
+                                                    -1:
+                                                        mut literal_length: i64 = control + to_i64(1)
+                                                        match cursor + literal_length > input_length:
+                                                            -1:
+                                                                return to_i64(-1)
+                                                            0:
+                                                                match produced + literal_length > expected_length:
+                                                                    -1:
+                                                                        return to_i64(-1)
+                                                                    0:
+                                                                        mut literal_index: i64 = 0
+                                                                        while literal_index < literal_length:
+                                                                            output[produced + literal_index] = input[cursor + literal_index]
+                                                                            literal_index = literal_index + to_i64(1)
+                                                                        cursor = cursor + literal_length
+                                                                        produced = produced + literal_length
+                                                                    1:
+                                                                        return to_i64(-1)
+                                                            1:
+                                                                return to_i64(-1)
+                                                    0:
+                                                        match cursor + to_i64(2) > input_length:
+                                                            -1:
+                                                                return to_i64(-1)
+                                                            0:
+                                                                mut low_distance: i64 = to_i64(input[cursor])
+                                                                mut high_distance: i64 = to_i64(input[cursor + to_i64(1)])
+                                                                mut distance: i64 = low_distance + high_distance * to_i64(256)
+                                                                mut match_length: i64 = control - to_i64(125)
+                                                                match distance < to_i64(1):
+                                                                    -1:
+                                                                        return to_i64(-1)
+                                                                    0:
+                                                                        match distance > window_size:
+                                                                            -1:
+                                                                                return to_i64(-1)
+                                                                            0:
+                                                                                match distance > history_length + produced:
+                                                                                    -1:
+                                                                                        return to_i64(-1)
+                                                                                    0:
+                                                                                        match produced + match_length > expected_length:
+                                                                                            -1:
+                                                                                                return to_i64(-1)
+                                                                                            0:
+                                                                                                cursor = cursor + to_i64(2)
+                                                                                                mut match_index: i64 = 0
+                                                                                                while match_index < match_length:
+                                                                                                    mut source_index: i64 = history_length + produced + match_index - distance
+                                                                                                    match source_index < history_length:
+                                                                                                        -1:
+                                                                                                            output[produced + match_index] = input[source_index]
+                                                                                                        0:
+                                                                                                            output[produced + match_index] = output[source_index - history_length]
+                                                                                                        1:
+                                                                                                            output[produced + match_index] = output[source_index - history_length]
+                                                                                                    match_index = match_index + to_i64(1)
+                                                                                                produced = produced + match_length
+                                                                                            1:
+                                                                                                return to_i64(-1)
+                                                                                    1:
+                                                                                        return to_i64(-1)
+                                                                            1:
+                                                                                return to_i64(-1)
+                                                                    1:
+                                                                        return to_i64(-1)
+                                                            1:
+                                                                return to_i64(-1)
+                                                    1:
+                                                        return to_i64(-1)
+                                            0:
+                                                reading = 0
+                                            1:
+                                                reading = 0
+                                    match produced <=> expected_length:
+                                        -1:
+                                            return to_i64(-1)
+                                        0:
+                                            match cursor <=> input_length:
+                                                -1:
+                                                    return to_i64(-1)
+                                                0:
+                                                    return expected_length
+                                                1:
+                                                    return to_i64(-1)
+                                        1:
+                                            return to_i64(-1)
+                                0:
+                                    return to_i64(-1)
+                                1:
+                                    return to_i64(-1)
+                        1:
+                            return to_i64(-1)
+        0:
+            return to_i64(-1)
+        1:
+            return to_i64(-1)
+
+fn main() -> i64:
+    return 0

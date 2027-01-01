@@ -1,0 +1,206 @@
+record Meta:
+    packet_source: trit
+    id: tryte
+
+record Packet:
+    meta: Meta
+    length: tryte
+    data: tryte[4]
+    checksum: tryte
+
+record PacketError:
+    packet_source: trit
+    code: tryte
+    packet_id: tryte
+
+enum PacketResult:
+    Empty
+    Signal(flag: trit)
+    Rejected(error: PacketError)
+    Ok(packet: Packet, source_sum: tryte)
+
+fn create_packet(
+    packet_source: trit,
+    packet_id: tryte,
+    length: tryte,
+    first: tryte,
+    second: tryte,
+    third: tryte,
+    fourth: tryte,
+    checksum: tryte
+) -> Packet:
+    mut data: tryte[4] = [first, second, third, fourth]
+    return Packet(
+        meta=Meta(packet_source=packet_source, id=packet_id),
+        length=length,
+        data=data,
+        checksum=checksum
+    )
+
+fn make_signal(flag: trit) -> PacketResult:
+    return PacketResult.Signal(flag=flag)
+
+fn process_packet(packet: Packet) -> PacketResult:
+    mut data: tryte[4] = packet.data
+    mut active_length: tryte = packet.length
+    mut length_valid: trit = 1
+    match packet.length <=> 0:
+        -1:
+            active_length = 0
+            length_valid = 0
+        0:
+            active_length = 0
+        1:
+            match packet.length <=> 4:
+                -1:
+                    active_length = packet.length
+                0:
+                    active_length = packet.length
+                1:
+                    active_length = 0
+                    length_valid = 0
+
+    mut index: tryte = 0
+    mut checksum: tryte = 0
+    mut error_code: tryte = 0
+    while index < active_length:
+        mut code: tryte = data[index]
+        match code <=> 0:
+            -1:
+                error_code = 2
+            0:
+                data[index] = code + 1
+                checksum = checksum + code
+            1:
+                match code <=> 3:
+                    -1:
+                        data[index] = code + 1
+                        checksum = checksum + code
+                    0:
+                        data[index] = code + 1
+                        checksum = checksum + code
+                    1:
+                        error_code = 2
+        index = index + 1
+
+    match length_valid <=> 0:
+        -1:
+            return PacketResult.Rejected(
+                error=PacketError(packet_source=packet.meta.packet_source, code=1, packet_id=packet.meta.id)
+            )
+        0:
+            return PacketResult.Rejected(
+                error=PacketError(packet_source=packet.meta.packet_source, code=1, packet_id=packet.meta.id)
+            )
+        1:
+            match error_code <=> 0:
+                -1:
+                    return PacketResult.Rejected(
+                        error=PacketError(packet_source=packet.meta.packet_source, code=2, packet_id=packet.meta.id)
+                    )
+                0:
+                    match checksum <=> packet.checksum:
+                        -1:
+                            return PacketResult.Rejected(
+                                error=PacketError(packet_source=packet.meta.packet_source, code=3, packet_id=packet.meta.id)
+                            )
+                        0:
+                            match packet.length <=> 0:
+                                -1:
+                                    return PacketResult.Rejected(
+                                        error=PacketError(packet_source=packet.meta.packet_source, code=1, packet_id=packet.meta.id)
+                                    )
+                                0:
+                                    return PacketResult.Empty
+                                1:
+                                    return PacketResult.Ok(
+                                        packet=Packet(
+                                            meta=packet.meta,
+                                            length=packet.length,
+                                            data=data,
+                                            checksum=checksum + packet.length
+                                        ),
+                                        source_sum=checksum
+                                    )
+                        1:
+                            return PacketResult.Rejected(
+                                error=PacketError(packet_source=packet.meta.packet_source, code=3, packet_id=packet.meta.id)
+                            )
+                1:
+                    return PacketResult.Rejected(
+                        error=PacketError(packet_source=packet.meta.packet_source, code=2, packet_id=packet.meta.id)
+                    )
+
+fn inspect_result(result: PacketResult) -> tryte:
+    match result:
+        PacketResult.Empty:
+            return 70
+        PacketResult.Signal(flag):
+            match flag <=> 0:
+                -1:
+                    return -1
+                0:
+                    return 0
+                1:
+                    return 1
+        PacketResult.Rejected(error):
+            match error.packet_source <=> 0:
+                -1:
+                    return 1 - error.code - error.packet_id
+                0:
+                    return 0 - error.code - error.packet_id
+                1:
+                    return 0 - error.code - error.packet_id - 1
+        PacketResult.Ok(packet, source_sum):
+            mut data: tryte[4] = packet.data
+            match packet.meta.packet_source <=> 0:
+                -1:
+                    return packet.meta.id + data[0] + packet.checksum + source_sum - 1
+                0:
+                    return packet.meta.id + data[0] + packet.checksum + source_sum
+                1:
+                    return packet.meta.id + data[0] + packet.checksum + source_sum + 1
+
+fn read_packet_data(packet: Packet, index: tryte) -> tryte:
+    mut data: tryte[4] = packet.data
+    return data[index]
+
+fn discard_packet_result(packet: Packet) -> tryte:
+    discard process_packet(packet)
+    return packet.meta.id
+
+fn main() -> tryte:
+    mut input: Packet = create_packet(1, 7, 3, 1, 2, 3, 0, 6)
+    result: PacketResult = process_packet(input)
+    mut replacement: Packet = create_packet(1, 7, 4, 9, 9, 9, 9, 36)
+    input = replacement
+    mut good: tryte = inspect_result(result)
+
+    mut empty: Packet = create_packet(1, 8, 0, 3, 3, 3, 3, 0)
+    empty_result: PacketResult = process_packet(empty)
+    mut empty_value: tryte = inspect_result(empty_result)
+
+    mut bad_code: Packet = create_packet(1, 9, 2, 1, 7, 0, 0, 8)
+    bad_code_result: PacketResult = process_packet(bad_code)
+    mut bad_code_value: tryte = inspect_result(bad_code_result)
+
+    mut bad_checksum: Packet = create_packet(1, 10, 2, 1, 2, 0, 0, 0)
+    bad_checksum_result: PacketResult = process_packet(bad_checksum)
+    mut bad_checksum_value: tryte = inspect_result(bad_checksum_result)
+
+    mut negative_length: Packet = create_packet(1, 11, -1, 1, 0, 0, 0, 1)
+    negative_result: PacketResult = process_packet(negative_length)
+    mut negative_value: tryte = inspect_result(negative_result)
+
+    mut oversized_length: Packet = create_packet(1, 12, 5, 1, 2, 3, 0, 6)
+    oversized_result: PacketResult = process_packet(oversized_length)
+    mut oversized_value: tryte = inspect_result(oversized_result)
+
+    mut maximum: Packet = create_packet(1, 13, 4, 0, 1, 2, 3, 6)
+    maximum_result: PacketResult = process_packet(maximum)
+    mut maximum_value: tryte = inspect_result(maximum_result)
+
+    signal_result: PacketResult = make_signal(-1)
+    mut signal_value: tryte = inspect_result(signal_result)
+    mut discarded: tryte = discard_packet_result(maximum)
+    return good + empty_value + bad_code_value + bad_checksum_value + negative_value + oversized_value + maximum_value + signal_value + discarded

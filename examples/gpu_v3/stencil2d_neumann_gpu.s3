@@ -1,0 +1,65 @@
+export fn stencil2d_neumann_gpu(
+    u_in: &[f64],
+    u_out: &mut [f64],
+    w: i64,
+    h: i64,
+    c: f64,
+    gid_x: i64,
+    gid_y: i64
+) -> i64:
+    mut zero: i64 = 0
+    mut one: i64 = 1
+    mut xm: i64 = 0
+    mut xp: i64 = 0
+    mut ym: i64 = 0
+    mut yp: i64 = 0
+    mut idx: i64 = 0
+    mut center: f64 = 0.0
+    match (gid_x >= zero):
+        -1:
+            match (gid_x < w):
+                -1:
+                    match (gid_y >= zero):
+                        -1:
+                            match (gid_y < h):
+                                -1:
+                                    xm = gid_x - one
+                                    match (xm < zero):
+                                        -1:
+                                            xm = zero
+                                        else:
+                                            xm = xm
+                                    xp = gid_x + one
+                                    match (xp >= w):
+                                        -1:
+                                            xp = w - one
+                                        else:
+                                            xp = xp
+                                    ym = gid_y - one
+                                    match (ym < zero):
+                                        -1:
+                                            ym = zero
+                                        else:
+                                            ym = ym
+                                    yp = gid_y + one
+                                    match (yp >= h):
+                                        -1:
+                                            yp = h - one
+                                        else:
+                                            yp = yp
+                                    idx = gid_y * w + gid_x
+                                    center = u_in[idx]
+                                    u_out[idx] = center + c * (u_in[gid_y * w + xm] + u_in[gid_y * w + xp] + u_in[ym * w + gid_x] + u_in[yp * w + gid_x] - 4.0 * center)
+                                else:
+                                    return 0
+                        else:
+                            return 0
+                else:
+                    return 0
+        else:
+            return 0
+    return 0
+
+fn main() -> i64:
+    return 0
+

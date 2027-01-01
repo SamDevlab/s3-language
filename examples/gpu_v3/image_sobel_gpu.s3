@@ -1,0 +1,32 @@
+export fn sobel_gpu(img_in: &[f64], img_out: &mut [f64], w: i64, h: i64, gid_x: i64, gid_y: i64) -> i64:
+    mut idx: i64 = 0
+    mut one: i64 = 1
+    mut zero: i64 = 0
+    mut gx: f64 = 0.0
+    mut gy: f64 = 0.0
+    mut mag_sq: f64 = 0.0
+    match (gid_x > zero):
+        -1:
+            match (gid_x < w - one):
+                -1:
+                    match (gid_y > zero):
+                        -1:
+                            match (gid_y < h - one):
+                                -1:
+                                    idx = gid_y * w + gid_x
+                                    gx = -img_in[idx - w - one] + img_in[idx - w + one] - 2.0 * img_in[idx - one] + 2.0 * img_in[idx + one] - img_in[idx + w - one] + img_in[idx + w + one]
+                                    gy = -img_in[idx - w - one] - 2.0 * img_in[idx - w] - img_in[idx - w + one] + img_in[idx + w - one] + 2.0 * img_in[idx + w] + img_in[idx + w + one]
+                                    mag_sq = gx * gx + gy * gy
+                                    img_out[idx] = mag_sq
+                                else:
+                                    return 0
+                        else:
+                            return 0
+                else:
+                    return 0
+        else:
+            return 0
+    return 0
+
+fn main() -> i64:
+    return 0

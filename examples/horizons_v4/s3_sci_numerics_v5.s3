@@ -1,0 +1,787 @@
+# S3 Scientific Numerics Core V5 (Conjugate Gradient, Simpson Integration, Uniform Interpolation, Adaptive RK4)
+
+export fn simpson_integrate(y: &[f64], n: i64, dx: f64) -> f64:
+    mut one: i64 = 1
+    mut two: i64 = 2
+    mut three: i64 = 3
+    mut intervals: i64 = n - one
+    mut half_int: i64 = intervals / two
+    mut acc: f64 = 0.0
+    mut i: i64 = 1
+    match n < three:
+        -1:
+            return -1.0
+        else:
+            match dx <= 0.0:
+                -1:
+                    return -1.0
+                else:
+                    match half_int * two != intervals:
+                        -1:
+                            return -1.0
+                        else:
+                            acc = y[0] + y[n - one]
+                            i = 1
+                            while i < n - one:
+                                acc = acc + 4.0 * y[i]
+                                match i + one < n - one:
+                                    -1:
+                                        acc = acc + 2.0 * y[i + one]
+                                    else:
+                                        acc = acc
+                                i = i + two
+                            return (dx / 3.0) * acc
+
+export fn lerp_uniform(y: &[f64], n: i64, x0: f64, dx: f64, xq: f64) -> f64:
+    mut one: i64 = 1
+    mut two: i64 = 2
+    mut pos: f64 = 0.0
+    mut max_idx: f64 = 0.0
+    mut idx: i64 = 0
+    mut t: f64 = 0.0
+    match n < two:
+        -1:
+            return 0.0
+        else:
+            match dx <= 0.0:
+                -1:
+                    return 0.0
+                else:
+                    pos = (xq - x0) / dx
+                    match pos <= 0.0:
+                        -1:
+                            return y[0]
+                        else:
+                            max_idx = to_f64(n - one)
+                            match pos >= max_idx:
+                                -1:
+                                    return y[n - one]
+                                else:
+                                    mut lo: i64 = 0
+                                    mut hi: i64 = n - two
+                                    mut mid: i64 = 0
+                                    while lo < hi:
+                                        mid = (lo + hi + one) / two
+                                        match to_f64(mid) <= pos:
+                                            -1:
+                                                lo = mid
+                                            else:
+                                                hi = mid - one
+                                    idx = lo
+                                    t = pos - to_f64(idx)
+                                    return y[idx] * (1.0 - t) + y[idx + one] * t
+
+export fn cg_solve_dense(
+    a: &[f64],
+    b: &[f64],
+    x: &mut [f64],
+    r: &mut [f64],
+    p: &mut [f64],
+    ap: &mut [f64],
+    n: i64,
+    tol2: f64,
+    max_iter: i64
+) -> i64:
+    mut zero: i64 = 0
+    mut one: i64 = 1
+    mut i: i64 = 0
+    mut j: i64 = 0
+    mut rs_old: f64 = 0.0
+    mut ax_i: f64 = 0.0
+    mut ri: f64 = 0.0
+    mut it: i64 = 0
+    mut p_ap: f64 = 0.0
+    mut s: f64 = 0.0
+    mut alpha: f64 = 0.0
+    mut rs_new: f64 = 0.0
+    mut ri_new: f64 = 0.0
+    mut beta: f64 = 0.0
+    match n <= zero:
+        -1:
+            return -1
+        else:
+            match max_iter <= zero:
+                -1:
+                    return -1
+                else:
+                    i = 0
+                    rs_old = 0.0
+                    while i < n:
+                        ax_i = 0.0
+                        j = 0
+                        while j < n:
+                            ax_i = ax_i + a[i * n + j] * x[j]
+                            j = j + one
+                        ri = b[i] - ax_i
+                        r[i] = ri
+                        p[i] = ri
+                        rs_old = rs_old + ri * ri
+                        i = i + one
+                    match rs_old <= tol2:
+                        -1:
+                            return 0
+                        else:
+                            it = 0
+                            while it < max_iter:
+                                p_ap = 0.0
+                                i = 0
+                                while i < n:
+                                    s = 0.0
+                                    j = 0
+                                    while j < n:
+                                        s = s + a[i * n + j] * p[j]
+                                        j = j + one
+                                    ap[i] = s
+                                    p_ap = p_ap + p[i] * s
+                                    i = i + one
+                                match p_ap <= 1e-30:
+                                    -1:
+                                        return -1
+                                    else:
+                                        alpha = rs_old / p_ap
+                                        rs_new = 0.0
+                                        i = 0
+                                        while i < n:
+                                            x[i] = x[i] + alpha * p[i]
+                                            ri_new = r[i] - alpha * ap[i]
+                                            r[i] = ri_new
+                                            rs_new = rs_new + ri_new * ri_new
+                                            i = i + one
+                                        match rs_new <= tol2:
+                                            -1:
+                                                return it + one
+                                            else:
+                                                beta = rs_new / rs_old
+                                                i = 0
+                                                while i < n:
+                                                    p[i] = r[i] + beta * p[i]
+                                                    i = i + one
+                                                rs_old = rs_new
+                                                it = it + one
+                            return -1
+
+fn _rk4_1d(y: f64, rate: f64, forcing: f64, dt: f64) -> f64:
+    mut k1: f64 = rate * y + forcing
+    mut k2: f64 = rate * (y + 0.5 * dt * k1) + forcing
+    mut k3: f64 = rate * (y + 0.5 * dt * k2) + forcing
+    mut k4: f64 = rate * (y + dt * k3) + forcing
+    return y + (dt / 6.0) * (k1 + 2.0 * k2 + 2.0 * k3 + k4)
+
+export fn rk4_adaptive_linear1d(
+    y0: f64,
+    rate: f64,
+    forcing: f64,
+    t_end: f64,
+    dt_init: f64,
+    tol: f64,
+    max_steps: i64
+) -> f64:
+    mut t: f64 = 0.0
+    mut y: f64 = y0
+    mut dt: f64 = dt_init
+    mut step: i64 = 0
+    mut y_full: f64 = 0.0
+    mut y_half: f64 = 0.0
+    mut y_two: f64 = 0.0
+    mut zero: i64 = 0
+    mut one: i64 = 1
+    mut err: f64 = 0.0
+    mut keep_going: i64 = 1
+    mut accept: i64 = 0
+    while keep_going > zero:
+        match t < t_end:
+            -1:
+                match step < max_steps:
+                    -1:
+                        match t + dt > t_end:
+                            -1:
+                                dt = t_end - t
+                            else:
+                                dt = dt
+                        y_full = _rk4_1d(y, rate, forcing, dt)
+                        y_half = _rk4_1d(y, rate, forcing, 0.5 * dt)
+                        y_two = _rk4_1d(y_half, rate, forcing, 0.5 * dt)
+                        err = y_two - y_full
+                        match err < 0.0:
+                            -1:
+                                err = -err
+                            else:
+                                err = err
+                        accept = 0
+                        match err <= tol:
+                            -1:
+                                accept = 1
+                            else:
+                                match dt <= 1e-9:
+                                    -1:
+                                        accept = 1
+                                    else:
+                                        accept = 0
+                        match accept > zero:
+                            -1:
+                                y = y_two + (y_two - y_full) / 15.0
+                                t = t + dt
+                                match err < 0.1 * tol:
+                                    -1:
+                                        match dt < 0.5 * t_end:
+                                            -1:
+                                                dt = dt * 1.5
+                                            else:
+                                                dt = dt
+                                    else:
+                                        dt = dt
+                            else:
+                                dt = dt * 0.5
+                        step = step + one
+                    else:
+                        keep_going = 0
+            else:
+                keep_going = 0
+    return y
+
+export fn trapz_integrate(y: &[f64], n: i64, dx: f64) -> f64:
+    mut one: i64 = 1
+    mut two: i64 = 2
+    match n < two:
+        -1:
+            return -1.0
+        else:
+            match dx <= 0.0:
+                -1:
+                    return -1.0
+                else:
+                    mut acc: f64 = 0.5 * (y[0] + y[n - one])
+                    mut i: i64 = 1
+                    while i < n - one:
+                        acc = acc + y[i]
+                        i = i + one
+                    return dx * acc
+
+export fn cg_solve_dense_v2(
+    a: &[f64],
+    b: &[f64],
+    x: &mut [f64],
+    r: &mut [f64],
+    p: &mut [f64],
+    ap: &mut [f64],
+    n: i64,
+    tol2: f64,
+    sym_tol: f64,
+    max_iter: i64,
+    out_res2: &mut [f64]
+) -> i64:
+    mut zero: i64 = 0
+    mut one: i64 = 1
+    mut i: i64 = 0
+    mut j: i64 = 0
+    mut diff: f64 = 0.0
+    match n <= zero:
+        -1:
+            return -1
+        else:
+            match max_iter <= zero:
+                -1:
+                    return -1
+                else:
+                    i = 0
+                    while i < n:
+                        j = i + one
+                        while j < n:
+                            diff = a[i * n + j] - a[j * n + i]
+                            match diff < 0.0:
+                                -1:
+                                    diff = -diff
+                                else:
+                                    diff = diff
+                            match diff > sym_tol:
+                                -1:
+                                    return -2
+                                else:
+                                    j = j + one
+                        i = i + one
+                    i = 0
+                    mut rs_old: f64 = 0.0
+                    mut ax_i: f64 = 0.0
+                    mut ri: f64 = 0.0
+                    while i < n:
+                        ax_i = 0.0
+                        j = 0
+                        while j < n:
+                            ax_i = ax_i + a[i * n + j] * x[j]
+                            j = j + one
+                        ri = b[i] - ax_i
+                        r[i] = ri
+                        p[i] = ri
+                        rs_old = rs_old + ri * ri
+                        i = i + one
+                    out_res2[0] = rs_old
+                    match rs_old <= tol2:
+                        -1:
+                            return 0
+                        else:
+                            mut it: i64 = 0
+                            mut p_ap: f64 = 0.0
+                            mut s: f64 = 0.0
+                            mut alpha: f64 = 0.0
+                            mut rs_new: f64 = 0.0
+                            mut ri_new: f64 = 0.0
+                            mut beta: f64 = 0.0
+                            while it < max_iter:
+                                p_ap = 0.0
+                                i = 0
+                                while i < n:
+                                    s = 0.0
+                                    j = 0
+                                    while j < n:
+                                        s = s + a[i * n + j] * p[j]
+                                        j = j + one
+                                    ap[i] = s
+                                    p_ap = p_ap + p[i] * s
+                                    i = i + one
+                                match p_ap <= 1e-30:
+                                    -1:
+                                        out_res2[0] = rs_old
+                                        return -3
+                                    else:
+                                        alpha = rs_old / p_ap
+                                        rs_new = 0.0
+                                        i = 0
+                                        while i < n:
+                                            x[i] = x[i] + alpha * p[i]
+                                            ri_new = r[i] - alpha * ap[i]
+                                            r[i] = ri_new
+                                            rs_new = rs_new + ri_new * ri_new
+                                            i = i + one
+                                        out_res2[0] = rs_new
+                                        match rs_new <= tol2:
+                                            -1:
+                                                return it + one
+                                            else:
+                                                beta = rs_new / rs_old
+                                                i = 0
+                                                while i < n:
+                                                    p[i] = r[i] + beta * p[i]
+                                                    i = i + one
+                                                rs_old = rs_new
+                                                it = it + one
+                            return -1
+
+export fn csr_matvec_f64(
+    row_ptr: &[i64],
+    col_idx: &[i64],
+    vals: &[f64],
+    x: &[f64],
+    y: &mut [f64],
+    n: i64
+) -> i64:
+    mut zero: i64 = 0
+    mut one: i64 = 1
+    match n <= zero:
+        -1:
+            return -1
+        else:
+            mut i: i64 = 0
+            mut k: i64 = 0
+            mut start: i64 = 0
+            mut stop: i64 = 0
+            mut acc: f64 = 0.0
+            while i < n:
+                start = row_ptr[i]
+                stop = row_ptr[i + one]
+                acc = 0.0
+                k = start
+                while k < stop:
+                    acc = acc + vals[k] * x[col_idx[k]]
+                    k = k + one
+                y[i] = acc
+                i = i + one
+            return 0
+
+export fn cg_solve_csr(
+    row_ptr: &[i64],
+    col_idx: &[i64],
+    vals: &[f64],
+    b: &[f64],
+    x: &mut [f64],
+    r: &mut [f64],
+    p: &mut [f64],
+    ap: &mut [f64],
+    n: i64,
+    tol2: f64,
+    max_iter: i64
+) -> i64:
+    mut zero: i64 = 0
+    mut one: i64 = 1
+    match n <= zero:
+        -1:
+            return -1
+        else:
+            mut rc: i64 = csr_matvec_f64(row_ptr, col_idx, vals, x, ap, n)
+            match rc != zero:
+                -1:
+                    return -1
+                else:
+                    mut i: i64 = 0
+                    mut rs_old: f64 = 0.0
+                    mut ri: f64 = 0.0
+                    while i < n:
+                        ri = b[i] - ap[i]
+                        r[i] = ri
+                        p[i] = ri
+                        rs_old = rs_old + ri * ri
+                        i = i + one
+                    match rs_old <= tol2:
+                        -1:
+                            return 0
+                        else:
+                            mut it: i64 = 0
+                            mut p_ap: f64 = 0.0
+                            mut alpha: f64 = 0.0
+                            mut rs_new: f64 = 0.0
+                            mut beta: f64 = 0.0
+                            while it < max_iter:
+                                rc = csr_matvec_f64(row_ptr, col_idx, vals, p, ap, n)
+                                p_ap = 0.0
+                                i = 0
+                                while i < n:
+                                    p_ap = p_ap + p[i] * ap[i]
+                                    i = i + one
+                                match p_ap <= 1e-30:
+                                    -1:
+                                        return -3
+                                    else:
+                                        alpha = rs_old / p_ap
+                                        rs_new = 0.0
+                                        i = 0
+                                        while i < n:
+                                            x[i] = x[i] + alpha * p[i]
+                                            ri = r[i] - alpha * ap[i]
+                                            r[i] = ri
+                                            rs_new = rs_new + ri * ri
+                                            i = i + one
+                                        match rs_new <= tol2:
+                                            -1:
+                                                return it + one
+                                            else:
+                                                beta = rs_new / rs_old
+                                                i = 0
+                                                while i < n:
+                                                    p[i] = r[i] + beta * p[i]
+                                                    i = i + one
+                                                rs_old = rs_new
+                                                it = it + one
+                            return -1
+
+export fn rk4_adaptive_linear1d_v2(
+    y0: f64,
+    rate: f64,
+    forcing: f64,
+    t_end: f64,
+    dt_init: f64,
+    dt_min: f64,
+    dt_max: f64,
+    tol: f64,
+    max_steps: i64,
+    out_stats: &mut [i64]
+) -> f64:
+    mut zero: i64 = 0
+    mut one: i64 = 1
+    mut t: f64 = 0.0
+    mut y: f64 = y0
+    mut dt: f64 = dt_init
+    mut step: i64 = 0
+    mut accepted: i64 = 0
+    mut rejected: i64 = 0
+    mut y_full: f64 = 0.0
+    mut y_half: f64 = 0.0
+    mut y_two: f64 = 0.0
+    mut err: f64 = 0.0
+    mut keep_going: i64 = 1
+    mut accept: i64 = 0
+    while keep_going > zero:
+        match t < t_end:
+            -1:
+                match step < max_steps:
+                    -1:
+                        match dt > dt_max:
+                            -1:
+                                dt = dt_max
+                            else:
+                                dt = dt
+                        match t + dt > t_end:
+                            -1:
+                                dt = t_end - t
+                            else:
+                                dt = dt
+                        y_full = _rk4_1d(y, rate, forcing, dt)
+                        y_half = _rk4_1d(y, rate, forcing, 0.5 * dt)
+                        y_two = _rk4_1d(y_half, rate, forcing, 0.5 * dt)
+                        err = y_two - y_full
+                        match err < 0.0:
+                            -1:
+                                err = -err
+                            else:
+                                err = err
+                        accept = 0
+                        match err <= tol:
+                            -1:
+                                accept = 1
+                            else:
+                                match dt <= dt_min:
+                                    -1:
+                                        accept = 1
+                                    else:
+                                        accept = 0
+                        match accept > zero:
+                            -1:
+                                y = y_two + (y_two - y_full) / 15.0
+                                t = t + dt
+                                accepted = accepted + one
+                                match err < 0.1 * tol:
+                                    -1:
+                                        dt = dt * 1.5
+                                    else:
+                                        dt = dt
+                            else:
+                                dt = dt * 0.5
+                                rejected = rejected + one
+                        step = step + one
+                    else:
+                        keep_going = 0
+            else:
+                keep_going = 0
+    out_stats[0] = accepted
+    out_stats[1] = rejected
+    return y
+
+export fn cg_solve_csr_jacobi(
+    row_ptr: &[i64],
+    col_idx: &[i64],
+    vals: &[f64],
+    diag: &[f64],
+    b: &[f64],
+    x: &mut [f64],
+    r: &mut [f64],
+    z: &mut [f64],
+    p: &mut [f64],
+    ap: &mut [f64],
+    n: i64,
+    tol2: f64,
+    max_iter: i64,
+    out_res2: &mut [f64]
+) -> i64:
+    mut zero: i64 = 0
+    mut one: i64 = 1
+    match n <= zero:
+        -1:
+            return -1
+        else:
+            match max_iter <= zero:
+                -1:
+                    return -1
+                else:
+                    mut i: i64 = 0
+                    while i < n:
+                        match diag[i] <= 0.0:
+                            -1:
+                                return -4
+                            else:
+                                i = i + one
+                    mut mv_rc: i64 = csr_matvec_f64(row_ptr, col_idx, vals, x, ap, n)
+                    match mv_rc < zero:
+                        -1:
+                            return mv_rc
+                        else:
+                            mut r_norm2: f64 = 0.0
+                            mut rz_old: f64 = 0.0
+                            mut ri: f64 = 0.0
+                            mut zi: f64 = 0.0
+                            i = 0
+                            while i < n:
+                                ri = b[i] - ap[i]
+                                zi = ri / diag[i]
+                                r[i] = ri
+                                z[i] = zi
+                                p[i] = zi
+                                r_norm2 = r_norm2 + ri * ri
+                                rz_old = rz_old + ri * zi
+                                i = i + one
+                            out_res2[0] = r_norm2
+                            match r_norm2 <= tol2:
+                                -1:
+                                    return 0
+                                else:
+                                    mut it: i64 = 0
+                                    mut p_ap: f64 = 0.0
+                                    mut alpha: f64 = 0.0
+                                    mut rz_new: f64 = 0.0
+                                    mut beta: f64 = 0.0
+                                    while it < max_iter:
+                                        mv_rc = csr_matvec_f64(row_ptr, col_idx, vals, p, ap, n)
+                                        p_ap = 0.0
+                                        i = 0
+                                        while i < n:
+                                            p_ap = p_ap + p[i] * ap[i]
+                                            i = i + one
+                                        match p_ap <= 1e-300:
+                                            -1:
+                                                return -3
+                                            else:
+                                                match rz_old <= 1e-300:
+                                                    -1:
+                                                        return -5
+                                                    else:
+                                                        alpha = rz_old / p_ap
+                                                        r_norm2 = 0.0
+                                                        rz_new = 0.0
+                                                        i = 0
+                                                        while i < n:
+                                                            x[i] = x[i] + alpha * p[i]
+                                                            ri = r[i] - alpha * ap[i]
+                                                            zi = ri / diag[i]
+                                                            r[i] = ri
+                                                            z[i] = zi
+                                                            r_norm2 = r_norm2 + ri * ri
+                                                            rz_new = rz_new + ri * zi
+                                                            i = i + one
+                                                        out_res2[0] = r_norm2
+                                                        it = it + one
+                                                        match r_norm2 <= tol2:
+                                                            -1:
+                                                                return it
+                                                            else:
+                                                                beta = rz_new / rz_old
+                                                                i = 0
+                                                                while i < n:
+                                                                    p[i] = z[i] + beta * p[i]
+                                                                    i = i + one
+                                                                rz_old = rz_new
+                                    return it
+
+export fn cg_solve_csr_jacobi_chunk(
+    row_ptr: &[i64],
+    col_idx: &[i64],
+    vals: &[f64],
+    diag: &[f64],
+    b: &[f64],
+    x: &mut [f64],
+    r: &mut [f64],
+    z: &mut [f64],
+    p: &mut [f64],
+    ap: &mut [f64],
+    n: i64,
+    tol2: f64,
+    chunk_iter: i64,
+    state_io: &mut [f64]
+) -> i64:
+    mut zero: i64 = 0
+    mut one: i64 = 1
+    match n <= zero:
+        -1:
+            return -1
+        else:
+            match chunk_iter <= zero:
+                -1:
+                    return -1
+                else:
+                    mut i: i64 = 0
+                    mut r_norm2: f64 = state_io[0]
+                    mut rz_old: f64 = state_io[1]
+                    mut mv_rc: i64 = 0
+                    mut ri: f64 = 0.0
+                    mut zi: f64 = 0.0
+                    match state_io[2] < 0.5:
+                        -1:
+                            while i < n:
+                                match diag[i] <= 0.0:
+                                    -1:
+                                        return -4
+                                    else:
+                                        i = i + one
+                            mv_rc = csr_matvec_f64(row_ptr, col_idx, vals, x, ap, n)
+                            match mv_rc < zero:
+                                -1:
+                                    return mv_rc
+                                else:
+                                    r_norm2 = 0.0
+                                    rz_old = 0.0
+                                    i = 0
+                                    while i < n:
+                                        ri = b[i] - ap[i]
+                                        zi = ri / diag[i]
+                                        r[i] = ri
+                                        z[i] = zi
+                                        p[i] = zi
+                                        r_norm2 = r_norm2 + ri * ri
+                                        rz_old = rz_old + ri * zi
+                                        i = i + one
+                                    state_io[0] = r_norm2
+                                    state_io[1] = rz_old
+                                    state_io[2] = 1.0
+                                    state_io[3] = 0.0
+                                    match r_norm2 <= tol2:
+                                        -1:
+                                            state_io[3] = 1.0
+                                            return 0
+                                        else:
+                                            mv_rc = 0
+                        else:
+                            match state_io[3] > 0.5:
+                                -1:
+                                    return 0
+                                else:
+                                    mv_rc = 0
+                    mut it: i64 = 0
+                    mut p_ap: f64 = 0.0
+                    mut alpha: f64 = 0.0
+                    mut rz_new: f64 = 0.0
+                    mut beta: f64 = 0.0
+                    while it < chunk_iter:
+                        mv_rc = csr_matvec_f64(row_ptr, col_idx, vals, p, ap, n)
+                        p_ap = 0.0
+                        i = 0
+                        while i < n:
+                            p_ap = p_ap + p[i] * ap[i]
+                            i = i + one
+                        match p_ap <= 1e-300:
+                            -1:
+                                state_io[3] = 1.0
+                                return -3
+                            else:
+                                match rz_old <= 1e-300:
+                                    -1:
+                                        state_io[3] = 1.0
+                                        return -5
+                                    else:
+                                        alpha = rz_old / p_ap
+                                        r_norm2 = 0.0
+                                        rz_new = 0.0
+                                        i = 0
+                                        while i < n:
+                                            x[i] = x[i] + alpha * p[i]
+                                            ri = r[i] - alpha * ap[i]
+                                            zi = ri / diag[i]
+                                            r[i] = ri
+                                            z[i] = zi
+                                            r_norm2 = r_norm2 + ri * ri
+                                            rz_new = rz_new + ri * zi
+                                            i = i + one
+                                        state_io[0] = r_norm2
+                                        it = it + one
+                                        match r_norm2 <= tol2:
+                                            -1:
+                                                state_io[1] = rz_new
+                                                state_io[3] = 1.0
+                                                return it
+                                            else:
+                                                beta = rz_new / rz_old
+                                                i = 0
+                                                while i < n:
+                                                    p[i] = z[i] + beta * p[i]
+                                                    i = i + one
+                                                rz_old = rz_new
+                                                state_io[1] = rz_old
+                    return it
+
+fn main() -> i64:
+    return 0

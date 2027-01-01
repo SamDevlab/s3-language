@@ -1,0 +1,16 @@
+{
+  "campaign": "S3_COMPACT_V7",
+  "experiment": "S3-native-cross-block-dictionary-prototype",
+  "status": "NO_GO_UNVALIDATED",
+  "codec_id_reserved": 129,
+  "s3c_or_s3solid_integration": false,
+  "roundtrip": false,
+  "checkpoint_intervals_attempted": [8, 16, 32, 64],
+  "history_limit_bytes_attempted": 4096,
+  "maximum_block_bytes_attempted": 512,
+  "test_command": "python3 -m pytest -q tests/test_s3_compact_v7_dictionary.py",
+  "test_result": {"passed": 10, "failed": 6, "failed_cases": ["roundtrip_and_checkpoint_replay[8]", "roundtrip_and_checkpoint_replay[16]", "roundtrip_and_checkpoint_replay[32]", "roundtrip_and_checkpoint_replay[64]", "corruption_is_rejected_before_block_delivery_and_replay", "versioned_metadata_and_configured_resource_bounds_are_enforced"]},
+  "failure": "Native S3 encoder returned -1 for valid non-empty input before any frame was produced.",
+  "working_hypothesis": "Argument validator mishandles sign-valued S3 comparisons; cause was not confirmed by a successful correction.",
+  "delivery": "Broken prototype and failing tests were removed; codec ID 0x81 is not used by S3SOLID or S3C."
+}

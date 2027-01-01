@@ -1,0 +1,16 @@
+fn preserve(value: tryte) -> tryte:
+    mut local: tryte = value
+
+    match value <=> 0:
+        -1:
+            return local
+
+        0:
+            return local
+
+        1:
+            nested: tryte = preserve(value - 1)
+            return local + nested
+
+fn main() -> tryte:
+    return preserve(3)

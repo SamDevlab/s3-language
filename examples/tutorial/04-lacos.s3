@@ -1,0 +1,7 @@
+fn main() -> tryte:
+    mut i: tryte = 1
+    mut total: tryte = 0
+    while i <= 10:
+        total = total + i
+        i = i + 1
+    return total

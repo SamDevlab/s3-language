@@ -1,0 +1,13 @@
+fn choose(selector: tryte) -> tryte:
+    mut values: tryte[2] = [4, 8]
+    match selector <=> 0:
+        -1:
+            values[0] = 11
+        0:
+            values[0] = 12
+        1:
+            values[0] = 13
+    return values[0]
+
+fn main() -> tryte:
+    return choose(-1) + choose(0) + choose(1)

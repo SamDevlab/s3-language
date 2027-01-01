@@ -1,0 +1,260 @@
+module s3.science_lab.v1
+
+export record ScientificResult:
+    status: i64
+    value: f64
+
+export fn sum(values: &f64_vector) -> f64:
+    mut length: i64 = f64_vector_len(values)
+    mut index: i64 = 0
+    mut total: f64 = 0.0
+    while index < length:
+        total = total + f64_vector_get(values, index)
+        index = index + 1
+    return total
+
+export fn dot_product(
+    left: &f64_vector,
+    right: &f64_vector
+) -> ScientificResult:
+    mut left_length: i64 = f64_vector_len(left)
+    match left_length == f64_vector_len(right):
+        -1:
+            mut index: i64 = 0
+            mut total: f64 = 0.0
+            while index < left_length:
+                total = total + (
+                    f64_vector_get(left, index)
+                    * f64_vector_get(right, index)
+                )
+                index = index + 1
+            return ScientificResult(status=0, value=total)
+        0:
+            return ScientificResult(status=1, value=0.0)
+        1:
+            return ScientificResult(status=1, value=0.0)
+
+fn mean_nonempty(values: &f64_vector, length: i64) -> ScientificResult:
+    return ScientificResult(
+        status=0,
+        value=sum(values) / to_f64(length)
+    )
+
+export fn mean(values: &f64_vector) -> ScientificResult:
+    mut length: i64 = f64_vector_len(values)
+    match length == 0:
+        -1:
+            return ScientificResult(status=2, value=0.0)
+        0:
+            return mean_nonempty(values, length)
+        1:
+            return mean_nonempty(values, length)
+
+fn population_covariance_validated(
+    left: &f64_vector,
+    right: &f64_vector,
+    length: i64
+) -> ScientificResult:
+    mut left_mean: f64 = sum(left) / to_f64(length)
+    mut right_mean: f64 = sum(right) / to_f64(length)
+    mut index: i64 = 0
+    mut centered_product_sum: f64 = 0.0
+    while index < length:
+        mut left_deviation: f64 = f64_vector_get(left, index) - left_mean
+        mut right_deviation: f64 = f64_vector_get(right, index) - right_mean
+        centered_product_sum = centered_product_sum + (
+            left_deviation * right_deviation
+        )
+        index = index + 1
+    return ScientificResult(
+        status=0,
+        value=centered_product_sum / to_f64(length)
+    )
+
+export fn population_covariance(
+    left: &f64_vector,
+    right: &f64_vector
+) -> ScientificResult:
+    mut left_length: i64 = f64_vector_len(left)
+    mut right_length: i64 = f64_vector_len(right)
+    match left_length == right_length:
+        -1:
+            match left_length == 0:
+                -1:
+                    return ScientificResult(status=2, value=0.0)
+                0:
+                    return population_covariance_validated(
+                        left, right, left_length
+                    )
+                1:
+                    return population_covariance_validated(
+                        left, right, left_length
+                    )
+        0:
+            return ScientificResult(status=1, value=0.0)
+        1:
+            return ScientificResult(status=1, value=0.0)
+
+fn trapezoidal_integral_validated(
+    samples: &f64_vector,
+    spacing: f64,
+    length: i64
+) -> ScientificResult:
+    mut index: i64 = 0
+    mut intervals: i64 = length - 1
+    mut total: f64 = 0.0
+    while index < intervals:
+        mut left: f64 = f64_vector_get(samples, index)
+        mut right: f64 = f64_vector_get(samples, index + 1)
+        total = total + ((left + right) * spacing) / 2.0
+        index = index + 1
+    return ScientificResult(status=0, value=total)
+
+export fn trapezoidal_integral(
+    samples: &f64_vector,
+    spacing: f64
+) -> ScientificResult:
+    mut length: i64 = f64_vector_len(samples)
+    match length < 2:
+        -1:
+            return ScientificResult(status=2, value=0.0)
+        0:
+            match spacing > 0.0:
+                -1:
+                    return trapezoidal_integral_validated(
+                        samples, spacing, length
+                    )
+                0:
+                    return ScientificResult(status=3, value=0.0)
+                1:
+                    return ScientificResult(status=3, value=0.0)
+        1:
+            match spacing > 0.0:
+                -1:
+                    return trapezoidal_integral_validated(
+                        samples, spacing, length
+                    )
+                0:
+                    return ScientificResult(status=3, value=0.0)
+                1:
+                    return ScientificResult(status=3, value=0.0)
+
+fn matrix_vector_row_count(matrix_length: i64, column_count: i64) -> i64:
+    mut covered_cells: i64 = 0
+    mut row_count: i64 = 0
+    while covered_cells < matrix_length:
+        covered_cells = covered_cells + column_count
+        row_count = row_count + 1
+    return row_count
+
+fn matrix_vector_shape_is_valid(
+    matrix_length: i64,
+    column_count: i64
+) -> trit:
+    match matrix_length > 0:
+        -1:
+            match matrix_length <= 128:
+                -1:
+                    match column_count > 0:
+                        -1:
+                            match column_count <= matrix_length:
+                                -1:
+                                    mut covered_cells: i64 = 0
+                                    while covered_cells < matrix_length:
+                                        covered_cells = covered_cells + column_count
+                                    match covered_cells == matrix_length:
+                                        -1:
+                                            return -1
+                                        0:
+                                            return 1
+                                        1:
+                                            return 1
+                                0:
+                                    return 1
+                                1:
+                                    return 1
+                        0:
+                            return 1
+                        1:
+                            return 1
+                0:
+                    return 1
+                1:
+                    return 1
+        0:
+            return 1
+        1:
+            return 1
+
+fn matrix_vector_product_validated(
+    matrix: &f64_vector,
+    vector: &f64_vector,
+    matrix_length: i64,
+    column_count: i64
+) -> f64_vector:
+    mut row_count: i64 = matrix_vector_row_count(matrix_length, column_count)
+    mut result: f64_vector = f64_vector_new(row_count)
+    mut row: i64 = 0
+    while row < row_count:
+        mut column: i64 = 0
+        mut base: i64 = row * column_count
+        mut total: f64 = 0.0
+        while column < column_count:
+            mut matrix_index: i64 = base + column
+            total = total + (
+                f64_vector_get(matrix, matrix_index)
+                * f64_vector_get(vector, column)
+            )
+            column = column + 1
+        discard f64_vector_push(&mut result, total)
+        row = row + 1
+    return result
+
+export fn matrix_vector_product(
+    matrix: &f64_vector,
+    vector: &f64_vector
+) -> f64_vector:
+    mut matrix_length: i64 = f64_vector_len(matrix)
+    mut column_count: i64 = f64_vector_len(vector)
+    match matrix_vector_shape_is_valid(matrix_length, column_count):
+        -1:
+            return matrix_vector_product_validated(
+                matrix, vector, matrix_length, column_count
+            )
+        0:
+            return f64_vector_new(0)
+        1:
+            return f64_vector_new(0)
+
+fn matrix_vector_component(
+    matrix: &f64_vector,
+    vector: &f64_vector,
+    row_index: i64
+) -> ScientificResult:
+    mut result: f64_vector = matrix_vector_product(matrix, vector)
+    mut row_count: i64 = f64_vector_len(&result)
+    match row_index < 0:
+        -1:
+            return ScientificResult(status=1, value=0.0)
+        0:
+            match row_index < row_count:
+                -1:
+                    return ScientificResult(
+                        status=0,
+                        value=f64_vector_get(&result, row_index)
+                    )
+                0:
+                    return ScientificResult(status=1, value=0.0)
+                1:
+                    return ScientificResult(status=1, value=0.0)
+        1:
+            match row_index < row_count:
+                -1:
+                    return ScientificResult(
+                        status=0,
+                        value=f64_vector_get(&result, row_index)
+                    )
+                0:
+                    return ScientificResult(status=1, value=0.0)
+                1:
+                    return ScientificResult(status=1, value=0.0)

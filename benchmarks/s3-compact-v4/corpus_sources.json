@@ -1,0 +1,107 @@
+{
+  "schema_version": "1.0.0",
+  "campaign": "S3_COMPACT_V4",
+  "corpus_file_count": 7460,
+  "corpus_total_file_bytes": 31647583,
+  "cpython_source_subset": {
+    "file_count": 951,
+    "total_bytes": 21557119
+  },
+  "derived_small_file_dataset": {
+    "file_count": 6497,
+    "layout": "one compact JSON object per file, split by wine color"
+  },
+  "sources": [
+    {
+      "source_id": "cc0-synthetic-bell",
+      "url": "https://upload.wikimedia.org/wikipedia/commons/4/4f/Synthetic_bell_sound.ogg",
+      "license": "CC0-1.0",
+      "license_url": "https://commons.wikimedia.org/wiki/File:Synthetic_bell_sound.ogg",
+      "attribution": "Achim55, Synthetic bell sound.ogg (synthetically generated)",
+      "categories": [
+        "already-compressed-audio"
+      ],
+      "download_sha256": "b683707a6ca9f2ecabf7644611eb7b7ac122da078e83bbb490267dbfb7d50024",
+      "download_bytes": 116918
+    },
+    {
+      "source_id": "census-apportionment-history",
+      "url": "https://www2.census.gov/programs-surveys/decennial/2020/data/apportionment/apportionment.csv",
+      "license": "U.S. federal government statistical data; aggregated state population totals",
+      "license_url": "https://www.census.gov/data/developers/about/terms-of-service.html",
+      "attribution": "U.S. Census Bureau, Historical Apportionment Data (1910-2020)",
+      "categories": [
+        "csv"
+      ],
+      "download_sha256": "d9be9c833ad936ee309a83fa6428a3ae2f82d5d8e5b2c69c4d6ff1e79ba57fcd",
+      "download_bytes": 39917
+    },
+    {
+      "source_id": "cpython-3.12.3",
+      "url": "https://www.python.org/ftp/python/3.12.3/Python-3.12.3.tar.xz",
+      "license": "PSF-2.0 for core sources and documentation; top-level license notices retained",
+      "license_url": "https://docs.python.org/3.12/license.html",
+      "attribution": "Python Software Foundation; CPython 3.12.3 source release",
+      "categories": [
+        "source-code",
+        "documentation",
+        "many-small-files"
+      ],
+      "download_sha256": "56bfef1fdfc1221ce6720e43a661e3eb41785dd914ce99698d8c7896af4bdaa1",
+      "download_bytes": 20625068
+    },
+    {
+      "source_id": "nasa-bennu-video",
+      "url": "https://images-assets.nasa.gov/video/GSFC_20140923_Bennu_m11661_Teaser/GSFC_20140923_Bennu_m11661_Teaser~mobile.mp4",
+      "license": "NASA-created U.S. government media; follow NASA media usage guidelines and asset-level restrictions",
+      "license_url": "https://www.nasa.gov/nasa-brand-center/images-and-media/",
+      "attribution": "NASA Goddard Space Flight Center; Walt Feimer, Michael Lentz, Rich Melnick, Michael Starobin; Dan Gallagher; Bennu's Journey Teaser (2014-09-23)",
+      "asset_url": "https://images.nasa.gov/details/GSFC_20140923_Bennu_m11661_Teaser",
+      "categories": [
+        "already-compressed-video"
+      ],
+      "download_sha256": "8ab9d3ffa652da954a58ba8e8e055ced5b8e7ae501bb79b919a41245b962fe7a",
+      "download_bytes": 1359973
+    },
+    {
+      "source_id": "nasa-big-blue-marble",
+      "url": "https://upload.wikimedia.org/wikipedia/commons/7/7a/Big_Blue_Marble_-_GPN-2002-000112.jpg",
+      "license": "Public domain in the United States because created by NASA; jurisdiction-specific",
+      "license_url": "https://commons.wikimedia.org/wiki/File:Big_Blue_Marble_-_GPN-2002-000112.jpg",
+      "attribution": "NASA / GOES-8, GPN-2002-000112",
+      "categories": [
+        "already-compressed-image"
+      ],
+      "download_sha256": "c1997376c3739f093b6fda6c438ddf2776695e1829d9413627aff94a7ea46d47",
+      "download_bytes": 3257453
+    },
+    {
+      "source_id": "uci-wine-quality",
+      "url": "https://archive.ics.uci.edu/static/public/186/wine+quality.zip",
+      "license": "CC-BY-4.0",
+      "license_url": "https://archive.ics.uci.edu/contribute/donation",
+      "attribution": "P. Cortez, A. Cerdeira, F. Almeida, T. Matos, and J. Reis, 2009, DOI 10.24432/C56S3T",
+      "categories": [
+        "csv",
+        "derived-jsonl",
+        "derived-sql",
+        "many-small-files"
+      ],
+      "download_sha256": "3ed56667f4b828242bd732d7d1dd7f2861e54432239d7fa63877014cbb0304d4",
+      "download_bytes": 91353
+    }
+  ],
+  "local_tool_input": {
+    "path": "executables/zstd",
+    "size_bytes": 1022760,
+    "sha256": "7c5468b370f7c47eda07281e3437fafc568f95d10420051e3aa522709f9342c5",
+    "version": "*** Zstandard CLI (64-bit) v1.5.5, by Yann Collet ***",
+    "package": "Debian zstd 1.5.5+dfsg2-2build1.1",
+    "license": "BSD-3-Clause or GPL-2; this benchmark selects the BSD-3-Clause option"
+  },
+  "excluded": {
+    "production_logs": "No real log source passed both license and privacy review. LogHub was excluded because it warns its datasets may not be sanitized. The included log fixture is synthetic and clearly labelled.",
+    "sql_exports": "No native public SQL export was sourced; the .sql file is derived from UCI CSV and labelled as such."
+  },
+  "reproduction": "Run fetch_corpus.py from Linux/WSL with Python 3.11+; all source downloads are HTTPS, bounded, and checked against pinned SHA-256 digests."
+}

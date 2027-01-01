@@ -1,0 +1,13 @@
+fn choose(value: i64) -> i64:
+    mut result: i64 = 0
+    match value <=> 0:
+        -1:
+            result = 11
+        0:
+            result = 22
+        else:
+            result = 33
+    return result
+
+fn main() -> i64:
+    return choose(-2)

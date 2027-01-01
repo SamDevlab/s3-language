@@ -1,0 +1,8 @@
+fn main() -> tryte:
+    mut values: tryte[4] = [3, 5, 7, 9]
+    mut index: tryte = 0
+    mut total: tryte = 0
+    while index < 4:
+        total = total + values[index]
+        index = index + 1
+    return total

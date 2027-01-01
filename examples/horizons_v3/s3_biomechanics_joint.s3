@@ -1,0 +1,47 @@
+module s3_biomechanics_joint
+
+# Phase D Prototype 1 (Biomechanics): Idealized 1-DOF Viscoelastic Joint
+# Model: I * theta'' + b_visc * theta' + k_joint * theta = tau_ext
+# Reuses s3_sci_core (rk4_step_linear2d, validate_positive_f64, validate_nonnegative_f64).
+
+from s3_sci_core import Ode2StepResult
+from s3_sci_core import validate_positive_f64
+from s3_sci_core import validate_nonnegative_f64
+from s3_sci_core import rk4_step_linear2d
+
+export fn ffi_simulate_joint(
+    theta0: f64, omega0: f64,
+    inertia: f64, b_visc: f64, k_joint: f64, tau_ext: f64,
+    dt: f64, steps: i64,
+    out_state: &mut [f64]
+) -> i64:
+    match len(out_state) < to_i64(2):
+        -1:
+            return 1
+        0:
+            match (validate_positive_f64(inertia) == 0) & (validate_nonnegative_f64(b_visc) == 0) & (validate_nonnegative_f64(k_joint) == 0) & (validate_positive_f64(dt) == 0):
+                -1:
+                    mut th: f64 = theta0
+                    mut om: f64 = omega0
+                    mut a10: f64 = -k_joint / inertia
+                    mut a11: f64 = -b_visc / inertia
+                    mut f1: f64 = tau_ext / inertia
+                    mut i: i64 = 0
+                    while i < steps:
+                        mut st: Ode2StepResult = rk4_step_linear2d(th, om, 0.0, 1.0, 0.0, a10, a11, f1, dt)
+                        th = st.y0
+                        om = st.y1
+                        i = i + 1
+                    out_state[0] = th
+                    out_state[1] = om
+                    return 0
+                0:
+                    return 2
+                1:
+                    return 2
+        1:
+            return 1
+
+fn main() -> i64:
+    mut out: f64[2] = [0.0, 0.0]
+    return ffi_simulate_joint(0.0, 0.0, 0.05, 0.2, 5.0, 1.0, 0.005, 100, &mut out)

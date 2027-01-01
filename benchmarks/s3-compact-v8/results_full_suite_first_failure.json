@@ -1,0 +1,31 @@
+{
+  "campaign": "S3_COMPACT_V8",
+  "schema_version": "1.0.0",
+  "head_revision": "16798db296a1bd009d0a1797de6dd907dd32a81a",
+  "status": "STOPPED_ON_FIRST_REPRODUCIBLE_FAILURE",
+  "scope": "diagnostic full repository run only; tests after first failure were not run",
+  "command": "python3 -m pytest -x -vv -o addopts= --tb=long",
+  "timeout_seconds": 180,
+  "memory_limit_mib": 4096,
+  "environment": {
+    "python": "3.12.3",
+    "pytest": "7.4.4",
+    "platform": "Linux-4.4.0-26100-Microsoft-x86_64-with-glibc2.39",
+    "architecture": "x86_64",
+    "windows_git_core_autocrlf": true,
+    "git_ls_files_eol": "i/lf w/crlf attr/ tests/golden/assembly_renderer_candidate_actual/first.assembly.txt"
+  },
+  "result": {
+    "collected": 5411,
+    "passed_before_failure": 91,
+    "failed": 1,
+    "duration_seconds": 5.89,
+    "node_id": "tests/test_assembly_program_text_adapter.py::test_render_supported_program_matches_first_fixture_outputs",
+    "location": "tests/test_assembly_program_text_adapter.py:363",
+    "failure_kind": "CHECKOUT_LINE_ENDING_MISMATCH",
+    "details": "The generated document and normalized expected golden contain LF. FIRST_ACTUAL_OUTPUT.read_bytes() contains CRLF; byte 12 differs. The worktree fixture has 16 CRLF pairs, while its Git index content is LF and .gitattributes has no eol rule.",
+    "traceback_log": "logs/full_repository_first_failure.log"
+  },
+  "interpretation": "Renderer fixture byte comparison fails under this Windows autocrlf checkout. The result is not a compiler semantic regression or an S3 Compact test failure. The suite stopped as requested; FULL_REPOSITORY_TESTS is not PASS.",
+  "fixture_modified": false
+}

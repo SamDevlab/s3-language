@@ -1,0 +1,220 @@
+module s3_mechanics_v2
+
+from s3_sci_core import validate_positive_f64
+from s3_sci_core import validate_nonnegative_f64
+from s3_sci_core import verlet_step_2dof_coupled
+
+fn _cos_approx(x: f64) -> f64:
+    mut two_pi: f64 = 6.283185307179586
+    mut y: f64 = x
+    match y < 0.0:
+        -1:
+            y = -y
+        0:
+            y = y
+        1:
+            y = y
+    while y > two_pi:
+        y = y - two_pi
+    mut pi: f64 = 3.141592653589793
+    mut sign: f64 = 1.0
+    match y > pi:
+        -1:
+            y = y - pi
+            sign = -1.0
+        0:
+            y = y
+        1:
+            y = y
+    mut half_pi: f64 = 1.5707963267948966
+    match y > half_pi:
+        -1:
+            y = pi - y
+            sign = -sign
+        0:
+            y = y
+        1:
+            y = y
+    mut y2: f64 = y * y
+    mut p: f64 = 1.0 - y2 * (0.5 - y2 * (0.041666666666666664 - y2 * (0.001388888888888889 - y2 * (0.0000248015873015873 - y2 * 2.7557319223985893e-7))))
+    return sign * p
+
+fn _accel1(x1: f64, v1: f64, x2: f64, m1: f64, k1: f64, k2: f64, c1: f64, f1: f64) -> f64:
+    return (-(k1 + k2) * x1 + k2 * x2 - c1 * v1 + f1) / m1
+
+fn _accel2(x1: f64, x2: f64, v2: f64, m2: f64, k2: f64, k3: f64, c2: f64, f2: f64) -> f64:
+    return (k2 * x1 - (k2 + k3) * x2 - c2 * v2 + f2) / m2
+
+fn _total_energy_2dof(x1: f64, v1: f64, x2: f64, v2: f64, m1: f64, m2: f64, k1: f64, k2: f64, k3: f64) -> f64:
+    mut ke: f64 = 0.5 * m1 * v1 * v1 + 0.5 * m2 * v2 * v2
+    mut dx: f64 = x2 - x1
+    mut pe: f64 = 0.5 * k1 * x1 * x1 + 0.5 * k2 * dx * dx + 0.5 * k3 * x2 * x2
+    return ke + pe
+
+# Simulate 2-DOF coupled mass-spring-damper with optional external harmonic forcing on m1.
+# method = 0 -> RK4 (supports damping c1, c2 and harmonic forcing f1_amp*cos(omega*t))
+# method = 1 -> Velocity Verlet (conservative/symplectic via s3_sci_core.verlet_step_2dof_coupled)
+# Output slices must have length >= steps + 1.
+export fn simulate_2dof_timeseries(
+    x1_0: f64, v1_0: f64, x2_0: f64, v2_0: f64,
+    m1: f64, m2: f64, k1: f64, k2: f64, k3: f64,
+    c1: f64, c2: f64, f1_amp: f64, omega_f: f64,
+    dt: f64, steps: i64, method: i64,
+    out_t: &mut [f64], out_x1: &mut [f64], out_v1: &mut [f64],
+    out_x2: &mut [f64], out_v2: &mut [f64], out_energy: &mut [f64]
+) -> i64:
+    mut one: i64 = 1
+    match steps < one:
+        -1:
+            return 1
+        0:
+            mut need: i64 = steps + one
+            match len(out_t) < need:
+                -1:
+                    return 1
+                0:
+                    match len(out_x1) < need:
+                        -1:
+                            return 1
+                        0:
+                            match len(out_energy) < need:
+                                -1:
+                                    return 1
+                                0:
+                                    match validate_positive_f64(m1) == 0:
+                                        -1:
+                                            match validate_positive_f64(m2) == 0:
+                                                -1:
+                                                    match validate_positive_f64(dt) == 0:
+                                                        -1:
+                                                            mut x1: f64 = x1_0
+                                                            mut v1: f64 = v1_0
+                                                            mut x2: f64 = x2_0
+                                                            mut v2: f64 = v2_0
+                                                            mut t: f64 = 0.0
+                                                            out_t[0] = t
+                                                            out_x1[0] = x1
+                                                            out_v1[0] = v1
+                                                            out_x2[0] = x2
+                                                            out_v2[0] = v2
+                                                            out_energy[0] = _total_energy_2dof(x1, v1, x2, v2, m1, m2, k1, k2, k3)
+
+                                                            mut vbuf: f64[4] = [0.0, 0.0, 0.0, 0.0]
+                                                            mut i: i64 = 0
+                                                            mut half_dt: f64 = 0.5 * dt
+                                                            while i < steps:
+                                                                match method == to_i64(1):
+                                                                    -1:
+                                                                        mut f_cur: f64 = f1_amp * _cos_approx(omega_f * t)
+                                                                        mut st: i64 = verlet_step_2dof_coupled(x1, v1, x2, v2, m1, m2, k1, k2, k3, f_cur, 0.0, dt, &mut vbuf)
+                                                                        match st == 0:
+                                                                            -1:
+                                                                                x1 = vbuf[0]
+                                                                                v1 = vbuf[1]
+                                                                                x2 = vbuf[2]
+                                                                                v2 = vbuf[3]
+                                                                            0:
+                                                                                return st
+                                                                            1:
+                                                                                return st
+                                                                    0:
+                                                                        mut f_a: f64 = f1_amp * _cos_approx(omega_f * t)
+                                                                        mut f_m: f64 = f1_amp * _cos_approx(omega_f * (t + half_dt))
+                                                                        mut f_b: f64 = f1_amp * _cos_approx(omega_f * (t + dt))
+
+                                                                        mut k1_x1: f64 = v1
+                                                                        mut k1_v1: f64 = _accel1(x1, v1, x2, m1, k1, k2, c1, f_a)
+                                                                        mut k1_x2: f64 = v2
+                                                                        mut k1_v2: f64 = _accel2(x1, x2, v2, m2, k2, k3, c2, 0.0)
+
+                                                                        mut x1_2: f64 = x1 + half_dt * k1_x1
+                                                                        mut v1_2: f64 = v1 + half_dt * k1_v1
+                                                                        mut x2_2: f64 = x2 + half_dt * k1_x2
+                                                                        mut v2_2: f64 = v2 + half_dt * k1_v2
+                                                                        mut k2_x1: f64 = v1_2
+                                                                        mut k2_v1: f64 = _accel1(x1_2, v1_2, x2_2, m1, k1, k2, c1, f_m)
+                                                                        mut k2_x2: f64 = v2_2
+                                                                        mut k2_v2: f64 = _accel2(x1_2, x2_2, v2_2, m2, k2, k3, c2, 0.0)
+
+                                                                        mut x1_3: f64 = x1 + half_dt * k2_x1
+                                                                        mut v1_3: f64 = v1 + half_dt * k2_v1
+                                                                        mut x2_3: f64 = x2 + half_dt * k2_x2
+                                                                        mut v2_3: f64 = v2 + half_dt * k2_v2
+                                                                        mut k3_x1: f64 = v1_3
+                                                                        mut k3_v1: f64 = _accel1(x1_3, v1_3, x2_3, m1, k1, k2, c1, f_m)
+                                                                        mut k3_x2: f64 = v2_3
+                                                                        mut k3_v2: f64 = _accel2(x1_3, x2_3, v2_3, m2, k2, k3, c2, 0.0)
+
+                                                                        mut x1_4: f64 = x1 + dt * k3_x1
+                                                                        mut v1_4: f64 = v1 + dt * k3_v1
+                                                                        mut x2_4: f64 = x2 + dt * k3_x2
+                                                                        mut v2_4: f64 = v2 + dt * k3_v2
+                                                                        mut k4_x1: f64 = v1_4
+                                                                        mut k4_v1: f64 = _accel1(x1_4, v1_4, x2_4, m1, k1, k2, c1, f_b)
+                                                                        mut k4_x2: f64 = v2_4
+                                                                        mut k4_v2: f64 = _accel2(x1_4, x2_4, v2_4, m2, k2, k3, c2, 0.0)
+
+                                                                        mut w: f64 = dt / 6.0
+                                                                        x1 = x1 + w * (k1_x1 + 2.0 * k2_x1 + 2.0 * k3_x1 + k4_x1)
+                                                                        v1 = v1 + w * (k1_v1 + 2.0 * k2_v1 + 2.0 * k3_v1 + k4_v1)
+                                                                        x2 = x2 + w * (k1_x2 + 2.0 * k2_x2 + 2.0 * k3_x2 + k4_x2)
+                                                                        v2 = v2 + w * (k1_v2 + 2.0 * k2_v2 + 2.0 * k3_v2 + k4_v2)
+                                                                    1:
+                                                                        return 2
+                                                                t = t + dt
+                                                                i = i + one
+                                                                out_t[i] = t
+                                                                out_x1[i] = x1
+                                                                out_v1[i] = v1
+                                                                out_x2[i] = x2
+                                                                out_v2[i] = v2
+                                                                out_energy[i] = _total_energy_2dof(x1, v1, x2, v2, m1, m2, k1, k2, k3)
+                                                            return 0
+                                                        0:
+                                                            return 2
+                                                        1:
+                                                            return 2
+                                                0:
+                                                    return 2
+                                                1:
+                                                    return 2
+                                        0:
+                                            return 2
+                                        1:
+                                            return 2
+                                1:
+                                    return 1
+                        1:
+                            return 1
+                1:
+                    return 1
+        1:
+            return 1
+
+export fn compute_energy_drift_ratio(out_energy: &[f64], steps: i64) -> f64:
+    mut one: i64 = 1
+    mut e0: f64 = out_energy[0]
+    match e0 <= 1e-15:
+        -1:
+            return -1.0
+        else:
+            mut max_diff: f64 = 0.0
+            mut i: i64 = 1
+            mut d: f64 = 0.0
+            while i <= steps:
+                d = out_energy[i] - e0
+                match d < 0.0:
+                    -1:
+                        d = -d
+                    else:
+                        d = d
+                match d > max_diff:
+                    -1:
+                        max_diff = d
+                    else:
+                        max_diff = max_diff
+                i = i + one
+            return max_diff / e0
+
+fn main() -> i64:
+    return 0

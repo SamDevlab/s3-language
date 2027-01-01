@@ -1,0 +1,45 @@
+export fn particles_2d_gpu(px: &mut [f64], py: &mut [f64], vx: &mut [f64], vy: &mut [f64], n: i64, dt: f64, gx: f64, gy: f64, box_w: f64, box_h: f64, gid_x: i64) -> i64:
+    mut zero_f: f64 = 0.0
+    mut damp: f64 = -0.9
+    mut x: f64 = 0.0
+    mut y: f64 = 0.0
+    mut nvx: f64 = 0.0
+    mut nvy: f64 = 0.0
+    match (gid_x < n):
+        -1:
+            nvx = vx[gid_x] + gx * dt
+            nvy = vy[gid_x] + gy * dt
+            x = px[gid_x] + nvx * dt
+            y = py[gid_x] + nvy * dt
+            match (x < zero_f):
+                -1:
+                    x = zero_f
+                    nvx = nvx * damp
+                else:
+                    match (x > box_w):
+                        -1:
+                            x = box_w
+                            nvx = nvx * damp
+                        else:
+                            nvx = nvx
+            match (y < zero_f):
+                -1:
+                    y = zero_f
+                    nvy = nvy * damp
+                else:
+                    match (y > box_h):
+                        -1:
+                            y = box_h
+                            nvy = nvy * damp
+                        else:
+                            nvy = nvy
+            px[gid_x] = x
+            py[gid_x] = y
+            vx[gid_x] = nvx
+            vy[gid_x] = nvy
+        else:
+            return 0
+    return 0
+
+fn main() -> i64:
+    return 0

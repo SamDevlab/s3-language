@@ -1,0 +1,17 @@
+fn classify(value: tryte) -> tryte:
+    mut result: tryte = 0
+
+    match value <=> 0:
+        -1:
+            result = -10
+
+        0:
+            result = 0
+
+        1:
+            result = 10
+
+    return result
+
+fn main() -> tryte:
+    return classify(5)

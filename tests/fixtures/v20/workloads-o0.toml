@@ -1,0 +1,16 @@
+[runner]
+timeout_ms = 30000
+max_frames = 1000
+max_instructions = 100000
+optimization = "O0"
+mode = "both"
+
+[[test]]
+name = "array_loop"
+source = "array_loop.s3"
+expected = 29
+
+[[test]]
+name = "module_import"
+sources = ["modules/main.s3", "modules/math.s3"]
+expected = 42

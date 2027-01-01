@@ -1,0 +1,119 @@
+module s3_biomechanics_v2
+
+from s3_sci_core import validate_positive_f64
+
+# Simplified linearized 2-DOF rotational joint/segment model (prototype only; NOT clinical validation):
+#   I1 * th1'' + b1 * th1' + k1 * th1 - k_c * (th2 - th1) = tau1
+#   I2 * th2'' + b2 * th2' + k2 * th2 + k_c * (th2 - th1) = tau2
+export fn simulate_2dof_joint(
+    th1_0: f64, w1_0: f64, th2_0: f64, w2_0: f64,
+    i1: f64, i2: f64, k1: f64, k_c: f64, k2: f64,
+    b1: f64, b2: f64, tau1: f64, tau2: f64,
+    dt: f64, steps: i64,
+    out_t: &mut [f64], out_th1: &mut [f64], out_w1: &mut [f64],
+    out_th2: &mut [f64], out_w2: &mut [f64]
+) -> i64:
+    mut one: i64 = 1
+    match steps < one:
+        -1:
+            return 1
+        0:
+            mut need: i64 = steps + one
+            match len(out_t) < need:
+                -1:
+                    return 1
+                0:
+                    match validate_positive_f64(i1) == 0:
+                        -1:
+                            match validate_positive_f64(i2) == 0:
+                                -1:
+                                    match validate_positive_f64(dt) == 0:
+                                        -1:
+                                            mut th1: f64 = th1_0
+                                            mut w1: f64 = w1_0
+                                            mut th2: f64 = th2_0
+                                            mut w2: f64 = w2_0
+                                            mut t: f64 = 0.0
+                                            out_t[0] = t
+                                            out_th1[0] = th1
+                                            out_w1[0] = w1
+                                            out_th2[0] = th2
+                                            out_w2[0] = w2
+
+                                            mut i: i64 = 0
+                                            mut half_dt: f64 = 0.5 * dt
+                                            while i < steps:
+                                                mut k1_th1: f64 = w1
+                                                mut k1_w1: f64 = (tau1 - b1 * w1 - k1 * th1 + k_c * (th2 - th1)) / i1
+                                                mut k1_th2: f64 = w2
+                                                mut k1_w2: f64 = (tau2 - b2 * w2 - k2 * th2 - k_c * (th2 - th1)) / i2
+
+                                                mut t1_2: f64 = th1 + half_dt * k1_th1
+                                                mut w1_2: f64 = w1 + half_dt * k1_w1
+                                                mut t2_2: f64 = th2 + half_dt * k1_th2
+                                                mut w2_2: f64 = w2 + half_dt * k1_w2
+                                                mut k2_th1: f64 = w1_2
+                                                mut k2_w1: f64 = (tau1 - b1 * w1_2 - k1 * t1_2 + k_c * (t2_2 - t1_2)) / i1
+                                                mut k2_th2: f64 = w2_2
+                                                mut k2_w2: f64 = (tau2 - b2 * w2_2 - k2 * t2_2 - k_c * (t2_2 - t1_2)) / i2
+
+                                                mut t1_3: f64 = th1 + half_dt * k2_th1
+                                                mut w1_3: f64 = w1 + half_dt * k2_w1
+                                                mut t2_3: f64 = th2 + half_dt * k2_th2
+                                                mut w2_3: f64 = w2 + half_dt * k2_w2
+                                                mut k3_th1: f64 = w1_3
+                                                mut k3_w1: f64 = (tau1 - b1 * w1_3 - k1 * t1_3 + k_c * (t2_3 - t1_3)) / i1
+                                                mut k3_th2: f64 = w2_3
+                                                mut k3_w2: f64 = (tau2 - b2 * w2_3 - k2 * t2_3 - k_c * (t2_3 - t1_3)) / i2
+
+                                                mut t1_4: f64 = th1 + dt * k3_th1
+                                                mut w1_4: f64 = w1 + dt * k3_w1
+                                                mut t2_4: f64 = th2 + dt * k3_th2
+                                                mut w2_4: f64 = w2 + dt * k3_w2
+                                                mut k4_th1: f64 = w1_4
+                                                mut k4_w1: f64 = (tau1 - b1 * w1_4 - k1 * t1_4 + k_c * (t2_4 - t1_4)) / i1
+                                                mut k4_th2: f64 = w2_4
+                                                mut k4_w2: f64 = (tau2 - b2 * w2_4 - k2 * t2_4 - k_c * (t2_4 - t1_4)) / i2
+
+                                                mut w: f64 = dt / 6.0
+                                                th1 = th1 + w * (k1_th1 + 2.0 * k2_th1 + 2.0 * k3_th1 + k4_th1)
+                                                w1 = w1 + w * (k1_w1 + 2.0 * k2_w1 + 2.0 * k3_w1 + k4_w1)
+                                                th2 = th2 + w * (k1_th2 + 2.0 * k2_th2 + 2.0 * k3_th2 + k4_th2)
+                                                w2 = w2 + w * (k1_w2 + 2.0 * k2_w2 + 2.0 * k3_w2 + k4_w2)
+
+                                                t = t + dt
+                                                i = i + one
+                                                out_t[i] = t
+                                                out_th1[i] = th1
+                                                out_w1[i] = w1
+                                                out_th2[i] = th2
+                                                out_w2[i] = w2
+                                            return 0
+                                        0:
+                                            return 2
+                                        1:
+                                            return 2
+                                0:
+                                    return 2
+                                1:
+                                    return 2
+                        0:
+                            return 2
+                        1:
+                            return 2
+                1:
+                    return 1
+        1:
+            return 1
+
+export fn compute_joint_mechanical_energy(
+    th1: f64, w1: f64, th2: f64, w2: f64,
+    i1: f64, i2: f64, k1: f64, k_c: f64, k2: f64
+) -> f64:
+    mut ke: f64 = 0.5 * (i1 * w1 * w1 + i2 * w2 * w2)
+    mut dth: f64 = th2 - th1
+    mut pe: f64 = 0.5 * (k1 * th1 * th1 + k2 * th2 * th2 + k_c * dth * dth)
+    return ke + pe
+
+fn main() -> i64:
+    return 0

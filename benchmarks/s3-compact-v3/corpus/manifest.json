@@ -1,0 +1,67 @@
+{
+  "schema_version": "1.0.0",
+  "seed_scheme": "0x533343 + size + category_index * 7919",
+  "sizes_bytes": [
+    16384,
+    262144,
+    1048576
+  ],
+  "files": [
+    {
+      "path": "structured-text-262144B.bin",
+      "category": "structured-text",
+      "size_bytes": 262144,
+      "sha256": "20dfa7128388efecfaff423537c36b0b1eb33a7000492c0694ea62e8aaa5c896",
+      "origin": "deterministic local synthetic fixture; no external corpus material",
+      "license": "not applicable; generated for this benchmark"
+    },
+    {
+      "path": "high-entropy-random-262144B.bin",
+      "category": "high-entropy-random",
+      "size_bytes": 262144,
+      "sha256": "0b2328075b4d33662b459eded29fbb0771a0bbcd839192c05750358a30c1ea00",
+      "origin": "deterministic local synthetic fixture; no external corpus material",
+      "license": "not applicable; generated for this benchmark"
+    },
+    {
+      "path": "far-match-262144B.bin",
+      "category": "far-match",
+      "size_bytes": 262144,
+      "sha256": "9c9fc1d8002cc92de8a9f6b5f5415299fe62295f3d382b6b4d5665832f2cc42f",
+      "origin": "deterministic local synthetic fixture; no external corpus material",
+      "license": "not applicable; generated for this benchmark"
+    },
+    {
+      "path": "structured-text-1048576B.bin",
+      "category": "structured-text",
+      "size_bytes": 1048576,
+      "sha256": "5ca52c833adfe9c485ddd4de4c37e8732272be6936af40611a1dbb3014118a4c",
+      "origin": "deterministic local synthetic fixture; no external corpus material",
+      "license": "not applicable; generated for this benchmark"
+    },
+    {
+      "path": "high-entropy-random-1048576B.bin",
+      "category": "high-entropy-random",
+      "size_bytes": 1048576,
+      "sha256": "458647a0be1e8806b1988a526cafd74160cca3f4ec1951d7c65265e5d6795fda",
+      "origin": "deterministic local synthetic fixture; no external corpus material",
+      "license": "not applicable; generated for this benchmark"
+    },
+    {
+      "path": "far-match-1048576B.bin",
+      "category": "far-match",
+      "size_bytes": 1048576,
+      "sha256": "e9bb3b2aab350d68a127b78dcb2e5e49fb9b03838767d94f07f4ba06b3fff971",
+      "origin": "deterministic local synthetic fixture; no external corpus material",
+      "license": "not applicable; generated for this benchmark"
+    },
+    {
+      "path": "window-distance-16384B.bin",
+      "category": "window-distance",
+      "size_bytes": 16384,
+      "sha256": "32c3a06c6e31e36aa8a4b49d400a4330795347d6564ea30a97578e8f8f050ba5",
+      "origin": "deterministic local synthetic far-match fixture; no external corpus material",
+      "license": "not applicable; generated for this benchmark"
+    }
+  ]
+}

@@ -1,0 +1,122 @@
+module s3_telemetry_frame
+
+from s3_num_toolkit import abs_i64, clamp_i64, vec_checksum_fnv_i64
+
+export fn validate_telemetry_frame(frame: &[i64], length: i64, max_delta: i64) -> trit:
+    mut zero: i64 = 0
+    mut one: i64 = 1
+    mut status: trit = 1
+    match length <=> 4:
+        -1:
+            return -1
+        0:
+            mut noop: i64 = 0
+        1:
+            mut noop: i64 = 0
+    mut magic: i64 = frame[zero]
+    mut declared_payload: i64 = frame[one]
+    match magic <=> 1395864371:
+        -1:
+            return -1
+        0:
+            mut noop: i64 = 0
+        1:
+            return -1
+    match (declared_payload + 3) <=> length:
+        -1:
+            return -1
+        0:
+            mut noop: i64 = 0
+        1:
+            return -1
+    mut sum_payload: i64 = 0
+    mut i: i64 = 2
+    while i < length - 1:
+        mut v: i64 = frame[i]
+        sum_payload = sum_payload + v
+        match i <=> 2:
+            -1:
+                mut noop: i64 = 0
+            0:
+                mut noop: i64 = 0
+            1:
+                mut prev_idx: i64 = i - one
+                mut delta: i64 = abs_i64(v - frame[prev_idx])
+                match delta <=> max_delta:
+                    -1:
+                        mut noop: i64 = 0
+                    0:
+                        mut noop: i64 = 0
+                    1:
+                        status = 0
+        i = i + 1
+    mut expected_trailer: i64 = (magic + sum_payload) - (((magic + sum_payload) / 65521) * 65521)
+    mut last_idx: i64 = length - one
+    match frame[last_idx] <=> expected_trailer:
+        -1:
+            return -1
+        0:
+            mut noop: i64 = 0
+        1:
+            return -1
+    return status
+
+export fn telemetry_digest(frame: &[i64], length: i64) -> i64:
+    return vec_checksum_fnv_i64(frame, length)
+
+export fn compact_telemetry_runs(samples: &[i64], length: i64, out_values: &mut [i64], out_counts: &mut [i64]) -> i64:
+    mut zero: i64 = 0
+    match length <=> 0:
+        -1:
+            return 0
+        0:
+            return 0
+        1:
+            mut noop: i64 = 0
+    mut runs: i64 = 0
+    mut current_val: i64 = clamp_i64(samples[zero], -10000, 10000)
+    mut current_cnt: i64 = 1
+    mut i: i64 = 1
+    while i < length:
+        mut v: i64 = clamp_i64(samples[i], -10000, 10000)
+        match v <=> current_val:
+            -1:
+                out_values[runs] = current_val
+                out_counts[runs] = current_cnt
+                runs = runs + 1
+                current_val = v
+                current_cnt = 1
+            0:
+                current_cnt = current_cnt + 1
+            1:
+                out_values[runs] = current_val
+                out_counts[runs] = current_cnt
+                runs = runs + 1
+                current_val = v
+                current_cnt = 1
+        i = i + 1
+    out_values[runs] = current_val
+    out_counts[runs] = current_cnt
+    return runs + 1
+
+fn main() -> i64:
+    mut one: i64 = 1
+    mut magic: i64 = 1395864371
+    mut sum_p: i64 = 100 + 105 + 105 + 105 + 110 + 112
+    mut trailer: i64 = (magic + sum_p) - (((magic + sum_p) / 65521) * 65521)
+    mut frame: i64[9] = [magic, 6, 100, 105, 105, 105, 110, 112, trailer]
+    mut valid: trit = validate_telemetry_frame(&frame, 9, 25)
+    mut digest: i64 = telemetry_digest(&frame, 9)
+    mut payload: i64[6] = [100, 105, 105, 105, 110, 112]
+    mut r_vals: i64[6] = [0, 0, 0, 0, 0, 0]
+    mut r_cnts: i64[6] = [0, 0, 0, 0, 0, 0]
+    mut run_count: i64 = compact_telemetry_runs(&payload, 6, &mut r_vals, &mut r_cnts)
+    mut status_code: i64 = 0
+    match valid:
+        -1:
+            status_code = -1000
+        0:
+            status_code = 500
+        1:
+            status_code = 1000
+    return status_code + (run_count * 10) + r_cnts[one] + (digest - ((digest / 1000) * 1000))

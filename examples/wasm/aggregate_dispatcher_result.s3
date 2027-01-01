@@ -1,0 +1,18 @@
+fn select(flag: trit, values: tryte[2]) -> tryte[2]:
+    mut output: tryte[2] = [0, 0]
+    match flag:
+        -1:
+            output[0] = values[0] + 1
+            output[1] = values[1] + 1
+        0:
+            output[0] = values[1]
+            output[1] = values[0]
+        1:
+            output[0] = values[0]
+            output[1] = values[1]
+    return output
+
+fn main() -> tryte:
+    values: tryte[2] = [3, 8]
+    output: tryte[2] = select(0, values)
+    return output[0] + output[1]

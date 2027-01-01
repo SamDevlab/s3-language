@@ -1,0 +1,143 @@
+{
+  "schema_version": "1.0.0",
+  "scope": "post-LZ Extended zero-order byte-token estimates; not an implemented entropy codec",
+  "method": "Optimal Huffman code lengths from symbol counts; rANS comparison uses the Shannon lower bound, sparse 2-byte symbol/length table, and 4-byte state assumption.",
+  "references": [
+    "https://www.rfc-editor.org/rfc/rfc1951",
+    "https://arxiv.org/abs/1311.2540"
+  ],
+  "results": [
+    {
+      "input": "source-s3-1024B.bin",
+      "original_bytes": 1024,
+      "codec_id": 3,
+      "lz_extended_payload_bytes": 121,
+      "token_stream_symbol_count": 47,
+      "canonical_huffman": {
+        "estimated_bitstream_bytes_before_table": 76,
+        "estimated_sparse_table_bytes": 104,
+        "estimated_complete_bytes": 180,
+        "max_code_length_bits": 7,
+        "estimated_savings_bytes_vs_lz_payload": -59,
+        "status": "zero-order ideal length model; no bitstream encoder or decoder implemented"
+      },
+      "python_huffman_prototype": {
+        "complete_bytes": 180,
+        "encode_wall_seconds_runs": [
+          0.00012159999999994398,
+          0.00012139999999760676,
+          0.00011960000000499349
+        ],
+        "decode_wall_seconds_runs": [
+          0.00013700000000937962,
+          0.00013580000000956716,
+          0.0001354999999989559
+        ],
+        "encode_wall_seconds_median": 0.00012139999999760676,
+        "decode_wall_seconds_median": 0.00013580000000956716,
+        "encode_mib_per_second": 0.9505320616757093,
+        "decode_mib_per_second": 0.8497392656629357,
+        "python_peak_tracemalloc_bytes_encode": 13040,
+        "roundtrip_verified": true,
+        "runs": 3,
+        "scope": "research-only canonical Huffman byte-token stream; not part of S3C"
+      },
+      "rans": {
+        "zero_order_entropy_lower_bound_bytes": 76,
+        "estimated_sparse_table_bytes": 104,
+        "assumed_state_bytes": 4,
+        "estimated_complete_lower_bound_bytes": 184,
+        "status": "entropy lower-bound estimate only; normalization and state transitions not implemented"
+      },
+      "native_lz_extended_encode_seconds": 0.0006082000000020571
+    },
+    {
+      "input": "structured-text-262144B.bin",
+      "original_bytes": 262144,
+      "codec_id": 3,
+      "lz_extended_payload_bytes": 6133,
+      "token_stream_symbol_count": 44,
+      "canonical_huffman": {
+        "estimated_bitstream_bytes_before_table": 1584,
+        "estimated_sparse_table_bytes": 98,
+        "estimated_complete_bytes": 1682,
+        "max_code_length_bits": 8,
+        "estimated_savings_bytes_vs_lz_payload": 4451,
+        "status": "zero-order ideal length model; no bitstream encoder or decoder implemented"
+      },
+      "python_huffman_prototype": {
+        "complete_bytes": 1682,
+        "encode_wall_seconds_runs": [
+          0.0010434000000003607,
+          0.0010384999999928368,
+          0.0010438999999990983
+        ],
+        "decode_wall_seconds_runs": [
+          0.0023078999999910366,
+          0.0023136999999877617,
+          0.0023119999999892116
+        ],
+        "encode_wall_seconds_median": 0.0010434000000003607,
+        "decode_wall_seconds_median": 0.0023119999999892116,
+        "encode_mib_per_second": 5.6056014783568235,
+        "decode_mib_per_second": 2.529794369613678,
+        "python_peak_tracemalloc_bytes_encode": 14374,
+        "roundtrip_verified": true,
+        "runs": 3,
+        "scope": "research-only canonical Huffman byte-token stream; not part of S3C"
+      },
+      "rans": {
+        "zero_order_entropy_lower_bound_bytes": 1326,
+        "estimated_sparse_table_bytes": 98,
+        "assumed_state_bytes": 4,
+        "estimated_complete_lower_bound_bytes": 1428,
+        "status": "entropy lower-bound estimate only; normalization and state transitions not implemented"
+      },
+      "native_lz_extended_encode_seconds": 0.06667779999999368
+    },
+    {
+      "input": "far-match-262144B.bin",
+      "original_bytes": 262144,
+      "codec_id": 3,
+      "lz_extended_payload_bytes": 232124,
+      "token_stream_symbol_count": 256,
+      "canonical_huffman": {
+        "estimated_bitstream_bytes_before_table": 232016,
+        "estimated_sparse_table_bytes": 522,
+        "estimated_complete_bytes": 232538,
+        "max_code_length_bits": 9,
+        "estimated_savings_bytes_vs_lz_payload": -414,
+        "status": "zero-order ideal length model; no bitstream encoder or decoder implemented"
+      },
+      "python_huffman_prototype": {
+        "complete_bytes": 232538,
+        "encode_wall_seconds_runs": [
+          0.05646790000000124,
+          0.05986939999999663,
+          0.059767500000006635
+        ],
+        "decode_wall_seconds_runs": [
+          0.3032480999999905,
+          0.2937683999999905,
+          0.29980519999999444
+        ],
+        "encode_wall_seconds_median": 0.059767500000006635,
+        "decode_wall_seconds_median": 0.29980519999999444,
+        "encode_mib_per_second": 3.7038640903745312,
+        "decode_mib_per_second": 0.7383817793069916,
+        "python_peak_tracemalloc_bytes_encode": 511615,
+        "roundtrip_verified": true,
+        "runs": 3,
+        "scope": "research-only canonical Huffman byte-token stream; not part of S3C"
+      },
+      "rans": {
+        "zero_order_entropy_lower_bound_bytes": 231881,
+        "estimated_sparse_table_bytes": 522,
+        "assumed_state_bytes": 4,
+        "estimated_complete_lower_bound_bytes": 232407,
+        "status": "entropy lower-bound estimate only; normalization and state transitions not implemented"
+      },
+      "native_lz_extended_encode_seconds": 0.18182910000000163
+    }
+  ]
+}

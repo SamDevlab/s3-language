@@ -1,0 +1,43 @@
+{
+  "benchmark": "native_engine_initialization",
+  "campaign": "S3_COMPACT_V7",
+  "host": {
+    "machine": "x86_64",
+    "python": "3.12.3 (main, Aug 31 2026, 10:18:26) [GCC 13.3.0]",
+    "system": "Linux-4.4.0-26100-Microsoft-x86_64-with-glibc2.39"
+  },
+  "method": {
+    "cache_directory": "/tmp/s3c-v7-native-cold-final-lidonk_l",
+    "cache_directory_started_empty": true,
+    "cold_and_warm_are_separate_python_processes": true,
+    "measurement": "time.perf_counter around NativeS3Engine(max_block_bytes=1048576)"
+  },
+  "runs": [
+    {
+      "phase": "cold_cache",
+      "timings": {
+        "cache_hit": false,
+        "cache_seconds": 1.9708772999999837,
+        "fingerprint_seconds": 0.18922299999996994,
+        "library_load_seconds": 0.0008912999999779458,
+        "native_build_seconds": 1.9470471000000202,
+        "total_initialization_seconds": 2.1720302999999603,
+        "workspace_seconds": 0.0064515000000255895
+      },
+      "wall_seconds": 2.1720627000000263
+    },
+    {
+      "phase": "warm_new_process",
+      "timings": {
+        "cache_hit": true,
+        "cache_seconds": 0.009929199999987759,
+        "fingerprint_seconds": 0.13843209999998862,
+        "library_load_seconds": 0.0005492999999887616,
+        "native_build_seconds": 0.0,
+        "total_initialization_seconds": 0.15837900000002492,
+        "workspace_seconds": 0.005077400000004673
+      },
+      "wall_seconds": 0.15840420000000677
+    }
+  ]
+}

@@ -1,0 +1,54 @@
+module s3_fem_1d_bar
+
+# Phase D Prototype 2 (Structural Engineering): 2-Element 1D Axial Bar FEM
+# Fixed left node u0 = 0; free nodes (u1, u2) assembled into global 2x2 stiffness matrix K.
+# Reuses s3_sci_core (mat_2x2_solve, validate_positive_f64).
+
+from s3_sci_core import validate_positive_f64
+from s3_sci_core import mat_2x2_solve
+
+export fn ffi_solve_bar_2elem(
+    ea1: f64, l1: f64,
+    ea2: f64, l2: f64,
+    f1: f64, f2: f64,
+    u_out: &mut [f64]
+) -> i64:
+    match len(u_out) < to_i64(2):
+        -1:
+            return 1
+        0:
+            match validate_positive_f64(ea1) == 0:
+                -1:
+                    match validate_positive_f64(l1) == 0:
+                        -1:
+                            match validate_positive_f64(ea2) == 0:
+                                -1:
+                                    match validate_positive_f64(l2) == 0:
+                                        -1:
+                                            mut k1: f64 = ea1 / l1
+                                            mut k2: f64 = ea2 / l2
+                                            mut k_mat: f64[4] = [k1 + k2, -k2, -k2, k2]
+                                            mut rhs: f64[2] = [f1, f2]
+                                            return mat_2x2_solve(&k_mat, &rhs, u_out, 0.000000000001)
+                                        0:
+                                            return 2
+                                        1:
+                                            return 2
+                                0:
+                                    return 2
+                                1:
+                                    return 2
+                        0:
+                            return 2
+                        1:
+                            return 2
+                0:
+                    return 2
+                1:
+                    return 2
+        1:
+            return 1
+
+fn main() -> i64:
+    mut u: f64[2] = [0.0, 0.0]
+    return ffi_solve_bar_2elem(1000.0, 1.0, 1000.0, 1.0, 0.0, 100.0, &mut u)

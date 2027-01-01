@@ -1,0 +1,20 @@
+{
+  "campaign": "S3_COMPACT_V8",
+  "classification": "TRANSIENT_SOURCE_COLLISION",
+  "valid_baseline_result": false,
+  "attempt": {
+    "command": "python3 benchmarks/s3-compact-v8/run_local_matrix.py --repo . --revision 16798db296a1bd009d0a1797de6dd907dd32a81a --output benchmarks/s3-compact-v8/results_local_matrix.json --module-timeout 180 --suite-timeout 180 --memory-limit-mib 4096",
+    "scope": "initial full matrix, interrupted before report generation",
+    "affected_module": "tests/test_s3_compact_v3.py",
+    "observed_summary": "17 failed, 2 passed in 40.52s",
+    "failure": "SemanticError: 148:37: semantic error: duplicate ternary case 1"
+  },
+  "cause": {
+    "temporary_file": "s3_compact/native_shared_dictionary.s3",
+    "mechanism": "native_engine.py collects native_*.s3 by glob; the transient prototype was compiled as part of the native codec sources and introduced a duplicate ternary case.",
+    "resolution": "The temporary file was moved outside the native_*.s3 glob before the focused rerun.",
+    "after_resolution_native_glob": ["native_api.s3", "native_lz_extended.s3", "native_rle.s3"]
+  },
+  "evidence_log": "logs/transient-source-collision/test_s3_compact_v3.py.log",
+  "interpretation": "This run occurred while source files were being edited concurrently. Its failures are excluded from V8 baseline and acceptance results; versioned tests are rerun after the glob is clean."
+}

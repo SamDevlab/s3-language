@@ -1,0 +1,128 @@
+{
+  "schema_version": "1.0.0",
+  "method": "phase timings are untraced; process peak RSS is measured per child; each size has an independent timeout",
+  "environment": {
+    "python": "3.11.9",
+    "platform": "win32"
+  },
+  "runs": 1,
+  "timeout_seconds_per_size": 30.0,
+  "results": [
+    {
+      "status": "complete",
+      "cold_codec_init_after_compile_seconds": 7.199999913609645e-06,
+      "cold_first_s3_decode_seconds": 1.663952399999971,
+      "cold_first_s3_encode_seconds": 5.32210120000002,
+      "cold_s3_compile_seconds": 0.124123900000086,
+      "cprofile_sample_input_bytes": 76,
+      "cprofile_top_runtime_functions": [
+        {
+          "calls": 4,
+          "cumulative_seconds": 0.2449899,
+          "function": "ir_emulator.py:123(_execute_function)",
+          "primitive_calls": 1,
+          "total_seconds": 0.1900212
+        },
+        {
+          "calls": 1697,
+          "cumulative_seconds": 0.0250971,
+          "function": "ir_emulator.py:375(_write)",
+          "primitive_calls": 1697,
+          "total_seconds": 0.0023173
+        },
+        {
+          "calls": 2082,
+          "cumulative_seconds": 0.018220800000000002,
+          "function": "ir_emulator.py:365(_register_type)",
+          "primitive_calls": 2082,
+          "total_seconds": 0.0030046
+        },
+        {
+          "calls": 4164,
+          "cumulative_seconds": 0.014176900000000001,
+          "function": "ir_emulator.py:366(<genexpr>)",
+          "primitive_calls": 4164,
+          "total_seconds": 0.014176900000000001
+        },
+        {
+          "calls": 2239,
+          "cumulative_seconds": 0.0104332,
+          "function": "ir_emulator.py:384(_store_value)",
+          "primitive_calls": 2239,
+          "total_seconds": 0.0054283000000000005
+        },
+        {
+          "calls": 346,
+          "cumulative_seconds": 0.0025771,
+          "function": "ir_emulator.py:425(_execute_dynamic_builtin)",
+          "primitive_calls": 346,
+          "total_seconds": 0.0007702000000000001
+        },
+        {
+          "calls": 3905,
+          "cumulative_seconds": 0.0017927000000000002,
+          "function": "ir_emulator.py:369(_read)",
+          "primitive_calls": 3905,
+          "total_seconds": 0.0017927000000000002
+        },
+        {
+          "calls": 542,
+          "cumulative_seconds": 0.0017365000000000002,
+          "function": "ir_emulator.py:380(_memory_type)",
+          "primitive_calls": 542,
+          "total_seconds": 0.0007983
+        },
+        {
+          "calls": 153,
+          "cumulative_seconds": 0.0009779,
+          "function": "dynamic.py:491(push)",
+          "primitive_calls": 153,
+          "total_seconds": 0.00037410000000000004
+        },
+        {
+          "calls": 1423,
+          "cumulative_seconds": 0.0008549,
+          "function": "ir_emulator.py:94(_width)",
+          "primitive_calls": 1423,
+          "total_seconds": 0.0008549
+        },
+        {
+          "calls": 1008,
+          "cumulative_seconds": 0.0008488,
+          "function": "ir_emulator.py:323(<genexpr>)",
+          "primitive_calls": 1008,
+          "total_seconds": 0.0005369
+        },
+        {
+          "calls": 1084,
+          "cumulative_seconds": 0.0006607000000000001,
+          "function": "ir_emulator.py:381(<genexpr>)",
+          "primitive_calls": 1084,
+          "total_seconds": 0.0006607000000000001
+        }
+      ],
+      "host_archive_raw_compress_seconds_median": 0.20336490000011054,
+      "host_archive_raw_decompress_seconds_median": 0.2918303999999807,
+      "input_sha256": "1724856074ad9d1370b0e34e4eff77c182e55b2dc33388d7681906bae53a1565",
+      "integrity_operation_seconds": {
+        "crc32_median": 2.4999999936881068e-05,
+        "sha256_median": 3.0800000104136416e-05
+      },
+      "prepared_ir_dispatch_and_s3_loop_seconds_median": 0.026885499999934837,
+      "process_peak_rss_bytes": 32468992,
+      "python_reference_codec_id": 0,
+      "python_reference_payload_bytes": 16384,
+      "python_reference_rle_decode_seconds_median": 6.299999995462713e-06,
+      "python_reference_rle_encode_seconds_median": 0.01087680000000546,
+      "python_to_dynamicbytes_conversion_seconds_median": 1.5100000041456951e-05,
+      "result_bytes_copy_seconds_median": 6.20000002982124e-06,
+      "runs": 1,
+      "s3_codec_id": 0,
+      "s3_decode_end_to_end_seconds_median": 1.5632945999999492,
+      "s3_encode_end_to_end_seconds_median": 5.470704699999942,
+      "s3_payload_bytes": 16384,
+      "size_bytes": 16384,
+      "warm_codec_init_seconds_median": 2.8000000611427822e-06
+    }
+  ]
+}

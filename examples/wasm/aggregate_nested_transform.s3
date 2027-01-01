@@ -1,0 +1,20 @@
+fn make_array(seed: tryte) -> tryte[3]:
+    mut values: tryte[3] = [0, 0, 0]
+    values[0] = seed
+    values[1] = seed + 1
+    values[2] = seed + 2
+    return values
+
+fn transform(values: tryte[3], bias: tryte) -> tryte[3]:
+    mut output: tryte[3] = values
+    for index: tryte in range(0, len(output)):
+        output[index] = output[index] + bias
+    return output
+
+fn summarize(values: tryte[3]) -> tryte:
+    return values[0] + values[1] + values[2]
+
+fn main() -> tryte:
+    first: tryte = summarize(transform(make_array(1), 2))
+    second: tryte = summarize(transform(make_array(4), -1))
+    return first + second

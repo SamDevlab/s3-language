@@ -1,0 +1,15 @@
+fn read_at(index: tryte) -> tryte:
+    values: tryte[3] = [10, 20, 30]
+    return values[index]
+
+fn write_at(index: tryte, value: tryte) -> tryte:
+    mut values: tryte[2] = [7, 9]
+    values[index] = value
+    return values[index]
+
+fn read_one(index: tryte) -> tryte:
+    values: tryte[1] = [7]
+    return values[index]
+
+fn main() -> tryte:
+    return write_at(1, 12)

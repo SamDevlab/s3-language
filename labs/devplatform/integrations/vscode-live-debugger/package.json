@@ -1,0 +1,50 @@
+{
+  "name": "s3-live-debugger",
+  "displayName": "S3 Live Debugger",
+  "description": "Hosted S3 observer debugging from the current S3 checkout.",
+  "version": "0.1.0",
+  "publisher": "s3-devplatform",
+  "engines": { "vscode": "^1.85.0" },
+  "categories": ["Debuggers"],
+  "main": "./extension.js",
+  "activationEvents": ["onDebugResolve:s3-live"],
+  "contributes": {
+    "debuggers": [
+      {
+        "type": "s3-live",
+        "label": "S3 Live Debugger",
+        "languages": ["s3"],
+        "configurationAttributes": {
+          "launch": {
+            "required": ["program"],
+            "properties": {
+              "program": { "type": "string", "description": "Workspace .s3 file to execute." },
+              "stopOnEntry": { "type": "boolean", "default": true },
+              "entry": { "type": "string", "default": "main" },
+              "optimization": { "type": "string", "enum": ["O0", "O1"], "default": "O0" }
+            }
+          }
+        },
+        "initialConfigurations": [
+          {
+            "type": "s3-live",
+            "request": "launch",
+            "name": "S3: Launch current file",
+            "program": "${file}",
+            "stopOnEntry": true
+          }
+        ]
+      }
+    ],
+    "configuration": {
+      "title": "S3 Live Debugger",
+      "properties": {
+        "s3LiveDebugger.pythonPath": {
+          "type": "string",
+          "default": "python",
+          "description": "Python executable containing the S3 DevPlatform package."
+        }
+      }
+    }
+  }
+}

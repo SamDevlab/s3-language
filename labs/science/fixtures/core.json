@@ -1,0 +1,168 @@
+{
+  "format_version": 1,
+  "cases": [
+    {
+      "id": "dot_signed",
+      "kernel": "dot_product",
+      "left": [1.0, -2.0, 3.5, 4.0],
+      "right": [0.5, 2.0, -1.0, 3.0],
+      "result": "value",
+      "expected": 5.0
+    },
+    {
+      "id": "dot_empty",
+      "kernel": "dot_product",
+      "left": [],
+      "right": [],
+      "result": "status",
+      "expected": 0
+    },
+    {
+      "id": "dot_mismatched_lengths",
+      "kernel": "dot_product",
+      "left": [1.0],
+      "right": [1.0, 2.0],
+      "result": "status",
+      "expected": 1
+    },
+    {
+      "id": "mean_mixed",
+      "kernel": "mean",
+      "values": [-3.0, 1.0, 2.0, 8.0],
+      "result": "value",
+      "expected": 2.0
+    },
+    {
+      "id": "mean_single",
+      "kernel": "mean",
+      "values": [7.25],
+      "result": "value",
+      "expected": 7.25
+    },
+    {
+      "id": "mean_empty",
+      "kernel": "mean",
+      "values": [],
+      "result": "status",
+      "expected": 2
+    },
+    {
+      "id": "covariance_known_4_3",
+      "kernel": "population_covariance",
+      "left": [1.0, 2.0, 3.0],
+      "right": [2.0, 4.0, 6.0],
+      "result": "value",
+      "expected": 1.3333333333333333
+    },
+    {
+      "id": "covariance_negative",
+      "kernel": "population_covariance",
+      "left": [1.0, 2.0, 4.0],
+      "right": [6.0, 5.0, 3.0],
+      "result": "value",
+      "expected": -1.5555555555555556
+    },
+    {
+      "id": "covariance_mismatched_lengths",
+      "kernel": "population_covariance",
+      "left": [1.0, 2.0],
+      "right": [3.0],
+      "result": "status",
+      "expected": 1
+    },
+    {
+      "id": "covariance_empty",
+      "kernel": "population_covariance",
+      "left": [],
+      "right": [],
+      "result": "status",
+      "expected": 2
+    },
+    {
+      "id": "trapezoid_linear",
+      "kernel": "trapezoidal_integral",
+      "samples": [0.0, 0.5, 1.0, 1.5],
+      "spacing": 0.5,
+      "result": "value",
+      "expected": 1.125
+    },
+    {
+      "id": "trapezoid_constant",
+      "kernel": "trapezoidal_integral",
+      "samples": [2.0, 2.0, 2.0],
+      "spacing": 0.25,
+      "result": "value",
+      "expected": 1.0
+    },
+    {
+      "id": "trapezoid_too_few_samples",
+      "kernel": "trapezoidal_integral",
+      "samples": [1.0],
+      "spacing": 0.5,
+      "result": "status",
+      "expected": 2
+    },
+    {
+      "id": "trapezoid_nonpositive_spacing",
+      "kernel": "trapezoidal_integral",
+      "samples": [0.0, 1.0],
+      "spacing": 0.0,
+      "result": "status",
+      "expected": 3
+    },
+    {
+      "id": "matvec_2x3_row0",
+      "kernel": "matrix_vector_product",
+      "matrix": [1.0, 2.0, 3.0, 4.0, 5.0, 6.0],
+      "vector": [7.0, 8.0, 9.0],
+      "output_index": 0,
+      "result": "value",
+      "expected": 50.0
+    },
+    {
+      "id": "matvec_2x3_row1",
+      "kernel": "matrix_vector_product",
+      "matrix": [1.0, 2.0, 3.0, 4.0, 5.0, 6.0],
+      "vector": [7.0, 8.0, 9.0],
+      "output_index": 1,
+      "result": "value",
+      "expected": 122.0
+    },
+    {
+      "id": "matvec_zero_row",
+      "kernel": "matrix_vector_product",
+      "matrix": [1.0, -1.0, 2.0, 2.0],
+      "vector": [3.0, 3.0],
+      "output_index": 0,
+      "result": "value",
+      "expected": 0.0
+    },
+    {
+      "id": "matvec_nonrectangular_status",
+      "kernel": "matrix_vector_product",
+      "matrix": [1.0, 2.0, 3.0],
+      "vector": [4.0, 5.0],
+      "output_index": 0,
+      "result": "status",
+      "expected": 1
+    },
+    {
+      "id": "matvec_row_out_of_range_status",
+      "kernel": "matrix_vector_product",
+      "matrix": [1.0, 0.0, 0.0, 1.0],
+      "vector": [2.0, 3.0],
+      "output_index": 2,
+      "result": "status",
+      "expected": 1
+    },
+    {
+      "id": "matvec_empty_matrix_status",
+      "kernel": "matrix_vector_product",
+      "matrix": [],
+      "vector": [1.0],
+      "output_index": 0,
+      "result": "status",
+      "expected": 1
+    }
+  ]
+}

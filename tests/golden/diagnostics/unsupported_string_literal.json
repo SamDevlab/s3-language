@@ -1,0 +1,17 @@
+[
+  {
+    "category": "semantic",
+    "code": "S3E_SEMANTIC_UNSUPPORTED_STRING_OPERATION",
+    "function": "main",
+    "message": "string concatenation requires a compile-time static text expression",
+    "phase": "semantic",
+    "schema": "s3-diagnostic",
+    "schema_version": "1.0.0",
+    "severity": "error",
+    "source": {
+      "column": 26,
+      "line": 4,
+      "offset": 103
+    }
+  }
+]

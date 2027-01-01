@@ -1,0 +1,17 @@
+{
+  "campaign": "S3_COMPACT_V7",
+  "benchmark": "integrity_runtime_revalidation",
+  "status": "INCOMPLETE_TIMEOUT",
+  "source_file_count": 6497,
+  "source_bytes": 1621697,
+  "source_manifest_sha256": "c8408bd8e1358520516981318a2d1f396431e76a059ecc90c3c35b4257abe25e",
+  "attempt": {"profile": "balanced", "group_size_bytes": 1048576, "runs": 3, "selective_targets": 17, "wall_limit_seconds": 600},
+  "final_code_archives_repacked": [
+    {"format": "S3SOLID V1", "archive_bytes": 598979, "archive_sha256": "548f52a57afebd2143a048ba54d4bf5b9436b592113e2768abdd4b8c31bf9bdb"},
+    {"format": "S3SOLID V2 file-sha256", "archive_bytes": 462528, "archive_sha256": "d029bd613633ac633bd69ba16507281be8fb39865ca27c076f6c6ce3c1e9eca1"},
+    {"format": "S3SOLID V3 file-sha256", "archive_bytes": 462530, "archive_sha256": "9dae8139963f09c067fccea85f5d5768a43634b87a619e181ac097547e965a4e"},
+    {"format": "S3SOLID V3 group-sha256", "archive_bytes": 254682, "archive_sha256": "d86b68dba18d621fc4e15380d61940d09aff3ed5117411c61ad2efe6c20eeade"}
+  ],
+  "verification": "All four deterministic archive hashes equal the complete benchmark artifact. The harness reached the single full extraction step for V3 group-sha256 after pack and full-test verification, then the 600 second wall timeout fired before completion.",
+  "interpretation": "Archive contents, sizes, and deterministic hashes reproduced with final code. This attempt provides no final-code runtime median for the V3 group-sha256 full extraction. Retain the complete earlier timing artifact and the timeout as a separate adverse result."
+}

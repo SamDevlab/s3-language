@@ -1,0 +1,8 @@
+fn dobro(x: tryte) -> tryte:
+    return x + x
+
+fn soma(a: tryte, b: tryte) -> tryte:
+    return a + b
+
+fn main() -> tryte:
+    return soma(dobro(10), 1)

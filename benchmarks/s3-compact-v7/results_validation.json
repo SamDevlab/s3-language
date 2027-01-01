@@ -1,0 +1,114 @@
+{
+  "campaign": "S3_COMPACT_V7",
+  "corrected_broad_attempt": {
+    "failures_before_stop": 0,
+    "full_repository_tests_pass": false,
+    "result": "INCOMPLETE; manually stopped after 216 completed PASSED cases, at 4 percent progress, after 4 minutes 47 seconds",
+    "stop_reason": "bounded diagnostic run; repository suite throughput was too low to claim full completion"
+  },
+  "environment": {
+    "memory_limit_bytes": 8589934592,
+    "per_test_deadline_seconds": 45,
+    "platform": "WSL Linux x86-64",
+    "python": "3.12.3"
+  },
+  "first_broad_attempt": {
+    "cause": "Linux git could not resolve the Windows absolute .git worktree pointer (C:/Users/...); direct git rev-parse failed before tests",
+    "classification": "TEST_ENVIRONMENT_CONFIGURATION",
+    "command_scope": "non-renderer repository suite, fail-fast disabled",
+    "observed_failure": "test_git_metadata expected get_git_commit() != 'unavailable'",
+    "result": "INCOMPLETE; manually terminated after 233 completed cases and roughly 11 minutes CPU"
+  },
+  "isolated_reproductions": [
+    {
+      "duration_seconds": 4.41,
+      "environment_fix": "set GIT_DIR, GIT_COMMON_DIR, and GIT_WORK_TREE to WSL paths",
+      "result": "PASSED",
+      "test": "tests/test_benchmark_runner.py::test_git_metadata"
+    },
+    {
+      "duration_seconds": 0.84,
+      "result": "PASSED",
+      "test": "tests/test_benchmark_runner.py::test_cli_help"
+    },
+    {
+      "duration_seconds": 21.45,
+      "result": "PASSED",
+      "test": "tests/test_compiler_ng_ir_bridge.py::test_ng_ir_v7_generic_vector_new_is_explicit_and_executable[tryte-tryte_vector_new]"
+    }
+  ],
+  "local_static_gates": {
+    "asan_ubsan": "NOT_RUN",
+    "native_linux_x86_64_build": "PASS",
+    "py_compile_benchmark_and_v7_tests": "PASS",
+    "python_compileall_s3_compact": "PASS",
+    "ruff": "UNAVAILABLE: No module named ruff",
+    "standalone_fuzzer": "NOT_RUN; existing bounded deterministic malformed-payload tests remain"
+  },
+  "nonrenderer_collection": {
+    "excluded": [
+      "tests/test_assembly_*.py",
+      "tests/test_s3_renderer_*.py",
+      "tests/test_compare_assembly_renderer.py",
+      "tests/test_s3_compact_v7_dictionary.py"
+    ],
+    "tests_collected": 5006
+  },
+  "remote_ci": {
+    "annotation": "The job was not started because recent account payments have failed or your spending limit needs to be increased.",
+    "current_pr": {
+      "annotation": "The job was not started because recent account payments have failed or your spending limit needs to be increased.",
+      "base": "feat/s3-compact-v6",
+      "check_rollup": "all 14 checks completed with FAILURE within about 5 seconds of start",
+      "checks_observed": 14,
+      "classification": "BLOCKED_BY_BILLING / JOB_NOT_STARTED",
+      "diagnostics_sampled": [
+        "package-gate / 128873203841",
+        "test (3.11, unit) / 128873203788"
+      ],
+      "head_revision": "805db1f5f58c9681420d978d1e5ab2bf7c68e969",
+      "jobs_and_logs": "unavailable; no steps were created",
+      "number": 344,
+      "rerun_or_bypass": "not attempted"
+    },
+    "diagnostic_check": "ssa-per-pass-verification / 128805868548",
+    "head_revision": "aa9cb2113078ee6ff576abdbc428ca6e0d8242ac",
+    "job_state": "JOB_NOT_STARTED",
+    "reference_pr": "#343",
+    "rerun_or_bypass": "not attempted",
+    "status": "BLOCKED_BY_BILLING",
+    "steps_and_logs": "unavailable"
+  },
+  "renderer_baseline_diagnosis": {
+    "cause": "with core.autocrlf=true, tracked actual fixtures are CRLF while renderer output bytes are LF",
+    "cleanup": "all three tracked fixtures restored to HEAD; no compiler or renderer source changed",
+    "temporary_reproduction": "normalizing the three actual fixture files to LF made the first case pass; after 118 cases, test_adapter_paths_compare_check_passes exceeded the 45 second per-test readiness deadline",
+    "test": "tests/test_assembly_program_text_adapter.py::test_render_supported_program_matches_first_fixture_outputs"
+  },
+  "renderer_targeted_reproductions": [
+    {
+      "compiler_or_renderer_source_changed": false,
+      "duration_seconds": 0.78,
+      "result": "FAILED_ENVIRONMENT_LINE_ENDING_MISMATCH",
+      "test": "tests/test_assembly_program_text_adapter.py::test_render_supported_program_matches_first_fixture_outputs",
+      "traceback": "tests/test_assembly_program_text_adapter.py:363: document.utf8_bytes == actual; first differing byte at index 12: LF in rendered output versus CR in tracked actual fixture; core.autocrlf=true."
+    },
+    {
+      "compiler_or_renderer_source_changed": false,
+      "deadline_seconds": 45,
+      "duration_seconds": 46.0,
+      "result": "FAILED_PER_TEST_DEADLINE",
+      "test": "tests/test_assembly_program_text_adapter.py::test_adapter_paths_compare_check_passes",
+      "traceback": "tests/test_assembly_program_text_adapter.py:909 -> subprocess.run in _run_tool at line 76 -> selectors.PollSelector.select -> TimeoutError: per-test deadline exceeded (45s). The child compare_assembly_renderer.py --check was killed with return code -9."
+    }
+  ],
+  "s3_compact_regression": {
+    "command": "find tests -maxdepth 1 -type f -name \"test_s3_compact*.py\" ! -name \"test_s3_compact_v7_dictionary.py\" -print0 | xargs -0 python3 -m pytest -q -o addopts=",
+    "duration_seconds": 64.59,
+    "failed": 0,
+    "passed": 114,
+    "result": "PASSED",
+    "scope": "all S3 Compact versioned and unversioned tests; removed dictionary no-go test excluded"
+  },
+  "status": "INCOMPLETE"
+}

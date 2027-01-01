@@ -1,0 +1,58 @@
+{
+  "source_revision": "16798db296a1bd009d0a1797de6dd907dd32a81a",
+  "tracked_file_count": 13,
+  "files": [
+    {
+      "path": "benchmarks/s3-compact-v7/README.md",
+      "sha256": "01fdc2a813d97b07e028d13569c45bf3be652975cf8ac8dbc2b8dc1bb7b37528"
+    },
+    {
+      "path": "benchmarks/s3-compact-v7/bench_integrity_runtime.py",
+      "sha256": "c49f6c96337131757ee388fed5af60eda1e20ab75b2393948a48eecd5a3a3f5f"
+    },
+    {
+      "path": "benchmarks/s3-compact-v7/results_cpython_balanced_1m_failure.json",
+      "sha256": "e243d8fc5638ee4cae0dfafff1f2e356ee2e1b92909634a5a8923bee3bb733fd"
+    },
+    {
+      "path": "benchmarks/s3-compact-v7/results_cpython_fast_64k_failure.json",
+      "sha256": "4f5cc808f3e5a885caa1ea009ac9c017b4fbca8112c085bccd1ed5fc88069db3"
+    },
+    {
+      "path": "benchmarks/s3-compact-v7/results_dictionary_no_go.json",
+      "sha256": "46d7acb2353c9f8e3214e5509c8b44dd947e7c1ee7d657ca970181bd1bf18266"
+    },
+    {
+      "path": "benchmarks/s3-compact-v7/results_huffman_no_go.json",
+      "sha256": "80b0ef42c12413aec79655dea0cf164f7e7db62b4d5f952f91343e9a44e94877"
+    },
+    {
+      "path": "benchmarks/s3-compact-v7/results_mixed_integrity_balanced_1m.json",
+      "sha256": "ca3bcdb050efc29d2c291118e5d13ec44545044ede2145929f04af34065f1973"
+    },
+    {
+      "path": "benchmarks/s3-compact-v7/results_mixed_integrity_balanced_64k.json",
+      "sha256": "7c7f70b77ad0020c28f206f01a56236bb2614349238de4533bf86270eb3caa7e"
+    },
+    {
+      "path": "benchmarks/s3-compact-v7/results_mixed_integrity_fast_64k.json",
+      "sha256": "f0698ba35ba6d265369856811c170cb6f8cb30dd2a55a88613316cb1cf9545d7"
+    },
+    {
+      "path": "benchmarks/s3-compact-v7/results_native_initialization.json",
+      "sha256": "da215a41e57fb7fd6f5fa5f9e971a3d6f5701917593cd395c6f0c8fc59c97d5b"
+    },
+    {
+      "path": "benchmarks/s3-compact-v7/results_small_files_integrity_runtime.json",
+      "sha256": "a7cf325cb1ee3897560a4ccf575df48931edf6590c22b8dc11d8d55d40a9441f"
+    },
+    {
+      "path": "benchmarks/s3-compact-v7/results_small_files_revalidation_timeout.json",
+      "sha256": "7438a20f1f553c8b79fa2d053df5a2edd453c9d4dc046577f86d60b4e7376dab"
+    },
+    {
+      "path": "benchmarks/s3-compact-v7/results_validation.json",
+      "sha256": "ed64604c972042906791957bd8bfef2f9c1cdcec09925658d460447fb5151304"
+    }
+  ]
+}

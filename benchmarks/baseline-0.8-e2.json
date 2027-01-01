@@ -1,0 +1,300 @@
+{
+  "baseline_format_version": "1.0.0",
+  "benchmark_format_version": "1.1.0",
+  "workloads": {
+    "minimal": {
+      "O0": {
+        "expected_return": 0,
+        "ir": {
+          "function_count": 1,
+          "block_count": 1,
+          "instruction_count": 2
+        },
+        "s3_assembly": {
+          "function_count": 1,
+          "block_count": 1,
+          "opcode_count": 2,
+          "textual_size_bytes": 144,
+          "sha256": "1b48c4e988cc4460a8de8899d68c10551083873860f01ec7265cdc64a86072a6"
+        },
+        "execution": {
+          "executed_s3_opcodes": 2,
+          "maximum_frame_depth_observed": 1,
+          "function_call_count": 0
+        }
+      },
+      "O1": {
+        "expected_return": 0,
+        "ir": {
+          "function_count": 1,
+          "block_count": 1,
+          "instruction_count": 2
+        },
+        "s3_assembly": {
+          "function_count": 1,
+          "block_count": 1,
+          "opcode_count": 2,
+          "textual_size_bytes": 144,
+          "sha256": "1b48c4e988cc4460a8de8899d68c10551083873860f01ec7265cdc64a86072a6"
+        },
+        "execution": {
+          "executed_s3_opcodes": 2,
+          "maximum_frame_depth_observed": 1,
+          "function_call_count": 0
+        }
+      }
+    },
+    "arithmetic": {
+      "O0": {
+        "expected_return": 42,
+        "ir": {
+          "function_count": 1,
+          "block_count": 1,
+          "instruction_count": 22
+        },
+        "s3_assembly": {
+          "function_count": 1,
+          "block_count": 1,
+          "opcode_count": 22,
+          "textual_size_bytes": 1378,
+          "sha256": "53a0306c83c156a24944185dc252ed5cf3bf8d3033303d2530cc9a9c93ca43ad"
+        },
+        "execution": {
+          "executed_s3_opcodes": 22,
+          "maximum_frame_depth_observed": 1,
+          "function_call_count": 0
+        }
+      },
+      "O1": {
+        "expected_return": 42,
+        "ir": {
+          "function_count": 1,
+          "block_count": 1,
+          "instruction_count": 22
+        },
+        "s3_assembly": {
+          "function_count": 1,
+          "block_count": 1,
+          "opcode_count": 22,
+          "textual_size_bytes": 1378,
+          "sha256": "53a0306c83c156a24944185dc252ed5cf3bf8d3033303d2530cc9a9c93ca43ad"
+        },
+        "execution": {
+          "executed_s3_opcodes": 22,
+          "maximum_frame_depth_observed": 1,
+          "function_call_count": 0
+        }
+      }
+    },
+    "branches": {
+      "O0": {
+        "expected_return": 1,
+        "ir": {
+          "function_count": 2,
+          "block_count": 9,
+          "instruction_count": 47
+        },
+        "s3_assembly": {
+          "function_count": 2,
+          "block_count": 9,
+          "opcode_count": 47,
+          "textual_size_bytes": 3079,
+          "sha256": "39e09386df3cf5a1e1b0a402d41ecf9c142b7fbc9bab4af16aeb40a5cda21f8d"
+        },
+        "execution": {
+          "executed_s3_opcodes": 48,
+          "maximum_frame_depth_observed": 2,
+          "function_call_count": 2
+        }
+      },
+      "O1": {
+        "expected_return": 1,
+        "ir": {
+          "function_count": 2,
+          "block_count": 9,
+          "instruction_count": 47
+        },
+        "s3_assembly": {
+          "function_count": 2,
+          "block_count": 9,
+          "opcode_count": 47,
+          "textual_size_bytes": 3079,
+          "sha256": "39e09386df3cf5a1e1b0a402d41ecf9c142b7fbc9bab4af16aeb40a5cda21f8d"
+        },
+        "execution": {
+          "executed_s3_opcodes": 48,
+          "maximum_frame_depth_observed": 2,
+          "function_call_count": 2
+        }
+      }
+    },
+    "calls": {
+      "O0": {
+        "expected_return": 10,
+        "ir": {
+          "function_count": 6,
+          "block_count": 6,
+          "instruction_count": 22
+        },
+        "s3_assembly": {
+          "function_count": 6,
+          "block_count": 6,
+          "opcode_count": 22,
+          "textual_size_bytes": 1415,
+          "sha256": "ff6daea0aa56e6342c3b7659208da115885be15ee17bedde30be90c0a6448859"
+        },
+        "execution": {
+          "executed_s3_opcodes": 40,
+          "maximum_frame_depth_observed": 6,
+          "function_call_count": 10
+        }
+      },
+      "O1": {
+        "expected_return": 10,
+        "ir": {
+          "function_count": 6,
+          "block_count": 6,
+          "instruction_count": 22
+        },
+        "s3_assembly": {
+          "function_count": 6,
+          "block_count": 6,
+          "opcode_count": 22,
+          "textual_size_bytes": 1415,
+          "sha256": "ff6daea0aa56e6342c3b7659208da115885be15ee17bedde30be90c0a6448859"
+        },
+        "execution": {
+          "executed_s3_opcodes": 40,
+          "maximum_frame_depth_observed": 6,
+          "function_call_count": 10
+        }
+      }
+    },
+    "recursion": {
+      "O0": {
+        "expected_return": 55,
+        "ir": {
+          "function_count": 2,
+          "block_count": 5,
+          "instruction_count": 18
+        },
+        "s3_assembly": {
+          "function_count": 2,
+          "block_count": 5,
+          "opcode_count": 18,
+          "textual_size_bytes": 1219,
+          "sha256": "be9106b3850c4e52f07c103b26b5efb2670c65f7dfca05373db46c0500f5c47e"
+        },
+        "execution": {
+          "executed_s3_opcodes": 1503,
+          "maximum_frame_depth_observed": 11,
+          "function_call_count": 177
+        }
+      },
+      "O1": {
+        "expected_return": 55,
+        "ir": {
+          "function_count": 2,
+          "block_count": 5,
+          "instruction_count": 16
+        },
+        "s3_assembly": {
+          "function_count": 2,
+          "block_count": 5,
+          "opcode_count": 16,
+          "textual_size_bytes": 1095,
+          "sha256": "f5f317c2878a221b74e66c89bb8fb58f72deaa424542cf521ac671a83e164fe3"
+        },
+        "execution": {
+          "executed_s3_opcodes": 1327,
+          "maximum_frame_depth_observed": 11,
+          "function_call_count": 177
+        }
+      }
+    },
+    "arrays": {
+      "O0": {
+        "expected_return": 60,
+        "ir": {
+          "function_count": 1,
+          "block_count": 1,
+          "instruction_count": 31
+        },
+        "s3_assembly": {
+          "function_count": 1,
+          "block_count": 1,
+          "opcode_count": 31,
+          "textual_size_bytes": 1833,
+          "sha256": "986d4b14d55eaeed7a4afd8ab29e99fed59722463b349001d7c729c5ce5290c7"
+        },
+        "execution": {
+          "executed_s3_opcodes": 31,
+          "maximum_frame_depth_observed": 1,
+          "function_call_count": 0
+        }
+      },
+      "O1": {
+        "expected_return": 60,
+        "ir": {
+          "function_count": 1,
+          "block_count": 1,
+          "instruction_count": 25
+        },
+        "s3_assembly": {
+          "function_count": 1,
+          "block_count": 1,
+          "opcode_count": 25,
+          "textual_size_bytes": 1515,
+          "sha256": "5340549ff99c26895ce03a926b5ccef61a2f069b8df820aca3393cd8355bafb5"
+        },
+        "execution": {
+          "executed_s3_opcodes": 25,
+          "maximum_frame_depth_observed": 1,
+          "function_call_count": 0
+        }
+      }
+    },
+    "optimizer_stress": {
+      "O0": {
+        "expected_return": 20,
+        "ir": {
+          "function_count": 1,
+          "block_count": 1,
+          "instruction_count": 18
+        },
+        "s3_assembly": {
+          "function_count": 1,
+          "block_count": 1,
+          "opcode_count": 18,
+          "textual_size_bytes": 1151,
+          "sha256": "3d92c9bb89b0f12917a4e93316433d4ad5bf18f3fe430db2ffcc52f4febcb341"
+        },
+        "execution": {
+          "executed_s3_opcodes": 18,
+          "maximum_frame_depth_observed": 1,
+          "function_call_count": 0
+        }
+      },
+      "O1": {
+        "expected_return": 20,
+        "ir": {
+          "function_count": 1,
+          "block_count": 1,
+          "instruction_count": 18
+        },
+        "s3_assembly": {
+          "function_count": 1,
+          "block_count": 1,
+          "opcode_count": 18,
+          "textual_size_bytes": 1151,
+          "sha256": "3d92c9bb89b0f12917a4e93316433d4ad5bf18f3fe430db2ffcc52f4febcb341"
+        },
+        "execution": {
+          "executed_s3_opcodes": 18,
+          "maximum_frame_depth_observed": 1,
+          "function_call_count": 0
+        }
+      }
+    }
+  }
+}

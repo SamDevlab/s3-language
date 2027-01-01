@@ -1,0 +1,97 @@
+module s3_matrix_lab
+
+from s3_num_toolkit import abs_i64, vec_norm_sq_i64, vec_checksum_fnv_i64
+
+export fn gemm_square(a: &[i64], b: &[i64], c: &mut [i64], n: i64) -> i64:
+    mut checksum: i64 = 0
+    mut i: i64 = 0
+    while i < n:
+        mut row_offset: i64 = i * n
+        mut j: i64 = 0
+        while j < n:
+            mut acc: i64 = 0
+            mut k: i64 = 0
+            while k < n:
+                acc = acc + (a[row_offset + k] * b[(k * n) + j])
+                k = k + 1
+            c[row_offset + j] = acc
+            checksum = checksum + acc
+            j = j + 1
+        i = i + 1
+    return checksum
+
+export fn transpose_square(src: &[i64], dst: &mut [i64], n: i64) -> i64:
+    mut i: i64 = 0
+    while i < n:
+        mut row_offset: i64 = i * n
+        mut j: i64 = 0
+        while j < n:
+            dst[(j * n) + i] = src[row_offset + j]
+            j = j + 1
+        i = i + 1
+    return n * n
+
+export fn matrix_trace(mat: &[i64], n: i64) -> i64:
+    mut tr: i64 = 0
+    mut i: i64 = 0
+    while i < n:
+        tr = tr + mat[(i * n) + i]
+        i = i + 1
+    return tr
+
+export fn frobenius_norm_sq(mat: &[i64], n: i64) -> i64:
+    return vec_norm_sq_i64(mat, n * n)
+
+export fn is_diagonally_dominant(mat: &[i64], n: i64) -> trit:
+    mut result: trit = 1
+    mut i: i64 = 0
+    while i < n:
+        mut row_offset: i64 = i * n
+        mut diag: i64 = abs_i64(mat[row_offset + i])
+        mut off_sum: i64 = 0
+        mut j: i64 = 0
+        while j < n:
+            match i <=> j:
+                -1:
+                    off_sum = off_sum + abs_i64(mat[row_offset + j])
+                0:
+                    mut noop: i64 = 0
+                1:
+                    off_sum = off_sum + abs_i64(mat[row_offset + j])
+            j = j + 1
+        match diag <=> off_sum:
+            -1:
+                result = -1
+            0:
+                match result:
+                    -1:
+                        mut noop: i64 = 0
+                    0:
+                        mut noop: i64 = 0
+                    1:
+                        result = 0
+            1:
+                mut noop: i64 = 0
+        i = i + 1
+    return result
+
+fn main() -> i64:
+    mut a: i64[16] = [10, 1, 2, 0, 1, 12, -1, 2, 0, 2, 15, -3, 1, 0, -2, 9]
+    mut b: i64[16] = [2, 0, 1, -1, 1, 3, 0, 2, -1, 1, 4, 0, 0, -2, 1, 3]
+    mut c: i64[16] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    mut ct: i64[16] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    mut sum_c: i64 = gemm_square(&a, &b, &mut c, 4)
+    mut moved: i64 = transpose_square(&c, &mut ct, 4)
+    mut tr: i64 = matrix_trace(&c, 4)
+    mut frob: i64 = frobenius_norm_sq(&c, 4)
+    mut dom: trit = is_diagonally_dominant(&a, 4)
+    mut digest: i64 = vec_checksum_fnv_i64(&ct, 16)
+    mut dom_score: i64 = 0
+    match dom:
+        -1:
+            dom_score = -100
+        0:
+            dom_score = 0
+        1:
+            dom_score = 100
+    return sum_c + moved + tr + frob + dom_score + (digest - ((digest / 1000) * 1000))

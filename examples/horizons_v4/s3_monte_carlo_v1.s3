@@ -1,0 +1,70 @@
+# S3 Scientific Monte Carlo Prototype V1
+# Park-Miller / Lehmer 31-bit PRNG: state = (state * 48271) % 2147483647 using exact i64 division
+
+export fn mc_estimate_pi(n_samples: i64, seed: i64) -> f64:
+    mut zero: i64 = 0
+    mut one: i64 = 1
+    match n_samples <= zero:
+        -1:
+            return -1.0
+        else:
+            mut mod_m: i64 = 2147483647
+            mut mul_a: i64 = 48271
+            mut state: i64 = seed
+            match state <= zero:
+                -1:
+                    state = 12345
+                else:
+                    state = state
+            mut q: i64 = 0
+            mut x: f64 = 0.0
+            mut y: f64 = 0.0
+            mut hits: i64 = 0
+            mut i: i64 = 0
+            mut inv_m: f64 = 1.0 / 2147483647.0
+            while i < n_samples:
+                q = (state * mul_a) / mod_m
+                state = (state * mul_a) - q * mod_m
+                x = to_f64(state) * inv_m
+                q = (state * mul_a) / mod_m
+                state = (state * mul_a) - q * mod_m
+                y = to_f64(state) * inv_m
+                match x * x + y * y <= 1.0:
+                    -1:
+                        hits = hits + one
+                    else:
+                        hits = hits
+                i = i + one
+            return 4.0 * to_f64(hits) / to_f64(n_samples)
+
+export fn mc_estimate_integral_x2(n_samples: i64, seed: i64) -> f64:
+    mut zero: i64 = 0
+    mut one: i64 = 1
+    match n_samples <= zero:
+        -1:
+            return -1.0
+        else:
+            mut mod_m: i64 = 2147483647
+            mut mul_a: i64 = 48271
+            mut state: i64 = seed
+            match state <= zero:
+                -1:
+                    state = 67891
+                else:
+                    state = state
+            mut q: i64 = 0
+            mut x: f64 = 0.0
+            mut acc: f64 = 0.0
+            mut i: i64 = 0
+            mut inv_m: f64 = 1.0 / 2147483647.0
+            while i < n_samples:
+                q = (state * mul_a) / mod_m
+                state = (state * mul_a) - q * mod_m
+                x = to_f64(state) * inv_m
+                acc = acc + x * x
+                i = i + one
+            return acc / to_f64(n_samples)
+
+fn main() -> i64:
+    return 0
+

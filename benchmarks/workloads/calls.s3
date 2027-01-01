@@ -1,0 +1,17 @@
+fn a() -> tryte:
+    return 1
+
+fn b() -> tryte:
+    return a() + 1
+
+fn c() -> tryte:
+    return b() + 1
+
+fn d() -> tryte:
+    return c() + 1
+
+fn e() -> tryte:
+    return d() + 1
+
+fn main() -> tryte:
+    return e() + e()

@@ -1,0 +1,7 @@
+fn copy(values: tryte[3]) -> tryte[3]:
+    return values
+
+fn main() -> tryte:
+    input: tryte[3] = [4, 5, 6]
+    output: tryte[3] = copy(input)
+    return output[0] + output[2]

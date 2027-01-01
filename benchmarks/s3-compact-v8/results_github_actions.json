@@ -1,0 +1,163 @@
+{
+  "action": "Do not rerun while the billing/spending-limit condition persists; no billing, policy, or permission bypass was attempted.",
+  "billing_annotation": "The job was not started because recent account payments have failed or your spending limit needs to be increased. Please check the 'Billing & plans' section in your settings",
+  "campaign": "S3_COMPACT_V8",
+  "classification": {
+    "ci_status": "BLOCKED_BY_BILLING",
+    "evidence": "All 14 workflow jobs report an empty steps list. Diagnostics for representative unit, renderer, native-x86-64, and release package-gate checks carry the same billing annotation. No runner logs are available.",
+    "is_test_failure": false,
+    "job_status": "JOB_NOT_STARTED",
+    "test_status": "NO_REMOTE_TEST_RESULT"
+  },
+  "delivery_ci": {
+    "all_14_jobs_steps_empty": true,
+    "billing_annotation": "The job was not started because recent account payments have failed or your spending limit needs to be increased. Please check the 'Billing & plans' section in your settings",
+    "classification": "BLOCKED_BY_BILLING / JOB_NOT_STARTED",
+    "merge_attempted": false,
+    "remote_test_result": "NO_REMOTE_TEST_RESULT",
+    "rerun_attempted": false,
+    "workflows": [
+      {
+        "all_job_steps_empty": true,
+        "annotation_confirmed": true,
+        "job_count": 12,
+        "representative_annotated_job_id": 128899450938,
+        "run_id": 42535719223,
+        "workflow": "Tests"
+      },
+      {
+        "all_job_steps_empty": true,
+        "annotation_confirmed": true,
+        "job_count": 2,
+        "representative_annotated_job_id": 128899450941,
+        "run_id": 42535719315,
+        "workflow": "S3 1.0 candidate gates"
+      }
+    ]
+  },
+  "delivery_pull_request": {
+    "base_branch": "feat/s3-compact-v7",
+    "check_count": 14,
+    "head_branch": "feat/s3-compact-v8",
+    "head_revision": "342a421417e18a34150cbc1bdd15048690da6389",
+    "merge_state": "UNSTABLE",
+    "number": 345,
+    "state": "OPEN",
+    "url": "https://github.com/SamDevlab/s3-language/pull/345"
+  },
+  "observation": {
+    "observed_on": "2026-11-08",
+    "remote_rerun_attempted": false,
+    "source": "GitHub PR check rollup and Codex check diagnostics"
+  },
+  "pull_request": {
+    "base_branch": "feat/s3-compact-v6",
+    "head_branch": "feat/s3-compact-v7",
+    "head_revision": "16798db296a1bd009d0a1797de6dd907dd32a81a",
+    "mergeable": "MERGEABLE",
+    "number": 344,
+    "state": "OPEN",
+    "url": "https://github.com/SamDevlab/s3-language/pull/344"
+  },
+  "schema_version": "1.0.0",
+  "timing": {
+    "all_14_jobs_steps_empty": true,
+    "all_checks_started_at_utc": "2026-11-08T21:51:17Z",
+    "checks_completed_between_utc": [
+      "2026-11-08T21:51:18Z",
+      "2026-11-08T21:51:21Z"
+    ],
+    "runner_logs_available": false,
+    "runner_steps_available": false
+  },
+  "workflows": [
+    {
+      "all_job_steps_empty": true,
+      "job_count": 12,
+      "representative_checks": [
+        {
+          "annotation_confirmed": true,
+          "job_id": 128873515156,
+          "name": "test (3.11, unit, not (renderer or adapter or fixture_output or benchmark or lehmer or prime))"
+        },
+        {
+          "annotation_confirmed": true,
+          "job_id": 128873515150,
+          "name": "test (3.13, renderer, renderer or adapter or fixture_output)"
+        },
+        {
+          "annotation_confirmed": true,
+          "job_id": 128873515038,
+          "name": "native-x86-64"
+        },
+        {
+          "annotation_confirmed": false,
+          "job_id": 128873515136,
+          "name": "ssa-per-pass-verification"
+        },
+        {
+          "annotation_confirmed": false,
+          "job_id": 128873514840,
+          "name": "numeric-domain-closure"
+        },
+        {
+          "annotation_confirmed": false,
+          "job_id": 128873514996,
+          "name": "benchmark-smoke"
+        },
+        {
+          "annotation_confirmed": false,
+          "job_id": 128873515184,
+          "name": "differential-generated"
+        },
+        {
+          "annotation_confirmed": false,
+          "job_id": 128873515125,
+          "name": "qbe-oracle-linux"
+        },
+        {
+          "annotation_confirmed": false,
+          "job_id": 128873515091,
+          "name": "qbe-oracle-arm64-native"
+        },
+        {
+          "annotation_confirmed": false,
+          "job_id": 128873515102,
+          "name": "test (3.13, benchmark, benchmark or lehmer or prime)"
+        },
+        {
+          "annotation_confirmed": false,
+          "job_id": 128873515168,
+          "name": "test (3.13, unit, not (renderer or adapter or fixture_output or benchmark or lehmer or prime))"
+        },
+        {
+          "annotation_confirmed": false,
+          "job_id": 128873515196,
+          "name": "test (3.12, unit, not (renderer or adapter or fixture_output or benchmark or lehmer or prime))"
+        }
+      ],
+      "run_id": 42527262304,
+      "status": "FAILED_WITH_NO_JOB_STEPS",
+      "workflow": "Tests"
+    },
+    {
+      "all_job_steps_empty": true,
+      "job_count": 2,
+      "representative_checks": [
+        {
+          "annotation_confirmed": true,
+          "job_id": 128873514667,
+          "name": "package-gate"
+        },
+        {
+          "annotation_confirmed": false,
+          "job_id": 128873514817,
+          "name": "security-supply-chain-gate"
+        }
+      ],
+      "run_id": 42527262186,
+      "status": "FAILED_WITH_NO_JOB_STEPS",
+      "workflow": "S3 1.0 candidate gates"
+    }
+  ]
+}

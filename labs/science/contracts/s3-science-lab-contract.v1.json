@@ -1,0 +1,16 @@
+{
+  "schema": "s3.science-lab-contract.v1",
+  "compiler_identity": "current-s3-checkout",
+  "numeric_type": "IEEE-754 binary64",
+  "max_samples": 128,
+  "max_matrix_cells": 128,
+  "max_abs_input": 1e100,
+  "tolerances": {
+    "absolute": 1e-12,
+    "relative": 1e-12
+  },
+  "fixture_format_version": 1,
+  "artifact_identity": ["repository", "commit_sha", "artifact_sha256"],
+  "test_report_format": "s3.science-lab-report.v1",
+  "native_qualification": "opt-in; record current compiler commit and environment per run"
+}

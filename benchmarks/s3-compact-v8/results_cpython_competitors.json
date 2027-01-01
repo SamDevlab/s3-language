@@ -1,0 +1,333 @@
+{
+  "campaign": "S3_COMPACT_V8",
+  "competitors": [
+    {
+      "archive_bytes": 5009400,
+      "archive_sha256": "40a2108f51daa631baa24907f01186024c2f0585f534d429cbe5fa8feb3e33ac",
+      "cpu_system_seconds": 0.046875,
+      "cpu_user_seconds": 0.15625,
+      "extraction": {
+        "cpu_system_seconds": 1.21875,
+        "cpu_user_seconds": 0.109375,
+        "peak_rss_bytes": 13701120,
+        "returncodes": [
+          0,
+          0
+        ],
+        "status": "PASS",
+        "stderr_tail": "",
+        "stdout_tail": "",
+        "tree_hash_seconds": 0.532309099999992,
+        "tree_matches_source": true,
+        "tree_sha256": "f9f79ddec0db6553946a673db4cf2130cfe0ab817bfe8677dadfb666159d87f9",
+        "wall_seconds": 5.748742099999987
+      },
+      "label": "zstd-3-tar",
+      "peak_rss_bytes": 27828224,
+      "ratio_vs_raw_input": 0.2323779907695458,
+      "raw_mib_per_second": 45.0456224405516,
+      "returncode": 0,
+      "status": "PASS",
+      "stderr_tail": "",
+      "stdout_tail": "",
+      "tool": "zstd",
+      "total_pack_cpu_seconds_including_tar": 0.484375,
+      "total_pack_wall_seconds_including_tar": 0.45639220000001046,
+      "tree_matches_source": true,
+      "verification": {
+        "cpu_system_seconds": 0.015625,
+        "cpu_user_seconds": 0.015625,
+        "peak_rss_bytes": 13668352,
+        "returncode": 0,
+        "status": "PASS",
+        "stderr_tail": "",
+        "stdout_tail": "",
+        "wall_seconds": 0.04369769999999562
+      },
+      "wall_seconds": 0.17528590000000577
+    },
+    {
+      "archive_bytes": 4362889,
+      "archive_sha256": "c05df9c192ddda402ed74ec8b5e7ec77e5ba47676fb9edd651c65a1fe31d96b7",
+      "cpu_system_seconds": 0.78125,
+      "cpu_user_seconds": 1.046875,
+      "extraction": {
+        "cpu_system_seconds": 1.1875,
+        "cpu_user_seconds": 0.125,
+        "peak_rss_bytes": 19488768,
+        "returncodes": [
+          0,
+          0
+        ],
+        "status": "PASS",
+        "stderr_tail": "",
+        "stdout_tail": "",
+        "tree_hash_seconds": 0.43248909999999796,
+        "tree_matches_source": true,
+        "tree_sha256": "f9f79ddec0db6553946a673db4cf2130cfe0ab817bfe8677dadfb666159d87f9",
+        "wall_seconds": 9.699124699999999
+      },
+      "label": "brotli-q5-tar",
+      "peak_rss_bytes": 58486784,
+      "ratio_vs_raw_input": 0.2023873876652998,
+      "raw_mib_per_second": 9.064342051113028,
+      "returncode": 0,
+      "status": "PASS",
+      "stderr_tail": "",
+      "stdout_tail": "",
+      "tool": "brotli",
+      "total_pack_cpu_seconds_including_tar": 2.109375,
+      "total_pack_wall_seconds_including_tar": 2.2680598999999972,
+      "tree_matches_source": true,
+      "verification": {
+        "cpu_system_seconds": 0.0625,
+        "cpu_user_seconds": 0.03125,
+        "peak_rss_bytes": 19484672,
+        "returncode": 0,
+        "status": "PASS",
+        "stderr_tail": "",
+        "stdout_tail": "",
+        "wall_seconds": 0.0899330999999961
+      },
+      "wall_seconds": 1.9869535999999925
+    },
+    {
+      "archive_bytes": 8105192,
+      "archive_sha256": "164b7f2d4755f28a0f3fd9e564d85f108f48ab10bb8128b73a282ec707a37d34",
+      "cpu_system_seconds": 0.046875,
+      "cpu_user_seconds": 0.03125,
+      "extraction": {
+        "cpu_system_seconds": 1.109375,
+        "cpu_user_seconds": 0.046875,
+        "peak_rss_bytes": 13697024,
+        "returncodes": [
+          0,
+          0
+        ],
+        "status": "PASS",
+        "stderr_tail": "",
+        "stdout_tail": "",
+        "tree_hash_seconds": 0.4788737000000083,
+        "tree_matches_source": true,
+        "tree_sha256": "f9f79ddec0db6553946a673db4cf2130cfe0ab817bfe8677dadfb666159d87f9",
+        "wall_seconds": 1.6747316000000012
+      },
+      "label": "lz4-1-tar",
+      "peak_rss_bytes": 13668352,
+      "ratio_vs_raw_input": 0.37598679118485173,
+      "raw_mib_per_second": 55.85639363106495,
+      "returncode": 0,
+      "status": "PASS",
+      "stderr_tail": "",
+      "stdout_tail": "",
+      "tool": "lz4",
+      "total_pack_cpu_seconds_including_tar": 0.359375,
+      "total_pack_wall_seconds_including_tar": 0.3680593999999928,
+      "tree_matches_source": true,
+      "verification": {
+        "cpu_system_seconds": 0.015625,
+        "cpu_user_seconds": 0.03125,
+        "peak_rss_bytes": 13672448,
+        "returncode": 0,
+        "status": "PASS",
+        "stderr_tail": "",
+        "stdout_tail": "",
+        "wall_seconds": 0.04907199999999534
+      },
+      "wall_seconds": 0.08695309999998813
+    },
+    {
+      "archive_bytes": 5486809,
+      "archive_sha256": "ce99878bc315658d9ddcb0636d6873b73a6ec2395340f633fe3326c0a9e1e768",
+      "cpu_system_seconds": 0.640625,
+      "cpu_user_seconds": 0.71875,
+      "extraction": {
+        "cpu_system_seconds": 1.390625,
+        "cpu_user_seconds": 0.21875,
+        "peak_rss_bytes": 13656064,
+        "returncodes": [
+          0
+        ],
+        "status": "PASS",
+        "stderr_tail": "",
+        "stdout_tail": "",
+        "tree_hash_seconds": 0.6184210999999777,
+        "tree_matches_source": true,
+        "tree_sha256": "f9f79ddec0db6553946a673db4cf2130cfe0ab817bfe8677dadfb666159d87f9",
+        "wall_seconds": 1.9385956000000135
+      },
+      "label": "zip-6",
+      "peak_rss_bytes": 13676544,
+      "ratio_vs_raw_input": 0.2545242246888371,
+      "raw_mib_per_second": 13.479733114223139,
+      "returncode": 0,
+      "status": "PASS",
+      "stderr_tail": "",
+      "stdout_tail": "",
+      "tool": "zip",
+      "tree_matches_source": true,
+      "verification": {
+        "cpu_system_seconds": 0.03125,
+        "cpu_user_seconds": 0.109375,
+        "peak_rss_bytes": 13668352,
+        "returncode": 0,
+        "status": "PASS",
+        "stderr_tail": "",
+        "stdout_tail": "",
+        "wall_seconds": 0.15733000000000175
+      },
+      "wall_seconds": 1.5251393000000064
+    },
+    {
+      "archive_bytes": 3626339,
+      "archive_sha256": "51d663e404294e2e71e3671787cfb65882a2387f760e5d9a6a4ead39bcbd6ba2",
+      "cpu_system_seconds": 0.953125,
+      "cpu_user_seconds": 9.78125,
+      "extraction": {
+        "cpu_system_seconds": 1.015625,
+        "cpu_user_seconds": 0.3125,
+        "peak_rss_bytes": 28717056,
+        "returncodes": [
+          0
+        ],
+        "status": "PASS",
+        "stderr_tail": "",
+        "stdout_tail": "",
+        "tree_hash_seconds": 0.4459452999999485,
+        "tree_matches_source": true,
+        "tree_sha256": "f9f79ddec0db6553946a673db4cf2130cfe0ab817bfe8677dadfb666159d87f9",
+        "wall_seconds": 1.6231033999999909
+      },
+      "label": "7zip-lzma2-5",
+      "peak_rss_bytes": 195063808,
+      "ratio_vs_raw_input": 0.1682200204953176,
+      "raw_mib_per_second": 1.904419410398395,
+      "returncode": 0,
+      "status": "PASS",
+      "stderr_tail": "",
+      "stdout_tail": "",
+      "tool": "7z",
+      "tree_matches_source": true,
+      "verification": {
+        "cpu_system_seconds": 0.015625,
+        "cpu_user_seconds": 0.203125,
+        "peak_rss_bytes": 28721152,
+        "returncode": 0,
+        "status": "PASS",
+        "stderr_tail": "",
+        "stdout_tail": "",
+        "wall_seconds": 0.2616316999999526
+      },
+      "wall_seconds": 10.795138199999997
+    }
+  ],
+  "experiment": "cpython_same_session_external_compressors",
+  "limitations": [
+    "Single run per competitor; use as a same-session reference, not a statistically stable ranking.",
+    "tar-based codecs include tar headers in archive size; tar preparation is reported separately from compressor time.",
+    "ZIP/7-Zip directory metadata differs from S3SOLID metadata, so ratios are informative rather than format-identical."
+  ],
+  "method": {
+    "filesystem": "WSL /mnt/c mounted Windows filesystem for source; outputs in WSL /tmp",
+    "quality_settings": {
+      "7z": "LZMA2 -mx=5 -mmt=1",
+      "brotli": "-q 5",
+      "lz4": "-1",
+      "zip": "-6, -X",
+      "zstd": "-3 -T1"
+    },
+    "runs": 1,
+    "stream_codecs_input": "one deterministic GNU tar stream with sorted paths, epoch mtimes, numeric owner 0/group 0",
+    "stream_codecs_timing": "tar creation timed separately; compressor timing excludes tar preparation and reflects one compressor process",
+    "timing_tool": "single-operation Python wrapper using resource.RUSAGE_CHILDREN user/system CPU and maximum child RSS",
+    "zip_7zip_input": "same source directory compressed directly; these formats include their own path metadata"
+  },
+  "s3solid_same_session": [
+    {
+      "archive_bytes": 7358348,
+      "archive_sha256": "cb8a6858669b99dcc775588a56e2373fa2e89888574187dcc7b22d1857188b4b",
+      "extract_wall_seconds": 8.073514800000005,
+      "label": "balanced-v2",
+      "pack_cpu_seconds": 24.90625,
+      "pack_peak_rss_bytes": 60338176,
+      "pack_wall_seconds": 25.6222068,
+      "ratio_vs_raw_input": 0.3413419019489571,
+      "test_wall_seconds": 5.837660100000001,
+      "tree_sha256": "f9f79ddec0db6553946a673db4cf2130cfe0ab817bfe8677dadfb666159d87f9"
+    },
+    {
+      "archive_bytes": 7358350,
+      "archive_sha256": "4c1b50e190d09875cea11f83982fd1ce37fa034cc18ebdee53bbc7edba8e75d5",
+      "extract_wall_seconds": 7.292644500000009,
+      "label": "balanced-v3-file",
+      "pack_cpu_seconds": 23.4375,
+      "pack_peak_rss_bytes": 60469248,
+      "pack_wall_seconds": 24.356138100000003,
+      "ratio_vs_raw_input": 0.34134199472573307,
+      "test_wall_seconds": 4.842289100000002,
+      "tree_sha256": "f9f79ddec0db6553946a673db4cf2130cfe0ab817bfe8677dadfb666159d87f9"
+    },
+    {
+      "archive_bytes": 7328506,
+      "archive_sha256": "3f89cfdc7db3fb8e6e147f1717c675dd83b27abbd997e7e97fad9ad40e238ab4",
+      "extract_wall_seconds": 7.7225751,
+      "label": "balanced-v3-group",
+      "pack_cpu_seconds": 24.359375,
+      "pack_peak_rss_bytes": 60166144,
+      "pack_wall_seconds": 25.6760436,
+      "ratio_vs_raw_input": 0.3399575796747237,
+      "test_wall_seconds": 5.425513899999999,
+      "tree_sha256": "f9f79ddec0db6553946a673db4cf2130cfe0ab817bfe8677dadfb666159d87f9"
+    },
+    {
+      "archive_bytes": 9863077,
+      "archive_sha256": "81a9399bce09d0763686801ec7e00f715f78a8152482f52fcaae7fa2f0db3603",
+      "extract_wall_seconds": 8.075797999999992,
+      "label": "fast-v3-group",
+      "pack_cpu_seconds": 17.734375,
+      "pack_peak_rss_bytes": 46956544,
+      "pack_wall_seconds": 18.557286199999993,
+      "ratio_vs_raw_input": 0.45753224259698155,
+      "test_wall_seconds": 5.587084800000014,
+      "tree_sha256": "f9f79ddec0db6553946a673db4cf2130cfe0ab817bfe8677dadfb666159d87f9"
+    },
+    {
+      "archive_bytes": 6494901,
+      "archive_sha256": "03c278f1239663a2d9eab64fb7f389ebb1e6d71c3f3d553fba4585088f899133",
+      "extract_wall_seconds": 7.711402599999985,
+      "label": "extreme-v3-group",
+      "pack_cpu_seconds": 50.8125,
+      "pack_peak_rss_bytes": 61145088,
+      "pack_wall_seconds": 56.9398961,
+      "ratio_vs_raw_input": 0.301287987508906,
+      "test_wall_seconds": 5.099424800000008,
+      "tree_sha256": "f9f79ddec0db6553946a673db4cf2130cfe0ab817bfe8677dadfb666159d87f9"
+    }
+  ],
+  "source": {
+    "file_count": 951,
+    "license": "PSF-2.0",
+    "raw_bytes": 21557119,
+    "tree_sha256": "f9f79ddec0db6553946a673db4cf2130cfe0ab817bfe8677dadfb666159d87f9"
+  },
+  "status": "COMPLETE",
+  "tar_preparation": {
+    "archive_bytes": 22312960,
+    "cpu_system_seconds": 0.265625,
+    "cpu_user_seconds": 0.015625,
+    "peak_rss_bytes": 13676544,
+    "returncode": 0,
+    "status": "PASS",
+    "stderr_tail": "",
+    "stdout_tail": "",
+    "wall_seconds": 0.2811063000000047
+  },
+  "tool_versions": {
+    "7z": "7-Zip 23.01 (x64) : Copyright (c) 1999-2023 Igor Pavlov : 2023-06-20",
+    "brotli": "brotli 1.1.0",
+    "lz4": "*** LZ4 command line interface 64-bits v1.9.4, by Yann Collet ***",
+    "tar": "tar (GNU tar) 1.35",
+    "zip": "Copyright (c) 1990-2008 Info-ZIP - Type 'zip \"-L\"' for software license.",
+    "zstd": "*** Zstandard CLI (64-bit) v1.5.5, by Yann Collet ***"
+  }
+}

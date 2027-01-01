@@ -1,0 +1,116 @@
+module s3_fem_v2
+
+from s3_sci_core import validate_positive_f64
+from s3_sci_core import solve_tridiagonal
+
+# Variable-element 1D linear elastic bar FEM:
+#   Bar of length L, Young's modulus E, cross-sectional area A, divided into nelem equal elements.
+#   Left node u[0] = 0 (fixed Dirichlet boundary condition).
+#   Uniform body/axial load q_dist (N/m) + tip force F_tip (N) at x = L.
+#   Global stiffness matrix for free nodes u[1..nelem] is tridiagonal, solved via solve_tridiagonal!
+#   Scratch buffers a, b, c, d, cp, dp, u_free must have length >= nelem.
+#   out_u must have length >= nelem + 1; out_eps and out_sigma must have length >= nelem.
+export fn solve_1d_bar_fem(
+    nelem: i64, young_e: f64, area: f64, length: f64,
+    q_dist: f64, f_tip: f64,
+    a: &mut [f64], b: &mut [f64], c: &mut [f64], d: &mut [f64],
+    cp: &mut [f64], dp: &mut [f64], u_free: &mut [f64],
+    out_u: &mut [f64], out_eps: &mut [f64], out_sigma: &mut [f64]
+) -> i64:
+    mut one: i64 = 1
+    match nelem < to_i64(2):
+        -1:
+            return 1
+        0:
+            match len(out_u) < nelem + one:
+                -1:
+                    return 1
+                0:
+                    match len(out_eps) < nelem:
+                        -1:
+                            return 1
+                        0:
+                            match len(out_sigma) < nelem:
+                                -1:
+                                    return 1
+                                0:
+                                    match validate_positive_f64(young_e) == 0:
+                                        -1:
+                                            match validate_positive_f64(area) == 0:
+                                                -1:
+                                                    match validate_positive_f64(length) == 0:
+                                                        -1:
+                                                            mut h: f64 = length / to_f64(nelem)
+                                                            mut ke: f64 = (young_e * area) / h
+                                                            mut nodal_q: f64 = q_dist * h
+                                                            mut i: i64 = 0
+                                                            while i < nelem:
+                                                                a[i] = -ke
+                                                                b[i] = 2.0 * ke
+                                                                c[i] = -ke
+                                                                d[i] = nodal_q
+                                                                i = i + one
+                                                            a[0] = 0.0
+                                                            c[nelem - one] = 0.0
+                                                            b[nelem - one] = ke
+                                                            d[nelem - one] = 0.5 * nodal_q + f_tip
+
+                                                            mut st: i64 = solve_tridiagonal(a, b, c, d, cp, dp, u_free, nelem)
+                                                            match st == 0:
+                                                                -1:
+                                                                    out_u[0] = 0.0
+                                                                    mut k: i64 = 0
+                                                                    while k < nelem:
+                                                                        out_u[k + one] = u_free[k]
+                                                                        mut eps: f64 = (out_u[k + one] - out_u[k]) / h
+                                                                        out_eps[k] = eps
+                                                                        out_sigma[k] = young_e * eps
+                                                                        k = k + one
+                                                                    return 0
+                                                                0:
+                                                                    return st
+                                                                1:
+                                                                    return st
+                                                        0:
+                                                            return 2
+                                                        1:
+                                                            return 2
+                                                0:
+                                                    return 2
+                                                1:
+                                                    return 2
+                                        0:
+                                            return 2
+                                        1:
+                                            return 2
+                                1:
+                                    return 1
+                        1:
+                            return 1
+                1:
+                    return 1
+        1:
+            return 1
+
+export fn compute_bar_strain_energy(
+    nelem: i64, young_e: f64, area: f64, length: f64, out_eps: &[f64]
+) -> f64:
+    mut one: i64 = 1
+    match nelem < one:
+        -1:
+            return -1.0
+        else:
+            match len(out_eps) < nelem:
+                -1:
+                    return -1.0
+                else:
+                    mut h: f64 = length / to_f64(nelem)
+                    mut sum_e2: f64 = 0.0
+                    mut k: i64 = 0
+                    while k < nelem:
+                        sum_e2 = sum_e2 + out_eps[k] * out_eps[k]
+                        k = k + one
+                    return 0.5 * young_e * area * h * sum_e2
+
+fn main() -> i64:
+    return 0

@@ -1,0 +1,12 @@
+fn classificar(x: tryte) -> tryte:
+    if x < 0:
+        return -10
+    elif x == 0:
+        return 0
+    elif x < 10:
+        return 10
+    else:
+        return 20
+
+fn main() -> tryte:
+    return classificar(-3) + classificar(0) + classificar(5) + classificar(42)

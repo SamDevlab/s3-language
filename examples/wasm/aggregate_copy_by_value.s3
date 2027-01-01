@@ -1,0 +1,8 @@
+fn copy(values: tryte[2]) -> tryte[2]:
+    return values
+
+fn main() -> tryte:
+    mut source: tryte[2] = [1, 2]
+    mut target: tryte[2] = copy(source)
+    source[0] = 9
+    return target[0] + target[1]

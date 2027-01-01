@@ -1,0 +1,5 @@
+fn soma(a: tryte, b: tryte) -> tryte:
+    return a + b
+
+fn main() -> tryte:
+    return soma(300, 100)

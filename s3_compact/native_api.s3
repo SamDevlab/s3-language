@@ -1,0 +1,20 @@
+module native_api
+from s3_compact_native_rle import s3_native_rle_encode as rle_encode_impl
+from s3_compact_native_rle import s3_native_rle_decode as rle_decode_impl
+from s3_compact_native_lz_extended import s3_native_lz_ext_encode as lz_ext_encode_impl
+from s3_compact_native_lz_extended import s3_native_lz_ext_decode as lz_ext_decode_impl
+
+export fn s3_native_rle_encode(input: &[tryte], output: &mut [tryte]) -> i64:
+    return rle_encode_impl(input, output)
+
+export fn s3_native_rle_decode(codec_id: i64, payload: &[tryte], expected_length: i64, output: &mut [tryte]) -> i64:
+    return rle_decode_impl(codec_id, payload, expected_length, output)
+
+export fn s3_native_lz_ext_encode(input: &[tryte], output: &mut [tryte], scratch: &mut [i64]) -> i64:
+    return lz_ext_encode_impl(input, output, scratch)
+
+export fn s3_native_lz_ext_decode(codec_id: i64, payload: &[tryte], expected_length: i64, output: &mut [tryte]) -> i64:
+    return lz_ext_decode_impl(codec_id, payload, expected_length, output)
+
+fn main() -> i64:
+    return 0

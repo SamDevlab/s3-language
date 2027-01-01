@@ -1,0 +1,22 @@
+export fn matmul_gpu(a: &[f64], b: &[f64], c: &mut [f64], m: i64, n: i64, k_dim: i64, gid_x: i64, gid_y: i64) -> i64:
+    mut acc: f64 = 0.0
+    mut k: i64 = 0
+    mut one: i64 = 1
+    match (gid_x < n):
+        -1:
+            match (gid_y < m):
+                -1:
+                    acc = 0.0
+                    k = 0
+                    while k < k_dim:
+                        acc = acc + a[gid_y * k_dim + k] * b[k * n + gid_x]
+                        k = k + one
+                    c[gid_y * n + gid_x] = acc
+                else:
+                    return 0
+        else:
+            return 0
+    return 0
+
+fn main() -> i64:
+    return 0

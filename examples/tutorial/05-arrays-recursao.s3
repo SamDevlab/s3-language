@@ -1,0 +1,12 @@
+fn fatorial(n: i64) -> i64:
+    match n <=> 1:
+        1:
+            return n * fatorial(n - 1)
+
+        else:
+            return 1
+
+fn main() -> i64:
+    mut valores: i64[4] = [1, 2, 3, 4]
+    valores[3] = fatorial(5)
+    return valores[0] + valores[1] + valores[2] + valores[3]

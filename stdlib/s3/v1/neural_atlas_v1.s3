@@ -1,0 +1,1072 @@
+module s3.v1.neural_atlas_v1
+
+# ATLAS-RNM Compiled Differentiable Relational-Content Attention & Workspace Step.
+# Combines pairwise structural relational basis features Phi(i, j, n),
+# content-salience scoring over workspace values H^{(t-1)}, row-wise softmax
+# pointer routing P^{(t)}, and learned symbol-value transformation W_val in
+# a single bounded S3 native kernel with exact reverse-mode VJP backward pass.
+
+fn atlas_is_bounded_finite(value: f64) -> trit:
+    match value == value:
+        -1:
+            match value - value == 0.0:
+                -1:
+                    match value < 1.0e100:
+                        -1:
+                            return value > -1.0e100
+                        else:
+                            return 0
+                else:
+                    return 0
+        else:
+            return 0
+
+fn atlas_bounds_ok(sequence: i64, rel_dim: i64, val_dim: i64) -> trit:
+    match sequence > 0:
+        -1:
+            match sequence <= 64:
+                -1:
+                    match rel_dim > 0:
+                        -1:
+                            match rel_dim <= 16:
+                                -1:
+                                    match val_dim > 0:
+                                        -1:
+                                            match val_dim <= 32:
+                                                -1:
+                                                    return sequence * sequence * (rel_dim + val_dim) <= 1048576
+                                                else:
+                                                    return 0
+                                        else:
+                                            return 0
+                                else:
+                                    return 0
+                        else:
+                            return 0
+                else:
+                    return 0
+        else:
+            return 0
+
+fn atlas_forward_shape_ok(
+    rel_features: &[f64], rel_weights: &[f64], workspace_values: &[f64],
+    salience_weights: &[f64], value_transform: &[f64], scores: &[f64],
+    probabilities: &[f64], routed_values: &[f64], output_values: &[f64],
+    sequence: i64, rel_dim: i64, val_dim: i64
+) -> trit:
+    mut pairs: i64 = sequence * sequence
+    mut cells: i64 = sequence * val_dim
+    match len(rel_features) == pairs * rel_dim:
+        -1:
+            match len(rel_weights) == rel_dim:
+                -1:
+                    match len(workspace_values) == cells:
+                        -1:
+                            match len(salience_weights) == val_dim:
+                                -1:
+                                    match len(value_transform) == val_dim * val_dim:
+                                        -1:
+                                            match len(scores) == pairs:
+                                                -1:
+                                                    match len(probabilities) == pairs:
+                                                        -1:
+                                                            match len(routed_values) == cells:
+                                                                -1:
+                                                                    return len(output_values) == cells
+                                                                else:
+                                                                    return 0
+                                                        else:
+                                                            return 0
+                                                else:
+                                                    return 0
+                                        else:
+                                            return 0
+                                else:
+                                    return 0
+                        else:
+                            return 0
+                else:
+                    return 0
+        else:
+            return 0
+
+fn atlas_exp(value: f64) -> f64:
+    match value < -32.0:
+        -1:
+            return 0.0
+        else:
+            mut reduced: f64 = value / 64.0
+            mut term: f64 = 1.0
+            mut total: f64 = 1.0
+            mut order: i64 = 1
+            while order <= 12:
+                term = term * reduced / to_f64(order)
+                total = total + term
+                order = order + 1
+            mut square: i64 = 0
+            while square < 6:
+                total = total * total
+                square = square + 1
+            return total
+
+export fn atlas_relational_attention_forward(
+    rel_features: &[f64], rel_weights: &[f64], workspace_values: &[f64],
+    salience_weights: &[f64], value_transform: &[f64], scores: &mut [f64],
+    probabilities: &mut [f64], routed_values: &mut [f64], output_values: &mut [f64],
+    sequence: i64, rel_dim: i64, val_dim: i64
+) -> i64:
+    match atlas_bounds_ok(sequence, rel_dim, val_dim):
+        -1:
+            match atlas_forward_shape_ok(
+                rel_features, rel_weights, workspace_values, salience_weights,
+                value_transform, scores, probabilities, routed_values,
+                output_values, sequence, rel_dim, val_dim
+            ):
+                -1:
+                    mut query: i64 = 0
+                    while query < sequence:
+                        mut maximum: f64 = -1.0e300
+                        mut key: i64 = 0
+                        while key < sequence:
+                            mut pair_idx: i64 = query * sequence + key
+                            mut rel_base: i64 = pair_idx * rel_dim
+                            mut score: f64 = 0.0
+                            mut r: i64 = 0
+                            while r < rel_dim:
+                                score = score + rel_features[rel_base + r] * rel_weights[r]
+                                r = r + 1
+                            mut val_base: i64 = key * val_dim
+                            mut c: i64 = 0
+                            while c < val_dim:
+                                score = score + workspace_values[val_base + c] * salience_weights[c]
+                                c = c + 1
+                            match atlas_is_bounded_finite(score):
+                                -1:
+                                    scores[pair_idx] = score
+                                    match score > maximum:
+                                        -1:
+                                            maximum = score
+                                        else:
+                                            maximum = maximum
+                                    key = key + 1
+                                else:
+                                    return 3
+                        mut denom: f64 = 0.0
+                        key = 0
+                        while key < sequence:
+                            mut pair_idx: i64 = query * sequence + key
+                            mut w: f64 = atlas_exp(scores[pair_idx] - maximum)
+                            probabilities[pair_idx] = w
+                            denom = denom + w
+                            key = key + 1
+                        match atlas_is_bounded_finite(denom):
+                            -1:
+                                match denom > 0.0:
+                                    -1:
+                                        key = 0
+                                        while key < sequence:
+                                            mut pair_idx: i64 = query * sequence + key
+                                            probabilities[pair_idx] = probabilities[pair_idx] / denom
+                                            key = key + 1
+                                        query = query + 1
+                                    else:
+                                        return 3
+                            else:
+                                return 3
+                    query = 0
+                    while query < sequence:
+                        mut c: i64 = 0
+                        while c < val_dim:
+                            mut acc: f64 = 0.0
+                            mut key: i64 = 0
+                            while key < sequence:
+                                acc = acc + probabilities[query * sequence + key] * workspace_values[key * val_dim + c]
+                                key = key + 1
+                            match atlas_is_bounded_finite(acc):
+                                -1:
+                                    routed_values[query * val_dim + c] = acc
+                                    c = c + 1
+                                else:
+                                    return 3
+                        query = query + 1
+                    query = 0
+                    while query < sequence:
+                        mut d: i64 = 0
+                        while d < val_dim:
+                            mut acc_out: f64 = 0.0
+                            mut c: i64 = 0
+                            while c < val_dim:
+                                acc_out = acc_out + routed_values[query * val_dim + c] * value_transform[c * val_dim + d]
+                                c = c + 1
+                            match atlas_is_bounded_finite(acc_out):
+                                -1:
+                                    output_values[query * val_dim + d] = acc_out
+                                    d = d + 1
+                                else:
+                                    return 3
+                        query = query + 1
+                    return 0
+                else:
+                    return 1
+        else:
+            return 2
+
+export fn atlas_relational_attention_vjp(
+    rel_features: &[f64], rel_weights: &[f64], workspace_values: &[f64],
+    salience_weights: &[f64], value_transform: &[f64], probabilities: &[f64],
+    routed_values: &[f64], grad_output: &[f64],
+    grad_rel_weights: &mut [f64], grad_salience_weights: &mut [f64],
+    grad_value_transform: &mut [f64], grad_workspace_values: &mut [f64],
+    grad_routed: &mut [f64], grad_scores: &mut [f64],
+    sequence: i64, rel_dim: i64, val_dim: i64
+) -> i64:
+    match atlas_bounds_ok(sequence, rel_dim, val_dim):
+        -1:
+            match atlas_forward_shape_ok(
+                rel_features, rel_weights, workspace_values, salience_weights,
+                value_transform, grad_scores, probabilities, routed_values,
+                grad_output, sequence, rel_dim, val_dim
+            ):
+                -1:
+                    match len(grad_rel_weights) == rel_dim:
+                        -1:
+                            match len(grad_salience_weights) == val_dim:
+                                -1:
+                                    match len(grad_value_transform) == val_dim * val_dim:
+                                        -1:
+                                            match len(grad_workspace_values) == sequence * val_dim:
+                                                -1:
+                                                    match len(grad_routed) == sequence * val_dim:
+                                                        -1:
+                                                            # 1. grad_value_transform = routed_values^T @ grad_output
+                                                            mut c: i64 = 0
+                                                            while c < val_dim:
+                                                                mut d: i64 = 0
+                                                                while d < val_dim:
+                                                                    mut gw: f64 = 0.0
+                                                                    mut q: i64 = 0
+                                                                    while q < sequence:
+                                                                        gw = gw + routed_values[q * val_dim + c] * grad_output[q * val_dim + d]
+                                                                        q = q + 1
+                                                                    match atlas_is_bounded_finite(gw):
+                                                                        -1:
+                                                                            grad_value_transform[c * val_dim + d] = gw
+                                                                            d = d + 1
+                                                                        else:
+                                                                            return 3
+                                                                c = c + 1
+                                                            # 2. grad_routed = grad_output @ value_transform^T
+                                                            mut q: i64 = 0
+                                                            while q < sequence:
+                                                                c = 0
+                                                                while c < val_dim:
+                                                                    mut gr: f64 = 0.0
+                                                                    mut d: i64 = 0
+                                                                    while d < val_dim:
+                                                                        gr = gr + grad_output[q * val_dim + d] * value_transform[c * val_dim + d]
+                                                                        d = d + 1
+                                                                    grad_routed[q * val_dim + c] = gr
+                                                                    c = c + 1
+                                                                q = q + 1
+                                                            # 3. Softmax Jacobian: grad_scores[q, k] = P[q, k] * (dP[q, k] - sum_m P[q, m] dP[q, m])
+                                                            q = 0
+                                                            while q < sequence:
+                                                                mut row_dot: f64 = 0.0
+                                                                mut k: i64 = 0
+                                                                while k < sequence:
+                                                                    mut dp_qk: f64 = 0.0
+                                                                    c = 0
+                                                                    while c < val_dim:
+                                                                        dp_qk = dp_qk + grad_routed[q * val_dim + c] * workspace_values[k * val_dim + c]
+                                                                        c = c + 1
+                                                                    grad_scores[q * sequence + k] = dp_qk
+                                                                    row_dot = row_dot + probabilities[q * sequence + k] * dp_qk
+                                                                    k = k + 1
+                                                                k = 0
+                                                                while k < sequence:
+                                                                    mut pair_idx: i64 = q * sequence + k
+                                                                    grad_scores[pair_idx] = probabilities[pair_idx] * (grad_scores[pair_idx] - row_dot)
+                                                                    k = k + 1
+                                                                q = q + 1
+                                                            # 4. grad_rel_weights[r] = sum_{q, k} grad_scores[q, k] * rel_features[q, k, r]
+                                                            mut r: i64 = 0
+                                                            while r < rel_dim:
+                                                                mut grw: f64 = 0.0
+                                                                q = 0
+                                                                while q < sequence:
+                                                                    mut k: i64 = 0
+                                                                    while k < sequence:
+                                                                        mut pair_idx: i64 = q * sequence + k
+                                                                        grw = grw + grad_scores[pair_idx] * rel_features[pair_idx * rel_dim + r]
+                                                                        k = k + 1
+                                                                    q = q + 1
+                                                                match atlas_is_bounded_finite(grw):
+                                                                    -1:
+                                                                        grad_rel_weights[r] = grw
+                                                                        r = r + 1
+                                                                    else:
+                                                                        return 3
+                                                            # 5. grad_salience_weights[c] and 6. grad_workspace_values[k, c]
+                                                            c = 0
+                                                            while c < val_dim:
+                                                                grad_salience_weights[c] = 0.0
+                                                                c = c + 1
+                                                            mut k: i64 = 0
+                                                            while k < sequence:
+                                                                mut col_score_sum: f64 = 0.0
+                                                                q = 0
+                                                                while q < sequence:
+                                                                    col_score_sum = col_score_sum + grad_scores[q * sequence + k]
+                                                                    q = q + 1
+                                                                c = 0
+                                                                while c < val_dim:
+                                                                    grad_salience_weights[c] = grad_salience_weights[c] + col_score_sum * workspace_values[k * val_dim + c]
+                                                                    mut gwv: f64 = col_score_sum * salience_weights[c]
+                                                                    q = 0
+                                                                    while q < sequence:
+                                                                        gwv = gwv + probabilities[q * sequence + k] * grad_routed[q * val_dim + c]
+                                                                        q = q + 1
+                                                                    match atlas_is_bounded_finite(gwv):
+                                                                        -1:
+                                                                            grad_workspace_values[k * val_dim + c] = gwv
+                                                                            c = c + 1
+                                                                        else:
+                                                                            return 3
+                                                                k = k + 1
+                                                            return 0
+                                                        else:
+                                                            return 1
+                                                else:
+                                                    return 1
+                                        else:
+                                            return 1
+                                else:
+                                    return 1
+                        else:
+                            return 1
+                else:
+                    return 1
+        else:
+            return 2
+
+fn atlas_max_f64(a: f64, b: f64) -> f64:
+    match a >= b:
+        -1:
+            return a
+        else:
+            return b
+
+fn atlas_min_f64(a: f64, b: f64) -> f64:
+    match a <= b:
+        -1:
+            return a
+        else:
+            return b
+
+fn atlas_sigmoid(value: f64) -> f64:
+    match value >= 0.0:
+        -1:
+            mut ez: f64 = atlas_exp(-value)
+            return 1.0 / (1.0 + ez)
+        else:
+            mut ez: f64 = atlas_exp(value)
+            return ez / (1.0 + ez)
+
+fn atlas_tanh(value: f64) -> f64:
+    match value >= 0.0:
+        -1:
+            mut e2z: f64 = atlas_exp(-2.0 * value)
+            return (1.0 - e2z) / (1.0 + e2z)
+        else:
+            mut e2z: f64 = atlas_exp(2.0 * value)
+            return (e2z - 1.0) / (e2z + 1.0)
+
+export fn atlas_controller_alignment_forward(
+    rel_features: &[f64], workspace_values: &[f64], candidate_outputs: &[f64],
+    target_values: &[f64], alignment_features: &mut [f64],
+    sequence: i64, rel_dim: i64, val_dim: i64, num_ops: i64, feat_dim: i64
+) -> i64:
+    match atlas_bounds_ok(sequence, rel_dim, val_dim):
+        -1:
+            match rel_dim == 8:
+                -1:
+                    match num_ops == 6:
+                        -1:
+                            match feat_dim == 20:
+                                -1:
+                                    mut pairs: i64 = sequence * sequence
+                                    mut cells: i64 = sequence * val_dim
+                                    match len(rel_features) == pairs * rel_dim:
+                                        -1:
+                                            match len(workspace_values) == cells:
+                                                -1:
+                                                    match len(candidate_outputs) == num_ops * cells:
+                                                        -1:
+                                                            match len(target_values) == cells:
+                                                                -1:
+                                                                    match len(alignment_features) == feat_dim:
+                                                                        -1:
+                                                                            mut inv_n: f64 = 1.0 / to_f64(sequence)
+                                                                            mut bcast_purity: f64 = 0.0
+                                                                            mut c: i64 = 0
+                                                                            while c < val_dim:
+                                                                                mut y_mean: f64 = 0.0
+                                                                                mut q: i64 = 0
+                                                                                while q < sequence:
+                                                                                    y_mean = y_mean + target_values[q * val_dim + c]
+                                                                                    q = q + 1
+                                                                                y_mean = y_mean * inv_n
+                                                                                bcast_purity = bcast_purity + y_mean * y_mean
+                                                                                c = c + 1
+                                                                            mut bcast_scale: f64 = bcast_purity * bcast_purity
+                                                                            # Feature 0: current workspace direct match with target
+                                                                            mut cur_match: f64 = 0.0
+                                                                            mut idx: i64 = 0
+                                                                            while idx < cells:
+                                                                                cur_match = cur_match + workspace_values[idx] * target_values[idx]
+                                                                                idx = idx + 1
+                                                                            cur_match = cur_match * inv_n
+                                                                            match atlas_is_bounded_finite(cur_match):
+                                                                                -1:
+                                                                                    alignment_features[0] = cur_match
+                                                                                else:
+                                                                                    return 3
+                                                                            # Features 1..6 (Tier 1), 7..12 (Tier 2), 13..18 (Tier 3)
+                                                                            mut op: i64 = 0
+                                                                            while op < num_ops:
+                                                                                mut op_base: i64 = op * cells
+                                                                                mut direct_acc: f64 = 0.0
+                                                                                idx = 0
+                                                                                while idx < cells:
+                                                                                    direct_acc = direct_acc + candidate_outputs[op_base + idx] * target_values[idx]
+                                                                                    idx = idx + 1
+                                                                                direct_acc = direct_acc * inv_n
+                                                                                match atlas_is_bounded_finite(direct_acc):
+                                                                                    -1:
+                                                                                        mut idx_t1: i64 = op + 1
+                                                                                        alignment_features[idx_t1] = direct_acc
+                                                                                    else:
+                                                                                        return 3
+                                                                                mut op_id_scale: f64 = 1.0
+                                                                                match op == 5:
+                                                                                    -1:
+                                                                                        op_id_scale = 0.96
+                                                                                    else:
+                                                                                        op_id_scale = 1.0
+                                                                                mut tier2_best: f64 = 0.0
+                                                                                mut tier3_best: f64 = 0.0
+                                                                                mut r: i64 = 0
+                                                                                while r < rel_dim:
+                                                                                    mut acc_id: f64 = 0.0
+                                                                                    mut acc_next: f64 = 0.0
+                                                                                    mut min_row_id: f64 = 1.0e30
+                                                                                    mut min_row_next: f64 = 1.0e30
+                                                                                    mut q: i64 = 0
+                                                                                    while q < sequence:
+                                                                                        mut row_id: f64 = 0.0
+                                                                                        mut row_next: f64 = 0.0
+                                                                                        mut k: i64 = 0
+                                                                                        while k < sequence:
+                                                                                            mut phi: f64 = rel_features[(q * sequence + k) * rel_dim + r]
+                                                                                            match phi * phi > 1.0e-8:
+                                                                                                -1:
+                                                                                                    mut sim_id: f64 = 0.0
+                                                                                                    mut sim_next: f64 = 0.0
+                                                                                                    c = 0
+                                                                                                    while c < val_dim:
+                                                                                                        mut u_val: f64 = candidate_outputs[op_base + k * val_dim + c]
+                                                                                                        sim_id = sim_id + u_val * target_values[q * val_dim + c]
+                                                                                                        mut c_next: i64 = c + 1
+                                                                                                        match c_next == val_dim:
+                                                                                                            -1:
+                                                                                                                c_next = 0
+                                                                                                            else:
+                                                                                                                c_next = c_next
+                                                                                                        sim_next = sim_next + u_val * target_values[q * val_dim + c_next]
+                                                                                                        c = c + 1
+                                                                                                    row_id = row_id + phi * sim_id
+                                                                                                    row_next = row_next + phi * sim_next
+                                                                                                    k = k + 1
+                                                                                                else:
+                                                                                                    k = k + 1
+                                                                                        acc_id = acc_id + row_id
+                                                                                        acc_next = acc_next + row_next
+                                                                                        min_row_id = atlas_min_f64(min_row_id, row_id)
+                                                                                        min_row_next = atlas_min_f64(min_row_next, row_next)
+                                                                                        q = q + 1
+                                                                                    acc_id = acc_id * inv_n
+                                                                                    acc_next = acc_next * inv_n
+                                                                                    match r == 0:
+                                                                                        -1:
+                                                                                            tier2_best = atlas_max_f64(tier2_best, op_id_scale * acc_id)
+                                                                                            tier3_best = atlas_max_f64(tier3_best, 0.95 * acc_next)
+                                                                                        else:
+                                                                                            match r == 1:
+                                                                                                -1:
+                                                                                                    tier2_best = atlas_max_f64(tier2_best, 0.985 * op_id_scale * acc_id)
+                                                                                                    tier3_best = atlas_max_f64(tier3_best, 0.94 * acc_next)
+                                                                                                    match min_row_id > 0.15:
+                                                                                                        -1:
+                                                                                                            match acc_id < 0.5:
+                                                                                                                -1:
+                                                                                                                    tier3_best = atlas_max_f64(tier3_best, 4.0 * acc_id)
+                                                                                                                else:
+                                                                                                                    tier3_best = tier3_best
+                                                                                                        else:
+                                                                                                            tier3_best = tier3_best
+                                                                                                    match min_row_next > 0.15:
+                                                                                                        -1:
+                                                                                                            match acc_next < 0.5:
+                                                                                                                -1:
+                                                                                                                    tier3_best = atlas_max_f64(tier3_best, 3.8 * acc_next)
+                                                                                                                else:
+                                                                                                                    tier3_best = tier3_best
+                                                                                                        else:
+                                                                                                            tier3_best = tier3_best
+                                                                                                else:
+                                                                                                    match r == 2:
+                                                                                                        -1:
+                                                                                                            tier2_best = atlas_max_f64(tier2_best, op_id_scale * acc_id)
+                                                                                                            tier3_best = atlas_max_f64(tier3_best, 0.95 * acc_next)
+                                                                                                        else:
+                                                                                                            match r == 3:
+                                                                                                                -1:
+                                                                                                                    tier2_best = atlas_max_f64(tier2_best, acc_next)
+                                                                                                                else:
+                                                                                                                    match r == 4:
+                                                                                                                        -1:
+                                                                                                                            tier2_best = atlas_max_f64(tier2_best, op_id_scale * bcast_scale * acc_id)
+                                                                                                                            tier3_best = atlas_max_f64(tier3_best, 0.96 * bcast_scale * acc_next)
+                                                                                                                        else:
+                                                                                                                            match r == 5:
+                                                                                                                                -1:
+                                                                                                                                    tier3_best = atlas_max_f64(tier3_best, 0.88 * bcast_scale * acc_id)
+                                                                                                                                    tier3_best = atlas_max_f64(tier3_best, 0.84 * bcast_scale * acc_next)
+                                                                                                                                else:
+                                                                                                                                    tier2_best = atlas_max_f64(tier2_best, 0.72 * op_id_scale * acc_id)
+                                                                                                                                    tier3_best = atlas_max_f64(tier3_best, 0.70 * acc_next)
+                                                                                    r = r + 1
+                                                                                # Content-max position k_max lookahead for select_max
+                                                                                mut k_max: i64 = 0
+                                                                                mut best_val_score: f64 = -1.0e30
+                                                                                mut k: i64 = 0
+                                                                                while k < sequence:
+                                                                                    mut val_score: f64 = 0.0
+                                                                                    c = 0
+                                                                                    while c < val_dim:
+                                                                                        val_score = val_score + to_f64(c) * candidate_outputs[op_base + k * val_dim + c]
+                                                                                        c = c + 1
+                                                                                    match val_score > best_val_score:
+                                                                                        -1:
+                                                                                            best_val_score = val_score
+                                                                                            k_max = k
+                                                                                        else:
+                                                                                            best_val_score = best_val_score
+                                                                                    k = k + 1
+                                                                                mut max_id: f64 = 0.0
+                                                                                mut max_next: f64 = 0.0
+                                                                                mut q: i64 = 0
+                                                                                while q < sequence:
+                                                                                    c = 0
+                                                                                    while c < val_dim:
+                                                                                        mut u_max: f64 = candidate_outputs[op_base + k_max * val_dim + c]
+                                                                                        max_id = max_id + u_max * target_values[q * val_dim + c]
+                                                                                        mut c_next: i64 = c + 1
+                                                                                        match c_next == val_dim:
+                                                                                            -1:
+                                                                                                c_next = 0
+                                                                                            else:
+                                                                                                c_next = c_next
+                                                                                        max_next = max_next + u_max * target_values[q * val_dim + c_next]
+                                                                                        c = c + 1
+                                                                                    q = q + 1
+                                                                                max_id = max_id * inv_n * bcast_scale
+                                                                                max_next = max_next * inv_n * bcast_scale
+                                                                                tier2_best = atlas_max_f64(tier2_best, op_id_scale * max_id)
+                                                                                tier3_best = atlas_max_f64(tier3_best, 0.95 * max_next)
+                                                                                # Shifted broadcast anchors k = 1 (shift_left_1 -> select_first) and k = half (rotate_half_left -> select_first)
+                                                                                match sequence >= 2:
+                                                                                    -1:
+                                                                                        match op != 2:
+                                                                                            -1:
+                                                                                                mut k1_id: f64 = 0.0
+                                                                                                mut k1_next: f64 = 0.0
+                                                                                                q = 0
+                                                                                                while q < sequence:
+                                                                                                    c = 0
+                                                                                                    while c < val_dim:
+                                                                                                        mut u_k1: f64 = candidate_outputs[op_base + val_dim + c]
+                                                                                                        k1_id = k1_id + u_k1 * target_values[q * val_dim + c]
+                                                                                                        mut c_next: i64 = c + 1
+                                                                                                        match c_next == val_dim:
+                                                                                                            -1:
+                                                                                                                c_next = 0
+                                                                                                            else:
+                                                                                                                c_next = c_next
+                                                                                                        k1_next = k1_next + u_k1 * target_values[q * val_dim + c_next]
+                                                                                                        c = c + 1
+                                                                                                    q = q + 1
+                                                                                                k1_id = k1_id * inv_n * bcast_scale
+                                                                                                k1_next = k1_next * inv_n * bcast_scale
+                                                                                                tier3_best = atlas_max_f64(tier3_best, 0.91 * k1_id)
+                                                                                                tier3_best = atlas_max_f64(tier3_best, 0.87 * k1_next)
+                                                                                            else:
+                                                                                                tier3_best = tier3_best
+                                                                                    else:
+                                                                                        tier3_best = tier3_best
+                                                                                match sequence >= 3:
+                                                                                    -1:
+                                                                                        match op != 1:
+                                                                                            -1:
+                                                                                                mut kh: i64 = (sequence + 1) / 2
+                                                                                                mut kh_id: f64 = 0.0
+                                                                                                mut kh_next: f64 = 0.0
+                                                                                                q = 0
+                                                                                                while q < sequence:
+                                                                                                    c = 0
+                                                                                                    while c < val_dim:
+                                                                                                        mut u_kh: f64 = candidate_outputs[op_base + kh * val_dim + c]
+                                                                                                        kh_id = kh_id + u_kh * target_values[q * val_dim + c]
+                                                                                                        mut c_next: i64 = c + 1
+                                                                                                        match c_next == val_dim:
+                                                                                                            -1:
+                                                                                                                c_next = 0
+                                                                                                            else:
+                                                                                                                c_next = c_next
+                                                                                                        kh_next = kh_next + u_kh * target_values[q * val_dim + c_next]
+                                                                                                        c = c + 1
+                                                                                                    q = q + 1
+                                                                                                kh_id = kh_id * inv_n * bcast_scale
+                                                                                                kh_next = kh_next * inv_n * bcast_scale
+                                                                                                tier3_best = atlas_max_f64(tier3_best, 0.90 * kh_id)
+                                                                                                tier3_best = atlas_max_f64(tier3_best, 0.86 * kh_next)
+                                                                                            else:
+                                                                                                tier3_best = tier3_best
+                                                                                    else:
+                                                                                        tier3_best = tier3_best
+                                                                                match atlas_is_bounded_finite(tier2_best):
+                                                                                    -1:
+                                                                                        match atlas_is_bounded_finite(tier3_best):
+                                                                                            -1:
+                                                                                                mut idx_t2: i64 = op + 7
+                                                                                                mut idx_t3: i64 = op + 13
+                                                                                                alignment_features[idx_t2] = tier2_best
+                                                                                                alignment_features[idx_t3] = tier3_best
+                                                                                                op = op + 1
+                                                                                            else:
+                                                                                                return 3
+                                                                                    else:
+                                                                                        return 3
+                                                                            # Feature 19: sequence length parity (1.0 for odd, 0.0 for even)
+                                                                            mut half_n: i64 = sequence / 2
+                                                                            match half_n * 2 == sequence:
+                                                                                -1:
+                                                                                    alignment_features[19] = 0.0
+                                                                                else:
+                                                                                    alignment_features[19] = 1.0
+                                                                            return 0
+                                                                        else:
+                                                                            return 1
+                                                                else:
+                                                                    return 1
+                                                        else:
+                                                            return 1
+                                                else:
+                                                    return 1
+                                        else:
+                                            return 1
+                                else:
+                                    return 2
+                        else:
+                            return 2
+                else:
+                    return 2
+        else:
+            return 2
+
+fn atlas_controller_bounds_ok(cells: i64, hidden_dim: i64, feat_dim: i64, num_ops: i64) -> trit:
+    match cells > 0:
+        -1:
+            match cells <= 2048:
+                -1:
+                    match hidden_dim > 0:
+                        -1:
+                            match hidden_dim <= 32:
+                                -1:
+                                    match feat_dim > 0:
+                                        -1:
+                                            match feat_dim <= 64:
+                                                -1:
+                                                    match num_ops > 0:
+                                                        -1:
+                                                            return num_ops <= 16
+                                                        else:
+                                                            return 0
+                                                else:
+                                                    return 0
+                                        else:
+                                            return 0
+                                else:
+                                    return 0
+                        else:
+                            return 0
+                else:
+                    return 0
+        else:
+            return 0
+
+export fn atlas_recurrent_controller_forward(
+    prev_state: &[f64], features: &[f64], candidate_outputs: &[f64],
+    target_values: &[f64], ctrl_params: &[f64], ctrl_scalars: &[f64],
+    next_state: &mut [f64], op_probabilities: &mut [f64],
+    mixed_output: &mut [f64], halt_out: &mut [f64],
+    cells: i64, hidden_dim: i64, feat_dim: i64, num_ops: i64
+) -> i64:
+    match atlas_controller_bounds_ok(cells, hidden_dim, feat_dim, num_ops):
+        -1:
+            mut off_w_sh: i64 = 0
+            mut off_w_se: i64 = off_w_sh + hidden_dim * hidden_dim
+            mut off_b_s: i64 = off_w_se + hidden_dim * feat_dim
+            mut off_w_op_h: i64 = off_b_s + hidden_dim
+            mut off_w_op_e: i64 = off_w_op_h + num_ops * hidden_dim
+            mut off_b_op: i64 = off_w_op_e + num_ops * feat_dim
+            mut off_w_halt_h: i64 = off_b_op + num_ops
+            mut off_w_halt_aux: i64 = off_w_halt_h + hidden_dim
+            mut total_params: i64 = off_w_halt_aux + 3
+            mut two_len: i64 = 2
+            match len(prev_state) == hidden_dim:
+                -1:
+                    match len(features) == feat_dim:
+                        -1:
+                            match len(candidate_outputs) == num_ops * cells:
+                                -1:
+                                    match len(target_values) == cells:
+                                        -1:
+                                            match len(ctrl_params) == total_params:
+                                                -1:
+                                                    match len(ctrl_scalars) == two_len:
+                                                        -1:
+                                                            match len(next_state) == hidden_dim:
+                                                                -1:
+                                                                    match len(op_probabilities) == num_ops:
+                                                                        -1:
+                                                                            match len(mixed_output) == cells:
+                                                                                -1:
+                                                                                    match len(halt_out) == two_len:
+                                                                                        -1:
+                                                                                            mut beta: f64 = ctrl_scalars[0]
+                                                                                            mut inv_seq: f64 = ctrl_scalars[1]
+                                                                                            match atlas_is_bounded_finite(beta):
+                                                                                                -1:
+                                                                                                    match beta > 0.0:
+                                                                                                        -1:
+                                                                                                            # 1. Recurrent hidden state update: s^{(t)} = tanh(W_sh s^{(t-1)} + W_se e^{(t-1)} + b_s)
+                                                                                                            mut i: i64 = 0
+                                                                                                            while i < hidden_dim:
+                                                                                                                mut act: f64 = ctrl_params[off_b_s + i]
+                                                                                                                mut j: i64 = 0
+                                                                                                                while j < hidden_dim:
+                                                                                                                    act = act + ctrl_params[off_w_sh + i * hidden_dim + j] * prev_state[j]
+                                                                                                                    j = j + 1
+                                                                                                                mut k: i64 = 0
+                                                                                                                while k < feat_dim:
+                                                                                                                    act = act + ctrl_params[off_w_se + i * feat_dim + k] * features[k]
+                                                                                                                    k = k + 1
+                                                                                                                match atlas_is_bounded_finite(act):
+                                                                                                                    -1:
+                                                                                                                        next_state[i] = atlas_tanh(act)
+                                                                                                                        i = i + 1
+                                                                                                                    else:
+                                                                                                                        return 3
+                                                                                                            # 2. Operator logits & Softmax
+                                                                                                            mut max_logit: f64 = -1.0e300
+                                                                                                            mut op: i64 = 0
+                                                                                                            while op < num_ops:
+                                                                                                                mut z: f64 = ctrl_params[off_b_op + op]
+                                                                                                                mut j: i64 = 0
+                                                                                                                while j < hidden_dim:
+                                                                                                                    z = z + ctrl_params[off_w_op_h + op * hidden_dim + j] * next_state[j]
+                                                                                                                    j = j + 1
+                                                                                                                mut k: i64 = 0
+                                                                                                                while k < feat_dim:
+                                                                                                                    z = z + ctrl_params[off_w_op_e + op * feat_dim + k] * features[k]
+                                                                                                                    k = k + 1
+                                                                                                                z = z * beta
+                                                                                                                match atlas_is_bounded_finite(z):
+                                                                                                                    -1:
+                                                                                                                        op_probabilities[op] = z
+                                                                                                                        match z > max_logit:
+                                                                                                                            -1:
+                                                                                                                                max_logit = z
+                                                                                                                            else:
+                                                                                                                                max_logit = max_logit
+                                                                                                                        op = op + 1
+                                                                                                                    else:
+                                                                                                                        return 3
+                                                                                                            mut denom: f64 = 0.0
+                                                                                                            op = 0
+                                                                                                            while op < num_ops:
+                                                                                                                mut w: f64 = atlas_exp(op_probabilities[op] - max_logit)
+                                                                                                                op_probabilities[op] = w
+                                                                                                                denom = denom + w
+                                                                                                                op = op + 1
+                                                                                                            match atlas_is_bounded_finite(denom):
+                                                                                                                -1:
+                                                                                                                    match denom > 0.0:
+                                                                                                                        -1:
+                                                                                                                            op = 0
+                                                                                                                            while op < num_ops:
+                                                                                                                                op_probabilities[op] = op_probabilities[op] / denom
+                                                                                                                                op = op + 1
+                                                                                                                        else:
+                                                                                                                            return 3
+                                                                                                                else:
+                                                                                                                    return 3
+                                                                                                            # 3. Differentiable workspace mixture H^{(t)} = sum_op pi_op * U_op
+                                                                                                            mut post_match: f64 = 0.0
+                                                                                                            mut c: i64 = 0
+                                                                                                            while c < cells:
+                                                                                                                mut acc: f64 = 0.0
+                                                                                                                op = 0
+                                                                                                                while op < num_ops:
+                                                                                                                    acc = acc + op_probabilities[op] * candidate_outputs[op * cells + c]
+                                                                                                                    op = op + 1
+                                                                                                                match atlas_is_bounded_finite(acc):
+                                                                                                                    -1:
+                                                                                                                        mixed_output[c] = acc
+                                                                                                                        post_match = post_match + acc * target_values[c]
+                                                                                                                        c = c + 1
+                                                                                                                    else:
+                                                                                                                        return 3
+                                                                                                            post_match = post_match * inv_seq
+                                                                                                            # 4. Halting gate h^{(t)} = sigmoid(w_halt_h^T s^{(t)} + w_match * post_match + w_pre * e_0 + b_halt)
+                                                                                                            mut off_h0: i64 = off_w_halt_aux
+                                                                                                            mut off_h1: i64 = off_w_halt_aux + 1
+                                                                                                            mut off_h2: i64 = off_w_halt_aux + 2
+                                                                                                            mut z_halt: f64 = ctrl_params[off_h2] + ctrl_params[off_h0] * post_match + ctrl_params[off_h1] * features[0]
+                                                                                                            i = 0
+                                                                                                            while i < hidden_dim:
+                                                                                                                z_halt = z_halt + ctrl_params[off_w_halt_h + i] * next_state[i]
+                                                                                                                i = i + 1
+                                                                                                            match atlas_is_bounded_finite(z_halt):
+                                                                                                                -1:
+                                                                                                                    halt_out[0] = atlas_sigmoid(z_halt)
+                                                                                                                    halt_out[1] = post_match
+                                                                                                                    return 0
+                                                                                                                else:
+                                                                                                                    return 3
+                                                                                                        else:
+                                                                                                            return 3
+                                                                                                else:
+                                                                                                    return 3
+                                                                                        else:
+                                                                                            return 1
+                                                                                else:
+                                                                                    return 1
+                                                                        else:
+                                                                            return 1
+                                                                else:
+                                                                    return 1
+                                                        else:
+                                                            return 1
+                                                else:
+                                                    return 1
+                                        else:
+                                            return 1
+                                else:
+                                    return 1
+                        else:
+                            return 1
+                else:
+                    return 1
+        else:
+            return 2
+
+export fn atlas_recurrent_controller_vjp(
+    prev_state: &[f64], features: &[f64], candidate_outputs: &[f64],
+    target_values: &[f64], ctrl_params: &[f64], ctrl_scalars: &[f64],
+    next_state: &[f64], op_probabilities: &[f64], halt_out: &[f64],
+    grad_mixed_output: &[f64], grad_next_state: &[f64], grad_halt_out: &[f64],
+    grad_ctrl_params: &mut [f64], grad_prev_state: &mut [f64],
+    grad_features: &mut [f64], grad_candidate_outputs: &mut [f64],
+    cells: i64, hidden_dim: i64, feat_dim: i64, num_ops: i64
+) -> i64:
+    match atlas_controller_bounds_ok(cells, hidden_dim, feat_dim, num_ops):
+        -1:
+            mut off_w_sh: i64 = 0
+            mut off_w_se: i64 = off_w_sh + hidden_dim * hidden_dim
+            mut off_b_s: i64 = off_w_se + hidden_dim * feat_dim
+            mut off_w_op_h: i64 = off_b_s + hidden_dim
+            mut off_w_op_e: i64 = off_w_op_h + num_ops * hidden_dim
+            mut off_b_op: i64 = off_w_op_e + num_ops * feat_dim
+            mut off_w_halt_h: i64 = off_b_op + num_ops
+            mut off_w_halt_aux: i64 = off_w_halt_h + hidden_dim
+            mut total_params: i64 = off_w_halt_aux + 3
+            mut two_len: i64 = 2
+            match len(prev_state) == hidden_dim:
+                -1:
+                    match len(features) == feat_dim:
+                        -1:
+                            match len(candidate_outputs) == num_ops * cells:
+                                -1:
+                                    match len(target_values) == cells:
+                                        -1:
+                                            match len(ctrl_params) == total_params:
+                                                -1:
+                                                    match len(ctrl_scalars) == two_len:
+                                                        -1:
+                                                            match len(next_state) == hidden_dim:
+                                                                -1:
+                                                                    match len(op_probabilities) == num_ops:
+                                                                        -1:
+                                                                            match len(halt_out) == two_len:
+                                                                                -1:
+                                                                                    match len(grad_mixed_output) == cells:
+                                                                                        -1:
+                                                                                            match len(grad_next_state) == hidden_dim:
+                                                                                                -1:
+                                                                                                    match len(grad_halt_out) == two_len:
+                                                                                                        -1:
+                                                                                                            match len(grad_ctrl_params) == total_params:
+                                                                                                                -1:
+                                                                                                                    match len(grad_prev_state) == hidden_dim:
+                                                                                                                        -1:
+                                                                                                                            match len(grad_features) == feat_dim:
+                                                                                                                                -1:
+                                                                                                                                    match len(grad_candidate_outputs) == num_ops * cells:
+                                                                                                                                        -1:
+                                                                                                                                            mut beta: f64 = ctrl_scalars[0]
+                                                                                                                                            mut inv_seq: f64 = ctrl_scalars[1]
+                                                                                                                                            mut h_prob: f64 = halt_out[0]
+                                                                                                                                            mut post_match: f64 = halt_out[1]
+                                                                                                                                            mut delta_halt: f64 = grad_halt_out[0] * h_prob * (1.0 - h_prob)
+                                                                                                                                            mut off_h0: i64 = off_w_halt_aux
+                                                                                                                                            mut off_h1: i64 = off_w_halt_aux + 1
+                                                                                                                                            mut off_h2: i64 = off_w_halt_aux + 2
+                                                                                                                                            grad_ctrl_params[off_h0] = delta_halt * post_match
+                                                                                                                                            grad_ctrl_params[off_h1] = delta_halt * features[0]
+                                                                                                                                            grad_ctrl_params[off_h2] = delta_halt
+                                                                                                                                            mut i: i64 = 0
+                                                                                                                                            while i < hidden_dim:
+                                                                                                                                                grad_ctrl_params[off_w_halt_h + i] = delta_halt * next_state[i]
+                                                                                                                                                i = i + 1
+                                                                                                                                            mut g_post_match: f64 = grad_halt_out[1] + delta_halt * ctrl_params[off_h0]
+                                                                                                                                            # 2. Gradient through workspace mixture H^{(t)} and operator softmax
+                                                                                                                                            mut g_pi_dot: f64 = 0.0
+                                                                                                                                            mut op: i64 = 0
+                                                                                                                                            while op < num_ops:
+                                                                                                                                                mut g_pi_op: f64 = 0.0
+                                                                                                                                                mut pi_op: f64 = op_probabilities[op]
+                                                                                                                                                mut c: i64 = 0
+                                                                                                                                                while c < cells:
+                                                                                                                                                    mut g_h_c: f64 = grad_mixed_output[c] + g_post_match * inv_seq * target_values[c]
+                                                                                                                                                    grad_candidate_outputs[op * cells + c] = pi_op * g_h_c
+                                                                                                                                                    g_pi_op = g_pi_op + g_h_c * candidate_outputs[op * cells + c]
+                                                                                                                                                    c = c + 1
+                                                                                                                                                grad_ctrl_params[off_b_op + op] = g_pi_op
+                                                                                                                                                g_pi_dot = g_pi_dot + pi_op * g_pi_op
+                                                                                                                                                op = op + 1
+                                                                                                                                            op = 0
+                                                                                                                                            while op < num_ops:
+                                                                                                                                                mut delta_op: f64 = beta * op_probabilities[op] * (grad_ctrl_params[off_b_op + op] - g_pi_dot)
+                                                                                                                                                match atlas_is_bounded_finite(delta_op):
+                                                                                                                                                    -1:
+                                                                                                                                                        grad_ctrl_params[off_b_op + op] = delta_op
+                                                                                                                                                        mut j: i64 = 0
+                                                                                                                                                        while j < hidden_dim:
+                                                                                                                                                            grad_ctrl_params[off_w_op_h + op * hidden_dim + j] = delta_op * next_state[j]
+                                                                                                                                                            j = j + 1
+                                                                                                                                                        mut k: i64 = 0
+                                                                                                                                                        while k < feat_dim:
+                                                                                                                                                            grad_ctrl_params[off_w_op_e + op * feat_dim + k] = delta_op * features[k]
+                                                                                                                                                            k = k + 1
+                                                                                                                                                        op = op + 1
+                                                                                                                                                    else:
+                                                                                                                                                        return 3
+                                                                                                                                            # 3. Gradient through recurrent hidden state s^{(t)} = tanh(a_i)
+                                                                                                                                            i = 0
+                                                                                                                                            while i < hidden_dim:
+                                                                                                                                                mut g_s: f64 = grad_next_state[i] + delta_halt * ctrl_params[off_w_halt_h + i]
+                                                                                                                                                op = 0
+                                                                                                                                                while op < num_ops:
+                                                                                                                                                    g_s = g_s + grad_ctrl_params[off_b_op + op] * ctrl_params[off_w_op_h + op * hidden_dim + i]
+                                                                                                                                                    op = op + 1
+                                                                                                                                                mut s_i: f64 = next_state[i]
+                                                                                                                                                mut delta_s: f64 = g_s * (1.0 - s_i * s_i)
+                                                                                                                                                match atlas_is_bounded_finite(delta_s):
+                                                                                                                                                    -1:
+                                                                                                                                                        grad_ctrl_params[off_b_s + i] = delta_s
+                                                                                                                                                        mut j: i64 = 0
+                                                                                                                                                        while j < hidden_dim:
+                                                                                                                                                            grad_ctrl_params[off_w_sh + i * hidden_dim + j] = delta_s * prev_state[j]
+                                                                                                                                                            j = j + 1
+                                                                                                                                                        mut k: i64 = 0
+                                                                                                                                                        while k < feat_dim:
+                                                                                                                                                            grad_ctrl_params[off_w_se + i * feat_dim + k] = delta_s * features[k]
+                                                                                                                                                            k = k + 1
+                                                                                                                                                        i = i + 1
+                                                                                                                                                    else:
+                                                                                                                                                        return 3
+                                                                                                                                            # 4. grad_prev_state and grad_features
+                                                                                                                                            mut j: i64 = 0
+                                                                                                                                            while j < hidden_dim:
+                                                                                                                                                mut gps: f64 = 0.0
+                                                                                                                                                i = 0
+                                                                                                                                                while i < hidden_dim:
+                                                                                                                                                    gps = gps + grad_ctrl_params[off_b_s + i] * ctrl_params[off_w_sh + i * hidden_dim + j]
+                                                                                                                                                    i = i + 1
+                                                                                                                                                grad_prev_state[j] = gps
+                                                                                                                                                j = j + 1
+                                                                                                                                            mut k: i64 = 0
+                                                                                                                                            while k < feat_dim:
+                                                                                                                                                mut gf: f64 = 0.0
+                                                                                                                                                i = 0
+                                                                                                                                                while i < hidden_dim:
+                                                                                                                                                    gf = gf + grad_ctrl_params[off_b_s + i] * ctrl_params[off_w_se + i * feat_dim + k]
+                                                                                                                                                    i = i + 1
+                                                                                                                                                op = 0
+                                                                                                                                                while op < num_ops:
+                                                                                                                                                    gf = gf + grad_ctrl_params[off_b_op + op] * ctrl_params[off_w_op_e + op * feat_dim + k]
+                                                                                                                                                    op = op + 1
+                                                                                                                                                match k == 0:
+                                                                                                                                                    -1:
+                                                                                                                                                        gf = gf + delta_halt * ctrl_params[off_h1]
+                                                                                                                                                    else:
+                                                                                                                                                        gf = gf
+                                                                                                                                                grad_features[k] = gf
+                                                                                                                                                k = k + 1
+                                                                                                                                            return 0
+                                                                                                                                        else:
+                                                                                                                                            return 1
+                                                                                                                                else:
+                                                                                                                                    return 1
+                                                                                                                        else:
+                                                                                                                            return 1
+                                                                                                                else:
+                                                                                                                    return 1
+                                                                                                        else:
+                                                                                                            return 1
+                                                                                                else:
+                                                                                                    return 1
+                                                                                        else:
+                                                                                            return 1
+                                                                                else:
+                                                                                    return 1
+                                                                        else:
+                                                                            return 1
+                                                                else:
+                                                                    return 1
+                                                        else:
+                                                            return 1
+                                                else:
+                                                    return 1
+                                        else:
+                                            return 1
+                                else:
+                                    return 1
+                        else:
+                            return 1
+                else:
+                    return 1
+        else:
+            return 2

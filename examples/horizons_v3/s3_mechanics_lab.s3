@@ -1,0 +1,118 @@
+module s3_mechanics_lab
+
+# Experiment 1: S3 Mechanics Lab — Mass-Spring-Damper (m*x'' + c*x' + k*x = F)
+# Reuses s3_sci_core (rk4_step_linear2d, validate_positive_f64, validate_nonnegative_f64, check_conservation_tol)
+
+from s3_sci_core import Ode2StepResult
+from s3_sci_core import validate_positive_f64
+from s3_sci_core import validate_nonnegative_f64
+from s3_sci_core import rk4_step_linear2d
+from s3_sci_core import check_conservation_tol
+
+export record OscillatorSummary:
+    status: i64
+    x_final: f64
+    v_final: f64
+    a_final: f64
+    kinetic_energy: f64
+    potential_energy: f64
+    total_energy: f64
+
+export fn run_oscillator(
+    x0: f64, v0: f64,
+    m: f64, c: f64, k: f64, f_ext: f64,
+    dt: f64, steps: i64
+) -> OscillatorSummary:
+    match validate_positive_f64(m) == 0:
+        -1:
+            match validate_nonnegative_f64(c) == 0:
+                -1:
+                    match validate_nonnegative_f64(k) == 0:
+                        -1:
+                            match validate_positive_f64(dt) == 0:
+                                -1:
+                                    mut x: f64 = x0
+                                    mut v: f64 = v0
+                                    mut a10: f64 = -k / m
+                                    mut a11: f64 = -c / m
+                                    mut f1: f64 = f_ext / m
+                                    mut i: i64 = 0
+                                    while i < steps:
+                                        mut st: Ode2StepResult = rk4_step_linear2d(
+                                            x, v,
+                                            0.0, 1.0, 0.0,
+                                            a10, a11, f1,
+                                            dt
+                                        )
+                                        match st.status == 0:
+                                            -1:
+                                                x = st.y0
+                                                v = st.y1
+                                            0:
+                                                return OscillatorSummary(status=st.status, x_final=0.0, v_final=0.0, a_final=0.0, kinetic_energy=0.0, potential_energy=0.0, total_energy=0.0)
+                                            1:
+                                                return OscillatorSummary(status=st.status, x_final=0.0, v_final=0.0, a_final=0.0, kinetic_energy=0.0, potential_energy=0.0, total_energy=0.0)
+                                        i = i + 1
+                                    mut a_fin: f64 = (f_ext - c * v - k * x) / m
+                                    mut ek: f64 = 0.5 * m * v * v
+                                    mut ep: f64 = 0.5 * k * x * x
+                                    return OscillatorSummary(
+                                        status=0,
+                                        x_final=x,
+                                        v_final=v,
+                                        a_final=a_fin,
+                                        kinetic_energy=ek,
+                                        potential_energy=ep,
+                                        total_energy=ek + ep
+                                    )
+                                0:
+                                    return OscillatorSummary(status=2, x_final=0.0, v_final=0.0, a_final=0.0, kinetic_energy=0.0, potential_energy=0.0, total_energy=0.0)
+                                1:
+                                    return OscillatorSummary(status=2, x_final=0.0, v_final=0.0, a_final=0.0, kinetic_energy=0.0, potential_energy=0.0, total_energy=0.0)
+                        0:
+                            return OscillatorSummary(status=2, x_final=0.0, v_final=0.0, a_final=0.0, kinetic_energy=0.0, potential_energy=0.0, total_energy=0.0)
+                        1:
+                            return OscillatorSummary(status=2, x_final=0.0, v_final=0.0, a_final=0.0, kinetic_energy=0.0, potential_energy=0.0, total_energy=0.0)
+                0:
+                    return OscillatorSummary(status=2, x_final=0.0, v_final=0.0, a_final=0.0, kinetic_energy=0.0, potential_energy=0.0, total_energy=0.0)
+                1:
+                    return OscillatorSummary(status=2, x_final=0.0, v_final=0.0, a_final=0.0, kinetic_energy=0.0, potential_energy=0.0, total_energy=0.0)
+        0:
+            return OscillatorSummary(status=2, x_final=0.0, v_final=0.0, a_final=0.0, kinetic_energy=0.0, potential_energy=0.0, total_energy=0.0)
+        1:
+            return OscillatorSummary(status=2, x_final=0.0, v_final=0.0, a_final=0.0, kinetic_energy=0.0, potential_energy=0.0, total_energy=0.0)
+
+# FFI entrypoint writing [x, v, a, Ek, Ep, Etot] into out_state (len >= 6)
+export fn ffi_simulate_oscillator(
+    x0: f64, v0: f64,
+    m: f64, c: f64, k: f64, f_ext: f64,
+    dt: f64, steps: i64,
+    out_state: &mut [f64]
+) -> i64:
+    mut n_out: i64 = len(out_state)
+    match n_out < to_i64(6):
+        -1:
+            return 1
+        0:
+            mut res: OscillatorSummary = run_oscillator(x0, v0, m, c, k, f_ext, dt, steps)
+            match res.status == 0:
+                -1:
+                    out_state[0] = res.x_final
+                    out_state[1] = res.v_final
+                    out_state[2] = res.a_final
+                    out_state[3] = res.kinetic_energy
+                    out_state[4] = res.potential_energy
+                    out_state[5] = res.total_energy
+                    return 0
+                0:
+                    return res.status
+                1:
+                    return res.status
+        1:
+            return 1
+
+fn main() -> i64:
+    # Conservative case: m=1 kg, c=0, k=4 N/m, x0=1 m, v0=0, dt=0.01 s, 200 steps (t=2.0 s)
+    mut cons: OscillatorSummary = run_oscillator(1.0, 0.0, 1.0, 0.0, 4.0, 0.0, 0.01, 200)
+    mut e0: f64 = 0.5 * 4.0 * 1.0 * 1.0
+    return check_conservation_tol(cons.total_energy, e0, 0.00001)

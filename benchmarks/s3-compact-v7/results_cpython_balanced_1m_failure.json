@@ -1,0 +1,17 @@
+{
+  "attempt": {
+    "group_size_bytes": 1048576,
+    "profile": "balanced",
+    "runs": 1,
+    "targets": 17
+  },
+  "benchmark": "cpython_project_integrity_runtime",
+  "campaign": "S3_COMPACT_V7",
+  "error": "runtime error [instruction limit] in function __s3mod_s3_compact_native_lz_extended__find_match; source 89:64; instruction limit 50000000000 exceeded",
+  "follow_up": "Repeat with FAST profile and 65,536-byte independent groups to bound per-kernel search work.",
+  "interpretation": "No archive result was produced for this attempt. The configured balanced native LZ search exceeded the compiler/runtime instruction budget on this project corpus; this is not a round-trip test failure.",
+  "source": "PSF-2.0 CPython 3.12.3 source/documentation subset from the V4 pinned corpus",
+  "source_bytes": 21557119,
+  "source_file_count": 951,
+  "status": "FAILED_BY_NATIVE_INSTRUCTION_LIMIT"
+}

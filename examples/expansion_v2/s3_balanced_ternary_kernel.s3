@@ -1,0 +1,58 @@
+module s3_balanced_ternary_kernel
+
+from s3_num_toolkit import ternary_consensus_score
+
+export fn classify_band_ternary(samples: &[i64], ref_val: i64, deadband: i64, out_trits: &mut [trit]) -> i64:
+    mut n: i64 = len(samples)
+    mut pos_count: i64 = 0
+    mut hi: i64 = ref_val + deadband
+    mut lo: i64 = ref_val - deadband
+    mut i: i64 = 0
+    while i < n:
+        mut s: i64 = samples[i]
+        match s <=> hi:
+            -1:
+                match s <=> lo:
+                    -1:
+                        out_trits[i] = -1
+                    0:
+                        out_trits[i] = 0
+                    1:
+                        out_trits[i] = 0
+            0:
+                out_trits[i] = 0
+            1:
+                out_trits[i] = 1
+                pos_count = pos_count + 1
+        i = i + 1
+    return pos_count
+
+export fn kleene_voter_pipeline(sensor_a: &[trit], sensor_b: &[trit], out_votes: &mut [trit]) -> i64:
+    mut n: i64 = len(sensor_a)
+    mut net_score: i64 = 0
+    mut i: i64 = 0
+    while i < n:
+        mut consensus: trit = sensor_a[i] & sensor_b[i]
+        mut union_vote: trit = sensor_a[i] | sensor_b[i]
+        mut combined: trit = consensus | (union_vote & (~consensus))
+        out_votes[i] = combined
+        match combined:
+            -1:
+                net_score = net_score - 1
+            0:
+                mut noop: i64 = 0
+            1:
+                net_score = net_score + 1
+        i = i + 1
+    return net_score + ternary_consensus_score(sensor_a, sensor_b, n)
+
+fn main() -> i64:
+    mut samples_a: i64[8] = [90, 95, 100, 104, 110, 120, 80, 100]
+    mut samples_b: i64[8] = [88, 97, 101, 106, 112, 115, 85, 99]
+    mut trits_a: trit[8] = [0, 0, 0, 0, 0, 0, 0, 0]
+    mut trits_b: trit[8] = [0, 0, 0, 0, 0, 0, 0, 0]
+    mut votes: trit[8] = [0, 0, 0, 0, 0, 0, 0, 0]
+    mut pa: i64 = classify_band_ternary(&samples_a, 100, 5, &mut trits_a)
+    mut pb: i64 = classify_band_ternary(&samples_b, 100, 5, &mut trits_b)
+    mut score: i64 = kleene_voter_pipeline(&trits_a, &trits_b, &mut votes)
+    return (pa * 100) + (pb * 10) + score

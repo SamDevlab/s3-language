@@ -1,0 +1,13 @@
+fn leaf(value: tryte) -> tryte:
+    values: tryte[2] = [value, value + 1]
+    return values[1]
+
+fn middle(value: tryte) -> tryte:
+    mut values: tryte[2] = [value, value + 2]
+    mut child: tryte = leaf(value + 10)
+    values[0] = values[0] + child
+    child = leaf(value + 20)
+    return values[0] + values[1] + child
+
+fn main() -> tryte:
+    return middle(1) + middle(3)

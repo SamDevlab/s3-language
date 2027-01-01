@@ -1,0 +1,15 @@
+fn preserve(values: trit[3]) -> trit[3]:
+    return values
+
+fn measure(values: trit[3]) -> tryte:
+    match values[2] <=> 0:
+        -1:
+            return -10
+        0:
+            return 0
+        1:
+            return 10
+
+fn main() -> tryte:
+    values: trit[3] = [-1, 0, 1]
+    return measure(preserve(values))
