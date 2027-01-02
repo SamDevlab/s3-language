@@ -5358,6 +5358,7 @@ class _FunctionEmitter:
         skip_lbl = f"$b2mv_skip:{exit_lbl}"
         sumx_lbl = f"$b2mv_sumx:{exit_lbl}"
         row4_lbl = f"$b2mv_row4:{exit_lbl}"
+        k4u_lbl = f"$b2mv_k4u:{exit_lbl}"
         k4_lbl = f"$b2mv_k4:{exit_lbl}"
         row1_lbl = f"$b2mv_row1:{exit_lbl}"
         k1_lbl = f"$b2mv_k1:{exit_lbl}"
@@ -5689,7 +5690,7 @@ class _FunctionEmitter:
                 self.code.i32(0)
                 self.code.local_set(w_off_b)
 
-                def _emit_k4_body() -> None:
+                def _emit_k4_chunk() -> None:
                     # Load x[0..31] (4 x v128) ONCE for all 4 rows
                     self.code.local_get(x_ptr)
                     self.code.v128_load(0, 0)
@@ -5717,12 +5718,44 @@ class _FunctionEmitter:
                     self.code.op(0x41)
                     self.code.i32(64)
                     self.code.op(0x6A)
-                    self.code.local_tee(x_ptr)
+                    self.code.local_set(x_ptr)
+
+                def _emit_k4u_body() -> None:
+                    _emit_k4_chunk()
+                    _emit_k4_chunk()
+                    self.code.local_get(x_ptr)
+                    self.code.op(0x41)
+                    self.code.i32(128)
+                    self.code.op(0x6A)
+                    self.code.local_get(x_end)
+                    self.code.op(0x4D)  # x_ptr+128 <=_u x_end
+                    self.code.branch_if(k4u_lbl)
+
+                def _emit_k4_body() -> None:
+                    _emit_k4_chunk()
+                    self.code.local_get(x_ptr)
                     self.code.local_get(x_end)
                     self.code.op(0x49)
                     self.code.branch_if(k4_lbl)
 
-                self.code.block("loop", k4_lbl, _emit_k4_body)
+                # v1.8.0: unroll two 32-trit chunks while at least 64 activations remain.
+                self.code.local_get(x_ptr)
+                self.code.op(0x41)
+                self.code.i32(128)
+                self.code.op(0x6A)
+                self.code.local_get(x_end)
+                self.code.op(0x4D)
+                self.code.if_else(
+                    lambda: self.code.block("loop", k4u_lbl, _emit_k4u_body),
+                    lambda: None,
+                )
+                self.code.local_get(x_ptr)
+                self.code.local_get(x_end)
+                self.code.op(0x49)
+                self.code.if_else(
+                    lambda: self.code.block("loop", k4_lbl, _emit_k4_body),
+                    lambda: None,
+                )
 
                 _emit_hsum_store_row(v_acc0, 0)
                 _emit_hsum_store_row(v_acc1, 8)

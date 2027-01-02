@@ -432,5 +432,5 @@ def test_v170_report_and_playground_surfaces() -> None:
     index_html = (PLAYGROUND_DIR / "index.html").read_text(encoding="utf-8")
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     for text in (docs_html, bitnet_html, index_html, readme):
-        assert "v1.7.0" in text
+        assert "v1.8.0" in text
     assert "0 dispatchers" in bitnet_html

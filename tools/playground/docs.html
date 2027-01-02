@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>S3 v1.7.0 — Documentação Rápida e Benchmarks Reais</title>
+<title>S3 v1.8.0 — Documentação Rápida e Benchmarks Reais</title>
 <meta name="description" content="Guia rápido da linguagem S3 (ternário balanceado), pipeline do compilador, benchmarks nativos Linux x86-64/AVX2 contra GCC e Rust, e compilação WebAssembly.">
 <style>
   :root {
@@ -37,7 +37,7 @@
 <body>
 <header>
   <div>
-    <h1>S3 v1.7.0 — Docs &amp; Benchmarks</h1>
+    <h1>S3 v1.8.0 — Docs &amp; Benchmarks</h1>
     <p style="margin:2px 0 0">Linguagem de sistemas baseada em ternário balanceado, semântica checked, AVX2 <code>vpmaddubsw</code> BitNet 2-bit, FMA3 <code>vfmadd231pd</code>, 6 kernels SIMD (x86-64 + WASM <code>v128</code>) e Transformer Causal BitNet b1.58 com 0 dispatchers.</p>
   </div>
   <div style="display:flex;gap:8px;flex-wrap:wrap">
@@ -53,7 +53,7 @@
     <div class="card"><strong>s3 demo-bitnet</strong><span><code>pip install s3-bootstrap</code> · reproduza em 1 comando na sua máquina</span></div>
   </div>
 
-  <h2>S3 v1.7.0 — Transformer Causal BitNet b1.58 Completo (AVX2 <code>vpmaddubsw</code> + FMA3 + 6 Kernels SIMD + 0 Dispatchers)</h2>
+  <h2>S3 v1.8.0 — Transformer Causal BitNet b1.58 Completo (AVX2 <code>vpmaddubsw</code> + FMA3 + 6 Kernels SIMD + 0 Dispatchers)</h2>
   <p>Um único código S3 (<code>bitnet_transformer_lm.s3</code>) compila para WebAssembly SIMD <code>v128</code> (<code>33,4 KB .wasm</code>, zero imports, <strong>0 dispatchers</strong>) e Linux x86-64 AVX2/FMA3 (<code>118,8 KB .so</code>), usando <code>vpmaddubsw</code> deinterleaved (128 trits/carga), <code>vfmadd231pd</code>, projeções fundidas <code>Q+K+V</code> / <code>Gate+Up</code>, intrínsecos IEEE-754 (<code>f64_abs</code>/<code>min</code>/<code>max</code>/<code>copysign</code>) e 6 kernels vetoriais em ambos os alvos (paridade &le; 2,31&times;10<sup>&minus;14</sup>, 1-thread OpenBLAS). <a href="bitnet.html"><strong>Testar ao vivo no navegador →</strong></a></p>
   <table>
     <thead>
@@ -68,7 +68,7 @@
     </tbody>
   </table>
 
-  <h2>S3 v1.7.0 — WebAssembly SIMD (<code>v128</code>), AVX2 <code>vpmaddubsw</code> &amp; Bloco Transformer BitNet b1.58 (FFN)</h2>
+  <h2>S3 v1.8.0 — WebAssembly SIMD (<code>v128</code>), AVX2 <code>vpmaddubsw</code> &amp; Bloco Transformer BitNet b1.58 (FFN)</h2>
   <p>Campanha pareada de 21 amostras (Node <code>v24.21.0</code>, GCC 13.3 <code>-O3 -march=native</code>, NumPy 2.5.5 1-thread, paridade &le; 8,88&times;10<sup>&minus;16</sup> vs NumPy no FFN e contabilidade exata de fuel). O mesmo <code>bitnet_transformer_block.s3</code> compila para Linux x86-64 AVX2/FMA3 (<code>52,7 KB .so</code>) e WebAssembly SIMD <code>v128</code> (<code>20,7 KB .wasm</code>).</p>
   <table>
     <thead>

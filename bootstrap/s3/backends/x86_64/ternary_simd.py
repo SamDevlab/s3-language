@@ -18,6 +18,7 @@ from ...assembly import (
     AssemblyOpcode,
     AssemblyType,
 )
+from .bitnet_avx512_v180 import emit_avx512_bitnet_kernel
 from .layout import FrameLayout
 
 _SAVED_GPRS: tuple[str, ...] = (
@@ -1707,6 +1708,7 @@ def emit_bitnet2b_matvec_kernel(
     emitter._ternary_simd_rodata_flags.add("bitnet2b")
     emitter._ternary_simd_rodata_flags.add("bitnet2b_2d")
     emitter._ternary_simd_rodata_flags.add("bitnet2b_v170")
+    emitter._ternary_simd_rodata_flags.add("bitnet2b_v180")
 
     inner = spec.inner
     live_xmms = _live_xmms_to_preserve(emitter, 15)
@@ -1731,6 +1733,7 @@ def emit_bitnet2b_matvec_kernel(
     lbl_tr_bo = f"{p}_tr_bo"
     lbl_tr_b = f"{p}_tr_b"
     lbl_vpm_exit = f"{p}_vpm_exit"
+    lbl_avx2_vpm = f"{p}_avx2_vpm"
 
     lines: list[str] = []
     lines.extend(_emit_push_gprs())
@@ -1935,6 +1938,11 @@ def emit_bitnet2b_matvec_kernel(
         "    vpmovmskb eax, ymm0",
         "    test eax, eax",
         f"    jnz {lbl_mul14_entry}",
+        # v1.8.0 AVX-512BW/VNNI fast path (W % 8 == 0); falls back to AVX2 on any miss.
+        *emit_avx512_bitnet_kernel(
+            emitter, p=p, lbl_avx2_entry=lbl_avx2_vpm, lbl_vpm_exit=lbl_vpm_exit
+        ),
+        f"{lbl_avx2_vpm}:",
         # Allocate 32-byte aligned scratch: [0..255]=ah/al, [256..288]=saved state, [320..320+8*B)=xhi/xlo
         "    mov rax, rsp",
         "    mov rsi, r8",
@@ -2200,6 +2208,7 @@ def emit_bitnet2b_matvec_kernel(
         f"    jae {lbl_tr_row4}",
         # Restore state & fall through to 1-row tail (0..3 rows)!
         f"{lbl_vpm_exit}:",
+        "    vzeroupper",
         "    mov r12, qword ptr [rsp + 264]",
         "    mov r13, qword ptr [rsp + 272]",
         "    mov rbx, qword ptr [rsp + 280]",
@@ -3066,6 +3075,9 @@ def render_ternary_simd_rodata(flags: set[str]) -> list[str]:
             "__s3_bn2b_364_i16:",
             "    .word " + ", ".join(["364"] * 16),
         ))
+    if "bitnet2b_v180" in flags:
+        from .bitnet_avx512_v180 import render_v180_simd_rodata
+        lines.extend(render_v180_simd_rodata())
     if "f64_v170" in flags:
         from .vector_kernels_v170 import render_v170_simd_rodata
         lines.extend(render_v170_simd_rodata(flags))

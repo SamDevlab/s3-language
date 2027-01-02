@@ -243,8 +243,8 @@ def test_v150_playground_bitnet_llm_and_community_templates() -> None:
     assert "bitnet_transformer_lm.wasm" in bitnet_html
     assert "bitnet_s3_lm.bin" in bitnet_html
     assert "bitnet.html" in index_html
-    assert "v1.7.0" in index_html
-    assert "S3 v1.7.0" in docs_html
+    assert "v1.8.0" in index_html
+    assert "S3 v1.8.0" in docs_html
     assert (ROOT / ".github" / "ISSUE_TEMPLATE" / "bug_report.md").is_file()
     assert (ROOT / ".github" / "ISSUE_TEMPLATE" / "feature_request.md").is_file()
     assert (ROOT / ".github" / "PULL_REQUEST_TEMPLATE.md").is_file()

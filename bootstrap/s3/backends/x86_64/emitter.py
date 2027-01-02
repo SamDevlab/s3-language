@@ -3323,7 +3323,7 @@ class X8664Emitter:
                     f"{cached_lbl}:",
                     "    dec eax",
                     "    neg eax",
-                    "    movsx rax, eax",
+                    "    movsxd rax, eax",
                     *self._write_register(layout, destination, "rax"),
                 ]
             lines = instrumentation + [
@@ -3340,7 +3340,7 @@ class X8664Emitter:
                 "    mov eax, 0",
                 "    mov r10d, -1",
                 "    cmovnz eax, r10d",
-                "    movsx rax, eax",
+                "    movsxd rax, eax",
                 *self._write_register(layout, destination, "rax"),
             ]
             return lines
@@ -3396,7 +3396,7 @@ class X8664Emitter:
                     f"{cached_lbl}:",
                     "    dec eax",
                     "    neg eax",
-                    "    movsx rax, eax",
+                    "    movsxd rax, eax",
                     *self._write_register(layout, destination, "rax"),
                 ]
             lines = instrumentation + [

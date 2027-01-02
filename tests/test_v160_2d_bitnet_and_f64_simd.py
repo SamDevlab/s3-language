@@ -320,7 +320,7 @@ def test_v160_lm_structured_quantize_size_and_surfaces() -> None:
     assert "11.843 tok/s" in rel
     assert "1.704 tok/s" in rel
     bitnet_html = (PLAYGROUND_DIR / "bitnet.html").read_text(encoding="utf-8")
-    assert "v1.7.0" in bitnet_html
+    assert "v1.8.0" in bitnet_html
     assert "33 KB" in bitnet_html
 
 
