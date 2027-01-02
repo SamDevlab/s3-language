@@ -313,6 +313,7 @@ class Parser:
             "i64_vector",
             "f64_vector",
             "i64_map",
+            "text_i64_map",
             "i64_set",
             "host_capability",
             "resource_handle",
@@ -326,6 +327,7 @@ class Parser:
                 "i64_vector": ast.TypeName.I64_VECTOR,
                 "f64_vector": ast.TypeName.F64_VECTOR,
                 "i64_map": ast.TypeName.I64_MAP,
+                "text_i64_map": ast.TypeName.TEXT_I64_MAP,
                 "i64_set": ast.TypeName.I64_SET,
                 "host_capability": ast.TypeName.HOST_CAPABILITY,
                 "resource_handle": ast.TypeName.RESOURCE_HANDLE,
@@ -527,6 +529,8 @@ class Parser:
             op = ast.BinaryOperator.MULTIPLY
         elif self._match(TokenKind.SLASH_EQUAL):
             op = ast.BinaryOperator.DIVIDE
+        elif self._match(TokenKind.PERCENT_EQUAL):
+            op = ast.BinaryOperator.MODULO
         else:
             self._consume(TokenKind.EQUAL, "expected '=' or '+=' after assignment target")
             op = None
@@ -827,7 +831,7 @@ class Parser:
                 field = self._consume(TokenKind.IDENTIFIER, "expected field name after '.'")
                 while self._match(TokenKind.DOT):
                     base = ast.FieldAccessExpression(base, field.text, field.location)
-                    field = self._consume(TokenKind.IDENT, "expected field name after '.'")
+                    field = self._consume(TokenKind.IDENTIFIER, "expected field name after '.'")
                 target = ast.FieldTarget(base, field.text, field.location)
             else:
                 target = ast.IndexTarget(name.text, index, name.location)
@@ -968,6 +972,7 @@ class Parser:
             {
                 TokenKind.STAR: ast.BinaryOperator.MULTIPLY,
                 TokenKind.SLASH: ast.BinaryOperator.DIVIDE,
+                TokenKind.PERCENT: ast.BinaryOperator.MODULO,
             },
         )
 
@@ -1087,6 +1092,25 @@ class Parser:
             break
         return expression
 
+    _GENERIC_LOOKAHEAD_TOKENS = frozenset(
+        (
+            TokenKind.IDENTIFIER,
+            TokenKind.TRIT,
+            TokenKind.TRYTE,
+            TokenKind.I64,
+            TokenKind.F64,
+            TokenKind.COMMA,
+            TokenKind.AMPERSAND,
+            TokenKind.MUT,
+            TokenKind.LEFT_BRACKET,
+            TokenKind.RIGHT_BRACKET,
+            TokenKind.INTEGER,
+            TokenKind.DOT,
+            TokenKind.LESS,
+            TokenKind.GREATER,
+        )
+    )
+
     def _is_generic_call_start(self) -> bool:
         if self.current >= len(self.tokens) or self.tokens[self.current].kind is not TokenKind.LESS:
             return False
@@ -1094,13 +1118,16 @@ class Parser:
         depth = 1
         while cursor < len(self.tokens):
             kind = self.tokens[cursor].kind
+            if kind not in self._GENERIC_LOOKAHEAD_TOKENS:
+                return False
             if kind is TokenKind.LESS:
                 depth += 1
             elif kind is TokenKind.GREATER:
                 depth -= 1
                 if depth == 0:
                     return (
-                        cursor + 1 < len(self.tokens)
+                        cursor > self.current + 1
+                        and cursor + 1 < len(self.tokens)
                         and self.tokens[cursor + 1].kind is TokenKind.LEFT_PAREN
                     )
             cursor += 1
@@ -1113,13 +1140,16 @@ class Parser:
         depth = 1
         while cursor < len(self.tokens):
             kind = self.tokens[cursor].kind
+            if kind not in self._GENERIC_LOOKAHEAD_TOKENS:
+                return False
             if kind is TokenKind.LESS:
                 depth += 1
             elif kind is TokenKind.GREATER:
                 depth -= 1
                 if depth == 0:
                     return (
-                        cursor + 1 < len(self.tokens)
+                        cursor > self.current + 1
+                        and cursor + 1 < len(self.tokens)
                         and self.tokens[cursor + 1].kind is TokenKind.DOT
                     )
             cursor += 1

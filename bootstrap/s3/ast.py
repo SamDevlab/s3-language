@@ -113,6 +113,7 @@ class BinaryOperator(Enum):
     SUBTRACT = "-"
     MULTIPLY = "*"
     DIVIDE = "/"
+    MODULO = "%"
     MINIMUM = "&"
     MAXIMUM = "|"
     COMPARE = "<=>"

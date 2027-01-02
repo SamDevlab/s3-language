@@ -4525,6 +4525,8 @@ class X8664Emitter:
                     "    cmovb r11, rax",
                     "    mov rax, 1",
                     "    cmova r11, rax",
+                    "    mov eax, 0",
+                    "    cmovp r11, rax",
                     "    mov rax, r11",
                     *self._write_register(layout, registers[0], "rax"),
                 ]
@@ -4862,9 +4864,29 @@ class X8664Emitter:
             return lines
         if callee in ("f64_min", "f64_max"):
             sse_op = "minsd" if callee == "f64_min" else "maxsd"
+            eq_op = "orpd" if callee == "f64_min" else "andpd"
+            lbl_id = self._budget_segment_counter
+            self._budget_segment_counter += 1
+            nan_lbl = f".L__s3_{callee}_nan_{lbl_id}"
+            eq_lbl = f".L__s3_{callee}_eq_{lbl_id}"
+            done_lbl = f".L__s3_{callee}_done_{lbl_id}"
             lines.extend(self._read_register(layout, args[0], "xmm0"))
             lines.extend(self._read_register(layout, args[1], "xmm1"))
-            lines.append(f"    {sse_op} xmm0, xmm1")
+            lines.extend(
+                (
+                    "    ucomisd xmm0, xmm1",
+                    f"    jp {nan_lbl}",
+                    f"    je {eq_lbl}",
+                    f"    {sse_op} xmm0, xmm1",
+                    f"    jmp {done_lbl}",
+                    f"{nan_lbl}:",
+                    "    addsd xmm0, xmm1",
+                    f"    jmp {done_lbl}",
+                    f"{eq_lbl}:",
+                    f"    {eq_op} xmm0, xmm1",
+                    f"{done_lbl}:",
+                )
+            )
             lines.extend(self._write_register(layout, dest, "xmm0"))
             return lines
         if callee == "i64_not":
