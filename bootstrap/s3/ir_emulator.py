@@ -320,13 +320,22 @@ def _execute_function(
     builtin_cache = _BUILTIN_NAME_CACHE
     i64_min = I64_MIN
     i64_max = I64_MAX
-    limit_inst = _limit_state[3] if _limit_state is not None else None
-    while True:
-        if limit_inst is not None:
+    if _limit_state is not None and _limit_state[3] is not None:
+        _lim_inst = _limit_state[3]
+        _prev_obs = obs_inst
+
+        def _limited_obs(fn, bname, bidx):
             step = _limit_state[1] + 1
-            if step > limit_inst:
-                raise IRExecutionError(f"instruction limit {limit_inst} exceeded in function '{function.name}'")
+            if step > _lim_inst:
+                raise IRExecutionError(
+                    f"instruction limit {_lim_inst} exceeded in function '{fn.name}'"
+                )
             _limit_state[1] = step
+            if _prev_obs is not None:
+                _prev_obs(fn, bname, bidx)
+
+        obs_inst = _limited_obs
+    while True:
         if obs_inst is not None:
             obs_inst(function, block_name, idx)
         instruction = block_insns[idx]
