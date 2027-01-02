@@ -220,7 +220,7 @@ def execute_ir(
         raise IRExecutionError("max_frames must be a positive integer")
     if max_instructions is not None and (isinstance(max_instructions, bool) or not isinstance(max_instructions, int) or max_instructions < 1):
         raise IRExecutionError("max_instructions must be a positive integer")
-    limit_state = [0, 0, max_frames, max_instructions] if (max_frames is not None or max_instructions is not None) else None
+    limit_state = [1, 0, max_frames, max_instructions] if (max_frames is not None or max_instructions is not None) else None
     try:
         return _execute_function(
             functions,
@@ -250,40 +250,6 @@ def _coerce_host_slice_value(value: object, target: IRType) -> object:
 
 
 def _execute_function(
-    functions,
-    function,
-    arguments,
-    caller,
-    static_strings,
-    host_context,
-    execution_observer=None,
-    _fn_cache=None,
-    _limit_state=None,
-):
-    if _limit_state is not None:
-        _limit_state[0] += 1
-        max_f = _limit_state[2]
-        if max_f is not None and _limit_state[0] > max_f:
-            _limit_state[0] -= 1
-            raise IRExecutionError(f"frame limit {max_f} exceeded in function '{function.name}'")
-    try:
-        return _execute_function_body(
-            functions,
-            function,
-            arguments,
-            caller,
-            static_strings,
-            host_context,
-            execution_observer,
-            _fn_cache,
-            _limit_state,
-        )
-    finally:
-        if _limit_state is not None:
-            _limit_state[0] -= 1
-
-
-def _execute_function_body(
     functions,
     function,
     arguments,
@@ -429,17 +395,40 @@ def _execute_function_body(
                 frame.block = block_name
                 frame.index = idx
                 callee = functions[callee_name]
-                result = _execute_function(
-                    functions,
-                    callee,
-                    args,
-                    frame,
-                    static_strings,
-                    host_context,
-                    execution_observer,
-                    _fn_cache,
-                    _limit_state,
-                )
+                if _limit_state is not None:
+                    next_depth = _limit_state[0] + 1
+                    max_f = _limit_state[2]
+                    if max_f is not None and next_depth > max_f:
+                        raise IRExecutionError(
+                            f"frame limit {max_f} exceeded in function '{callee.name}'"
+                        )
+                    _limit_state[0] = next_depth
+                    try:
+                        result = _execute_function(
+                            functions,
+                            callee,
+                            args,
+                            frame,
+                            static_strings,
+                            host_context,
+                            execution_observer,
+                            _fn_cache,
+                            _limit_state,
+                        )
+                    finally:
+                        _limit_state[0] -= 1
+                else:
+                    result = _execute_function(
+                        functions,
+                        callee,
+                        args,
+                        frame,
+                        static_strings,
+                        host_context,
+                        execution_observer,
+                        _fn_cache,
+                        None,
+                    )
             res_regs = instruction.results
             if res_regs:
                 if len(res_regs) == 1:
