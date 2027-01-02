@@ -91,7 +91,7 @@ jobs:
         run: python tools/golden_inspect.py check
 
       - name: Run tests
-        run: python -m pytest -n auto -o addopts= -v --tb=short --timeout=180 -k "${{ matrix.group_filter }}" ${{ matrix.test_paths }}
+        run: python -m pytest -n auto --dist worksteal -o addopts= -v --tb=short --timeout=180 -k "${{ matrix.group_filter }}" ${{ matrix.test_paths }}
 
   coverage:
     runs-on: ubuntu-latest
@@ -117,7 +117,7 @@ jobs:
         env:
           S3_NATIVE_REQUIRED: "1"
         run: >-
-          python -m pytest -n auto -q --timeout=180
+          python -m pytest -n auto --dist worksteal -q --timeout=180
           --cov=bootstrap/s3 --cov-report=term-missing:skip-covered
           --cov-report=json:coverage-core.json
           -m "s3_fast or s3_contract or s3_differential"
@@ -162,7 +162,7 @@ jobs:
         run: python tools/golden_inspect.py check
 
       - name: Run tests
-        run: python -m pytest -n auto -o addopts= -v --tb=short --timeout=180 -k "not (renderer or adapter or fixture_output or benchmark or lehmer or prime)" tests/test_[${{ matrix.shard }}]*.py
+        run: python -m pytest -n auto --dist worksteal -o addopts= -v --tb=short --timeout=180 -k "not (renderer or adapter or fixture_output or benchmark or lehmer or prime)" tests/test_[${{ matrix.shard }}]*.py
 
   native-x86-64:
     runs-on: ubuntu-latest
