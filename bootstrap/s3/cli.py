@@ -98,9 +98,9 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--max-frames",
         type=int,
-        default=DEFAULT_MAX_FRAMES,
+        default=None,
         metavar="N",
-        help=f"maximum S3 call depth (default: {DEFAULT_MAX_FRAMES})",
+        help=f"maximum S3 call depth (default: {DEFAULT_MAX_FRAMES}; 32 for build-wasm)",
     )
     parser.add_argument(
         "-O",
@@ -478,7 +478,9 @@ def _build_wasm(args: argparse.Namespace, compilation: object, source: str) -> i
 
     # Imported lazily so commands that never touch WebAssembly pay nothing for it.
     from bootstrap.s3.backends.wasm_core import (
+        DEFAULT_MAX_ACTIVATION_FRAMES,
         WasmCoreError,
+        WasmHostExtensionError,
         compile_result_to_wasm,
         wasm_build_manifest,
     )
@@ -487,6 +489,11 @@ def _build_wasm(args: argparse.Namespace, compilation: object, source: str) -> i
     if fuel < 1:
         print("s3: error: --fuel must be at least 1", file=sys.stderr)
         return 2
+    max_frames = (
+        DEFAULT_MAX_ACTIVATION_FRAMES
+        if args.max_frames is None
+        else args.max_frames
+    )
     try:
         allow_packed = bool(getattr(args, "allow_packed_slices", False))
         enable_simd = bool(getattr(args, "wasm_simd", False))
@@ -494,10 +501,12 @@ def _build_wasm(args: argparse.Namespace, compilation: object, source: str) -> i
             compilation,
             source,
             instruction_limit=fuel,
+            maximum_activation_frames=max_frames,
+            allow_i64_arrays=True,
             allow_packed_slices=allow_packed,
             enable_simd=enable_simd,
         )
-    except WasmCoreError as error:
+    except (WasmCoreError, ValueError) as error:
         if args.debug:
             raise
         message = f"build-wasm: {error}"
@@ -510,11 +519,16 @@ def _build_wasm(args: argparse.Namespace, compilation: object, source: str) -> i
                 DiagnosticSeverity,
             )
 
+            code = (
+                DiagnosticCode.WASM_HOST_EXTENSION_UNSUPPORTED
+                if isinstance(error, WasmHostExtensionError)
+                else DiagnosticCode.UNSUPPORTED_TARGET
+            )
             diag = Diagnostic(
                 DiagnosticSeverity.ERROR,
                 DiagnosticCategory.UNSUPPORTED_TARGET,
                 DiagnosticPhase.NATIVE_BACKEND,
-                DiagnosticCode.UNSUPPORTED_TARGET,
+                code,
                 message,
                 file=str(args.source),
             )
@@ -628,8 +642,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             source = args.source.read_text(encoding="utf-8")
             print((render_json if args.json else render_markdown)(source), end="")
             return 0
-        if args.max_frames < 1:
+        if args.max_frames is not None and args.max_frames < 1:
             raise NativeBackendError("--max-frames must be at least 1")
+        effective_max_frames = (
+            DEFAULT_MAX_FRAMES if args.max_frames is None else args.max_frames
+        )
         source = args.source.read_text(encoding="utf-8")
         if args.command == "verify-ir":
             module = deserialize_ir(source)
@@ -688,7 +705,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         elif args.command == "run":
             _, assembly = compilation.require_ordinary_artifacts()
             result = Emulator(
-                max_frames=args.max_frames,
+                max_frames=effective_max_frames,
                 max_instructions=args.max_instructions,
             ).execute(
                 assembly
@@ -698,7 +715,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             _, assembly = compilation.require_ordinary_artifacts()
             native = generate_native_assembly(
                 assembly,
-                max_frames=args.max_frames,
+                max_frames=effective_max_frames,
                 max_instructions=args.max_instructions,
                 native_policy=args.native_policy,
                 instruction_budget_mode=args.instruction_budget_mode,
@@ -713,7 +730,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             _, assembly = compilation.require_ordinary_artifacts()
             native = generate_native_assembly(
                 assembly,
-                max_frames=args.max_frames,
+                max_frames=effective_max_frames,
                 max_instructions=args.max_instructions,
                 native_policy=args.native_policy,
                 instruction_budget_mode=args.instruction_budget_mode,
@@ -742,7 +759,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 source,
                 output,
                 keep_assembly=args.keep_assembly,
-                max_frames=args.max_frames,
+                max_frames=effective_max_frames,
                 max_instructions=args.max_instructions,
                 native_policy=args.native_policy,
                 instruction_budget_mode=(
@@ -759,7 +776,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             _, assembly = compilation.require_ordinary_artifacts()
             native = generate_native_assembly(
                 assembly,
-                max_frames=args.max_frames,
+                max_frames=effective_max_frames,
                 max_instructions=args.max_instructions,
                 native_policy=args.native_policy,
                 instruction_budget_mode=args.instruction_budget_mode,

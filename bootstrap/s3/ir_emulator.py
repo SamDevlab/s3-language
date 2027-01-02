@@ -18,23 +18,41 @@ from .ir import (
     IRType,
     composite_vector_runtime_signature,
 )
-from .dynamic import (
-    BufferBoundsError,
-    DynamicBytes,
-    DynamicText,
-    DynamicVector,
-    DynamicCompositeVector,
-    DynamicMap,
-    DynamicTextMap,
-    DynamicSet,
-    bytes_from_text,
-    bytes_new,
-    f64_vector_new,
-    i64_vector_new,
-    tryte_vector_new,
-    text_from_bytes,
-    text_new,
-)
+try:
+    from .dynamic import (
+        BufferBoundsError,
+        DynamicBytes,
+        DynamicText,
+        DynamicVector,
+        DynamicCompositeVector,
+        DynamicMap,
+        DynamicTextMap,
+        DynamicSet,
+        bytes_from_text,
+        bytes_new,
+        f64_vector_new,
+        i64_vector_new,
+        tryte_vector_new,
+        text_from_bytes,
+        text_new,
+    )
+except ImportError:
+    class BufferBoundsError(RuntimeError):
+        pass
+
+    class _MissingDynamic:
+        pass
+
+    DynamicBytes = DynamicText = DynamicVector = DynamicCompositeVector = (
+        DynamicMap
+    ) = DynamicTextMap = DynamicSet = _MissingDynamic  # type: ignore[misc,assignment]
+
+    def _unavailable_dynamic(*_args, **_kwargs):
+        raise RuntimeError("dynamic Host Extension collections are not packaged in the slim browser wheel")
+
+    bytes_from_text = bytes_new = f64_vector_new = i64_vector_new = (
+        tryte_vector_new
+    ) = text_from_bytes = text_new = _unavailable_dynamic
 from .host_services import HostExecutionContext, SourceResourceRuntime
 from .ternary import add, compare, invert, tritwise_max, tritwise_min, TernaryRangeError, TernaryWidth, validate
 from .verifier import verify_ir

@@ -12,8 +12,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import struct
-from dataclasses import dataclass, fields, is_dataclass, replace
+from dataclasses import dataclass, field, fields, is_dataclass, replace
 from enum import Enum
 from pathlib import Path
 from typing import Callable, Iterable
@@ -57,6 +58,27 @@ MAX_ACTIVATION_FRAMES = 64
 MAX_ACTIVATION_ARENA_BYTES = (1 << 31) - 1
 DEFAULT_MAX_BATCH_SIZE = 256
 _SCALAR_TYPES = {Ty.TRIT, Ty.TRYTE, Ty.I64, Ty.F64}
+_NON_MAIN_PORTABLE_TYPES = {Ty.TRIT, Ty.TRYTE, Ty.I64, Ty.F64, Ty.STRING}
+HOST_EXTENSION_TYPES = frozenset({Ty.BYTES, Ty.TEXT, Ty.VECTOR})
+HOST_EXTENSION_PREFIXES = (
+    "bytes_",
+    "text_",
+    "tryte_vector_",
+    "i64_vector_",
+    "f64_vector_",
+    "i64_map_",
+    "text_i64_map_",
+    "i64_set_",
+    "resource_",
+    "host_capability_",
+    "__s3_composite_vector__",
+)
+
+
+def is_host_extension_builtin(name: str | None) -> bool:
+    return bool(name) and name.startswith(HOST_EXTENSION_PREFIXES)
+
+
 _MEMORY_ELEMENT_TYPES = {Ty.TRIT, Ty.TRYTE}
 # Eight-byte cells. f64 registers and cells carry the IEEE-754 binary64 bit
 # pattern inside the same i64 storage used for i64, so loads, stores, moves and
@@ -74,12 +96,15 @@ _WASM_PAGE_SIZE = 65_536
 _WASM32_MAX_PAGES = 65_536
 _SUPPORTED_OPS = {
     Op.TCONST,
+    Op.TCONST_STR,
     Op.TMOV,
     Op.TINV,
     Op.TADD,
     Op.TNDIFF,
     Op.TMUL,
     Op.TDIV,
+    Op.TMIN,
+    Op.TMAX,
     Op.TREL,
     Op.TCMP,
     Op.TCALL,
@@ -89,9 +114,16 @@ _SUPPORTED_OPS = {
     Op.TJMP,
     Op.TBR3,
     Op.TCVT,
+    Op.TADDR,
+    Op.TREFLOAD,
+    Op.TREFSTORE,
+    Op.TAGGADDR,
+    Op.TAGGLOAD,
+    Op.TAGGFIELDADDR,
     Op.TSLEN,
     Op.TSLOAD,
     Op.TSSTORE,
+    Op.TSLICE_NO_ALIAS,
 }
 _VAL_I32 = 0x7F
 _VAL_I64 = 0x7E
@@ -134,10 +166,12 @@ def _slice_pairs(
         if parameter.type is not Ty.REFERENCE:
             continue
         if not parameter.reference_is_slice:
-            raise WasmUnsupportedType(
-                f"function '{function.name}' parameter r{parameter.register} is a "
-                "scalar reference; only slice references are supported"
-            )
+            if function.exported:
+                raise WasmUnsupportedType(
+                    f"exported function '{function.name}' parameter r{parameter.register} is a "
+                    "scalar reference; only slice references are supported across the host boundary"
+                )
+            continue
         if parameter.reference_target not in allowed:
             target = parameter.reference_target
             raise WasmUnsupportedType(
@@ -152,31 +186,49 @@ def _slice_pairs(
     return pairs
 
 
+def _local_slice_registers(function: AssemblyFunction) -> dict[int, tuple[Ty, bool]]:
+    """Map local slice registers created by TADDR(reference_is_slice=True) or TMOV."""
+    local_slices: dict[int, tuple[Ty, bool]] = {}
+    for block in function.blocks:
+        for ins in block.instructions:
+            if ins.opcode is Op.TADDR and ins.reference_is_slice and ins.reference_target is not None:
+                local_slices[ins.registers[0]] = (ins.reference_target, ins.reference_mutable)
+            elif ins.opcode is Op.TMOV and ins.registers[1] in local_slices:
+                local_slices[ins.registers[0]] = local_slices[ins.registers[1]]
+    return local_slices
+
+
 _DEFINING_OPS = {
     Op.TCONST,
+    Op.TCONST_STR,
     Op.TMOV,
     Op.TINV,
     Op.TADD,
     Op.TNDIFF,
     Op.TMUL,
     Op.TDIV,
+    Op.TMIN,
+    Op.TMAX,
     Op.TREL,
     Op.TCMP,
     Op.TLOAD,
     Op.TCVT,
+    Op.TADDR,
+    Op.TREFLOAD,
+    Op.TAGGADDR,
+    Op.TAGGLOAD,
+    Op.TAGGFIELDADDR,
     Op.TSLEN,
     Op.TSLOAD,
+    Op.TSLICE_NO_ALIAS,
 }
 
 
 def _validate_slice_uses(function: AssemblyFunction, pairs: dict[int, int]) -> None:
-    """Fail closed unless every slice access uses an intact parameter pair.
-
-    Slice references and their lengths are never redefined, so the bounds a
-    function checks at entry stay the bounds of every later access.
-    """
+    """Fail closed unless every slice access uses an intact slice pair."""
 
     parameters = {item.register: item for item in function.parameters}
+    local_slices = _local_slice_registers(function)
     protected = set(pairs) | set(pairs.values())
     for block in function.blocks:
         for instruction in block.instructions:
@@ -203,24 +255,41 @@ def _validate_slice_uses(function: AssemblyFunction, pairs: dict[int, int]) -> N
                     if op is Op.TSSTORE
                     else instruction.registers[1:3]
                 )
-                if pairs.get(reference) != length:
+                if reference in pairs:
+                    if pairs.get(reference) != length:
+                        raise WasmUnsupportedType(
+                            f"function '{function.name}': {op.value} must use a slice parameter and its own length"
+                        )
+                    target = parameters[reference].reference_target
+                    mutable = parameters[reference].reference_mutable
+                elif reference in local_slices:
+                    target, mutable = local_slices[reference]
+                else:
                     raise WasmUnsupportedType(
                         f"function '{function.name}': {op.value} must use a slice parameter and its own length"
                     )
-                parameter = parameters[reference]
                 if op is Op.TSLOAD:
                     value_register = instruction.registers[0]
                 elif op is Op.TSSTORE:
                     value_register = instruction.registers[3]
-                    if not parameter.reference_mutable:
+                    if not mutable:
                         raise WasmUnsupportedType(
                             f"function '{function.name}' stores into shared slice r{reference}"
                         )
                 else:
                     continue
-                if function.type_of(value_register) is not parameter.reference_target:
+                if function.type_of(value_register) is not target:
                     raise WasmUnsupportedType(
                         f"function '{function.name}': {op.value} value r{value_register} does not match the slice element type"
+                    )
+                continue
+            if op is Op.TSLICE_NO_ALIAS:
+                if len(instruction.registers) != 5:
+                    raise WasmUnsupportedOpcode(f"function '{function.name}': malformed TSLICE_NO_ALIAS")
+                _, ref_a, len_a, ref_b, len_b = instruction.registers
+                if (ref_a in pairs and pairs[ref_a] != len_a) or (ref_b in pairs and pairs[ref_b] != len_b):
+                    raise WasmUnsupportedType(
+                        f"function '{function.name}': TSLICE_NO_ALIAS must pair slice parameters with their lengths"
                     )
                 continue
             if op is Op.TCALL:
@@ -234,6 +303,10 @@ def _validate_slice_uses(function: AssemblyFunction, pairs: dict[int, int]) -> N
 
 class WasmCoreError(ValueError):
     """Base class for rejected or invalid experimental backend inputs."""
+
+
+class WasmHostExtensionError(WasmCoreError):
+    """Raised when a program uses a Host Extension outside the S3 2.0 Portable Core."""
 
 
 class WasmUnsupportedType(WasmCoreError):
@@ -378,6 +451,10 @@ class _ProgramMemoryLayout:
     maximum_frame_bytes: int
     maximum_activation_frames: int
     activation_arena_bytes: int
+    reg_mem_offsets: dict[str, dict[int, int]] = field(default_factory=dict)
+    agg_table_offsets: dict[str, dict[tuple[str, int], int]] = field(default_factory=dict)
+    frame_sizes: dict[str, int] = field(default_factory=dict)
+    aggregate_field_indices: dict[tuple[str, tuple[str, ...]], int] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -458,6 +535,10 @@ class _FunctionContext:
     allow_packed_slices: bool = False
     enable_simd: bool = False
     simd_v128_base: int = 0
+    reg_mem_offsets: dict[int, int] = field(default_factory=dict)
+    agg_table_offsets: dict[tuple[str, int], int] = field(default_factory=dict)
+    aggregate_field_indices: dict[tuple[str, tuple[str, ...]], int] = field(default_factory=dict)
+    local_slices: dict[int, tuple[Ty, bool]] = field(default_factory=dict)
 
 
 class _Code:
@@ -736,6 +817,10 @@ def _name(value: str) -> bytes:
 def _canonical_value(value: object) -> object:
     if isinstance(value, Enum):
         return value.value
+    if isinstance(value, float) and not math.isfinite(value):
+        if math.isnan(value):
+            return {"__f64_nonfinite__": "nan"}
+        return {"__f64_nonfinite__": "+inf" if value > 0 else "-inf"}
     if is_dataclass(value):
         return {
             item.name: _canonical_value(getattr(value, item.name))
@@ -1093,44 +1178,86 @@ def _validate_supported_subset(
     memory_candidates: dict[
         str, tuple[tuple[AssemblyMemoryObject, bool, int, int], ...]
     ] = {}
+    addr_taken_regs_by_fn: dict[str, set[int]] = {}
+    agg_tables_by_fn: dict[str, list[tuple[str, int, int]]] = {}
+    aggregate_field_indices: dict[tuple[str, tuple[str, ...]], int] = {}
     for function in program.functions:
         if function.external:
             raise WasmUnsupportedOpcode(
                 f"external function '{function.name}' is outside the no-import experimental subset"
             )
+        for result_type in function.result_types:
+            if result_type in HOST_EXTENSION_TYPES:
+                raise WasmHostExtensionError(
+                    f"function '{function.name}' returns '{result_type.value}', which is a Host Extension outside the S3 2.0 Portable Core (WASM linear-memory runtime deferred to v2.1)"
+                )
         if not function.result_types or any(
-            result_type not in _SCALAR_TYPES
+            result_type not in _NON_MAIN_PORTABLE_TYPES
             for result_type in function.result_types
         ):
             raise WasmUnsupportedType(
                 f"function '{function.name}' has an empty or unsupported result group"
             )
-        if function.name == "main" and function.result_width != 1:
+        if function.name == "main" and (
+            function.result_width != 1 or function.result_types[0] not in _SCALAR_TYPES
+        ):
             raise WasmUnsupportedType(
                 "experimental WebAssembly entry function 'main' must return one scalar"
             )
+        for parameter in function.parameters:
+            if parameter.type in HOST_EXTENSION_TYPES:
+                raise WasmHostExtensionError(
+                    f"function '{function.name}' parameter r{parameter.register} uses '{parameter.type.value}', which is a Host Extension outside the S3 2.0 Portable Core"
+                )
+        for register, type_name in function.all_register_types.items():
+            if type_name in HOST_EXTENSION_TYPES:
+                raise WasmHostExtensionError(
+                    f"function '{function.name}' register r{register} uses '{type_name.value}', which is a Host Extension outside the S3 2.0 Portable Core"
+                )
+        for block in function.blocks:
+            for instruction in block.instructions:
+                if instruction.opcode is Op.TCALL and is_host_extension_builtin(instruction.callee):
+                    raise WasmHostExtensionError(
+                        f"function '{function.name}' calls '{instruction.callee}', which is a Host Extension outside the S3 2.0 Portable Core (WASM linear-memory runtime deferred to v2.1)"
+                    )
         pairs = _slice_pairs(function, allow_packed_slices=allow_packed_slices)
         for parameter in function.parameters:
-            if parameter.type not in _SCALAR_TYPES and parameter.register not in pairs:
+            if parameter.type not in _NON_MAIN_PORTABLE_TYPES and parameter.type is not Ty.REFERENCE:
                 raise WasmUnsupportedType(
                     f"function '{function.name}' parameter r{parameter.register} has unsupported type {parameter.type.value}"
                 )
         for register, type_name in function.all_register_types.items():
-            if type_name not in _SCALAR_TYPES and register not in pairs:
+            if type_name not in _NON_MAIN_PORTABLE_TYPES and type_name is not Ty.REFERENCE:
                 raise WasmUnsupportedType(
                     f"function '{function.name}' register r{register} has unsupported type {type_name.value}"
                 )
         _validate_slice_uses(function, pairs)
+        addr_taken_mems: set[int] = set()
+        addr_taken_regs: set[int] = set()
+        agg_tables: list[tuple[str, int, int]] = []
         for block in function.blocks:
             if not block.instructions:
                 raise WasmUnsupportedControlFlow(
                     f"function '{function.name}' block '{block.label}' is empty"
                 )
-            for instruction in block.instructions:
+            for ins_idx, instruction in enumerate(block.instructions):
                 if instruction.opcode not in _SUPPORTED_OPS:
                     raise WasmUnsupportedOpcode(
                         f"function '{function.name}', block '{block.label}': unsupported opcode {instruction.opcode.value}"
                     )
+                if instruction.opcode is Op.TADDR:
+                    if instruction.memory is not None:
+                        addr_taken_mems.add(instruction.memory)
+                    elif len(instruction.registers) == 2:
+                        addr_taken_regs.add(instruction.registers[1])
+                elif instruction.opcode is Op.TAGGADDR:
+                    addr_taken_regs.update(instruction.registers[1:])
+                    agg_tables.append((block.label, ins_idx, max(1, len(instruction.registers) - 1)))
+                    if instruction.reference_aggregate:
+                        for f_idx, path in enumerate(instruction.aggregate_field_paths):
+                            aggregate_field_indices[(instruction.reference_aggregate, path)] = f_idx
+        addr_taken_regs_by_fn[function.name] = addr_taken_regs
+        agg_tables_by_fn[function.name] = agg_tables
         constants = _memory_index_constants(function)
         memory_by_index = {item.index: item for item in function.memory_objects}
         index_zero: dict[int, bool] = {item.index: True for item in function.memory_objects}
@@ -1175,6 +1302,7 @@ def _validate_supported_subset(
                 memory.length == 1
                 and memory.element_type in _SCALAR_TYPES
                 and index_zero[memory.index]
+                and memory.index not in addr_taken_mems
             )
             if memory.element_type in _EIGHT_BYTE_TYPES and not promoted and not allow_i64_arrays:
                 raise WasmUnsupportedType(
@@ -1205,6 +1333,9 @@ def _validate_supported_subset(
     # receive disjoint storage, while nonrecursive functions retain compact
     # frame layouts. Wasm's own call stack supplies activation-local registers.
     planned: dict[str, tuple[_MemoryStorage, ...]] = {}
+    reg_mem_offsets_by_fn: dict[str, dict[int, int]] = {}
+    agg_table_offsets_by_fn: dict[str, dict[tuple[str, int], int]] = {}
+    frame_sizes: dict[str, int] = {}
     maximum_frame_bytes = 0
     for function in program.functions:
         objects: list[_MemoryStorage] = []
@@ -1231,7 +1362,20 @@ def _validate_supported_subset(
                     initialization_offset,
                 )
             )
+        reg_offsets: dict[int, int] = {}
+        for reg in sorted(addr_taken_regs_by_fn[function.name]):
+            offset = (offset + 7) // 8 * 8
+            reg_offsets[reg] = offset
+            offset += 8
+        agg_offsets: dict[tuple[str, int], int] = {}
+        for blk_lbl, ins_idx, field_count in agg_tables_by_fn[function.name]:
+            offset = (offset + 7) // 8 * 8
+            agg_offsets[(blk_lbl, ins_idx)] = offset
+            offset += field_count * 8
         planned[function.name] = tuple(objects)
+        reg_mem_offsets_by_fn[function.name] = reg_offsets
+        agg_table_offsets_by_fn[function.name] = agg_offsets
+        frame_sizes[function.name] = offset
         maximum_frame_bytes = max(maximum_frame_bytes, offset)
 
     activation_arena_bytes = maximum_frame_bytes * maximum_activation_frames
@@ -1253,6 +1397,10 @@ def _validate_supported_subset(
         maximum_frame_bytes,
         maximum_activation_frames,
         activation_arena_bytes,
+        reg_mem_offsets_by_fn,
+        agg_table_offsets_by_fn,
+        frame_sizes,
+        aggregate_field_indices,
     )
 
 
@@ -1324,7 +1472,7 @@ def _insn_read_write_regs(
     op = instruction.opcode
     if op is Op.TCALL:
         return instruction.argument_registers, instruction.result_registers
-    if op in {Op.TSTORE, Op.TSSTORE, Op.TRET, Op.TBR3}:
+    if op in {Op.TSTORE, Op.TSSTORE, Op.TREFSTORE, Op.TRET, Op.TBR3}:
         return instruction.registers, ()
     if op is Op.TJMP or not instruction.registers:
         return (), ()
@@ -1688,6 +1836,10 @@ def _plan_function(
     maximum_activation_frames: int,
     allow_packed_slices: bool = False,
     enable_simd: bool = False,
+    reg_mem_offsets: dict[int, int] | None = None,
+    agg_table_offsets: dict[tuple[str, int], int] | None = None,
+    frame_size_override: int | None = None,
+    aggregate_field_indices: dict[tuple[str, tuple[str, ...]], int] | None = None,
 ) -> _FunctionContext:
     cfg = _to_cfg(function)
     dominators = DominatorTree.build(cfg)
@@ -1724,6 +1876,12 @@ def _plan_function(
     safe_reg_reads, safe_mem_reads, regs_needing_flags, mems_needing_flags = _proven_initialized_reads(
         function, cfg, reachable, promoted_memories
     )
+    reg_mem_map = dict(reg_mem_offsets or {})
+    if reg_mem_map:
+        regs_needing_flags = regs_needing_flags | frozenset(reg_mem_map)
+        safe_reg_reads = frozenset(
+            site for site in safe_reg_reads if site[2] not in reg_mem_map
+        )
     local_types: list[int] = []
     registers: dict[int, int] = {}
     register_flags: dict[int, int] = {}
@@ -1787,13 +1945,17 @@ def _plan_function(
             simd_v128_base = index
             local_types.extend((_VAL_V128,) * 14)
             index += 14
-    frame_size = max(
-        (
-            item.initialization_offset + item.memory.length
-            for item in memories
-            if not item.promoted and item.initialization_offset is not None
-        ),
-        default=0,
+    frame_size = (
+        frame_size_override
+        if frame_size_override is not None
+        else max(
+            (
+                item.initialization_offset + item.memory.length
+                for item in memories
+                if not item.promoted and item.initialization_offset is not None
+            ),
+            default=0,
+        )
     )
     promoted = tuple(
         f"m{memory.index}:{memory.element_type.value}[1]"
@@ -1833,6 +1995,10 @@ def _plan_function(
         allow_packed_slices,
         enable_simd,
         simd_v128_base,
+        reg_mem_map,
+        dict(agg_table_offsets or {}),
+        dict(aggregate_field_indices or {}),
+        _local_slice_registers(function),
     )
 
 
@@ -1865,11 +2031,14 @@ class _FunctionEmitter:
         context: _FunctionContext,
         function_indices: dict[str, int],
         functions: dict[str, AssemblyFunction],
+        *,
+        tryte_minmax_fn_index: int | None = None,
     ) -> None:
         self.ctx = context
         self.function = context.function
         self.function_indices = function_indices
         self.functions = functions
+        self.tryte_minmax_fn_index = tryte_minmax_fn_index
         self.code = _Code()
         self.blocks = {block.label: block for block in self.function.blocks}
         self._cur_block_label: str = ""
@@ -1879,6 +2048,8 @@ class _FunctionEmitter:
             for p in self.function.parameters
             if p.type is Ty.REFERENCE and p.reference_is_slice and p.reference_target is not None
         }
+        for reg, (target, _mut) in self.ctx.local_slices.items():
+            self._slice_targets[reg] = target
 
     def emit(self) -> bytes:
         self._enter_activation()
@@ -1901,6 +2072,8 @@ class _FunctionEmitter:
                 self.code.i32(1)
                 self.code.local_set(self.ctx.register_flags[parameter.register])
             self._validate_value(parameter.register, parameter.type)
+            if parameter.register in self.ctx.reg_mem_offsets:
+                self._store_address_taken_register(parameter.register)
         for reference, length in _slice_pairs(
             self.function, allow_packed_slices=self.ctx.allow_packed_slices
         ).items():
@@ -2050,6 +2223,22 @@ class _FunctionEmitter:
             self._emit_fuel_cost(1)
         self._cur_insn_index = len(block.instructions) - 1
 
+    def _store_address_taken_register(self, register: int) -> None:
+        offset = self.ctx.reg_mem_offsets[register]
+        reg_type = self.function.type_of(register)
+        self._emit_frame_address(offset)
+        self.code.local_get(self.ctx.registers[register])
+        if reg_type is Ty.TRIT:
+            self.code.op(0x3C)  # i64.store8
+            self.code.u32(0)
+        elif reg_type is Ty.TRYTE:
+            self.code.op(0x3D)  # i64.store16
+            self.code.u32(1)
+        else:
+            self.code.op(0x37)  # i64.store
+            self.code.u32(3)
+        self.code.u32(0)
+
     def _read_register(self, register: int) -> None:
         if (self._cur_block_label, self._cur_insn_index, register) not in self.ctx.safe_reg_reads:
             flag = self.ctx.register_flags.get(register)
@@ -2057,12 +2246,29 @@ class _FunctionEmitter:
                 self.code.local_get(flag)
                 self.code.op(0x45)  # i32.eqz
                 self.code.if_else(lambda: self.code.op(0x00), lambda: None)
+        if register in self.ctx.reg_mem_offsets:
+            offset = self.ctx.reg_mem_offsets[register]
+            reg_type = self.function.type_of(register)
+            self._emit_frame_address(offset)
+            if reg_type is Ty.TRIT:
+                self.code.op(0x30)  # i64.load8_s
+                self.code.u32(0)
+            elif reg_type is Ty.TRYTE:
+                self.code.op(0x32)  # i64.load16_s
+                self.code.u32(1)
+            else:
+                self.code.op(0x29)  # i64.load
+                self.code.u32(3)
+            self.code.u32(0)
+            return
         self.code.local_get(self.ctx.registers[register])
 
     def _write_register(self, register: int, *, stack_value: bool = True) -> None:
         if stack_value:
             self.code.local_set(self.ctx.registers[register])
         self._validate_value(register, self.function.type_of(register))
+        if register in self.ctx.reg_mem_offsets:
+            self._store_address_taken_register(register)
         flag = self.ctx.register_flags.get(register)
         if flag is not None:
             self.code.op(0x41)
@@ -2137,12 +2343,7 @@ class _FunctionEmitter:
             self.code.i64(0)
             self.code.op(0x52)  # i64.ne
             self._trap_if()
-        # Never inside the private activation arena or buffer ABI regions.
-        self.code.local_get(pointer_local)
-        self.code.global_get(_HEAP_BASE_GLOBAL)
-        self.code.op(0xAD)  # i64.extend_i32_u
-        self.code.op(0x54)  # i64.lt_u
-        self._trap_if()
+        # Pointer fits in wasm32 linear memory (host boundary checks >= heap_base in export wrapper).
         self.code.local_get(pointer_local)
         self.code.op(0x42)
         self.code.i64(1 << 32)
@@ -2331,7 +2532,7 @@ class _FunctionEmitter:
                 self.code.u32(0)
             elif target is Ty.TRYTE:
                 self._validate_slot(self.ctx.registers[source], Ty.TRYTE)
-                self.code.op(0x3E)  # i64.store16
+                self.code.op(0x3D)  # i64.store16
                 self.code.u32(1)
             else:
                 self.code.op(0x37)  # i64.store
@@ -2396,6 +2597,192 @@ class _FunctionEmitter:
             self._read_register(right)
             self.code.op(compare_opcode)
             self.code.op(0x1B)  # select
+            self._write_register(destination)
+        elif op is Op.TCONST_STR:
+            destination = instruction.registers[0]
+            sid = instruction.static_string
+            if sid is None or not sid.startswith("s") or not sid[1:].isdigit():
+                raise WasmUnsupportedType(f"invalid static string id {sid!r}")
+            self.code.op(0x42)
+            self.code.i64(int(sid[1:]))
+            self._write_register(destination)
+        elif op in {Op.TMIN, Op.TMAX}:
+            destination, left, right = instruction.registers
+            target_type = self.function.type_of(destination)
+            if target_type is Ty.TRIT:
+                self._read_register(left)
+                self._read_register(right)
+                self._read_register(left)
+                self._read_register(right)
+                self.code.op(0x55 if op is Op.TMAX else 0x53)  # i64.gt_s / i64.lt_s
+                self.code.op(0x1B)  # select
+                self._write_register(destination)
+            elif target_type is Ty.TRYTE:
+                assert self.tryte_minmax_fn_index is not None
+                self._read_register(left)
+                self._read_register(right)
+                self.code.op(0x41)
+                self.code.i32(1 if op is Op.TMAX else 0)
+                self.code.op(0x10)  # call __s3_tryte_minmax
+                self.code.u32(self.tryte_minmax_fn_index)
+                self._write_register(destination)
+            else:
+                raise WasmUnsupportedType(f"{op.value} requires trit or tryte")
+        elif op is Op.TADDR:
+            destination = instruction.registers[0]
+            if instruction.memory is not None:
+                storage = self.ctx.memory_storage[instruction.memory]
+                assert storage.data_offset is not None
+                if len(instruction.registers) > 1:
+                    self._read_register(instruction.registers[1])
+                    self.code.local_set(self.ctx.scratch_local)
+                    self._check_memory_index(storage)
+                    self._emit_memory_address(storage)
+                else:
+                    self._emit_frame_address(storage.data_offset)
+                self.code.op(0xAD)  # i64.extend_i32_u
+            else:
+                source = instruction.registers[1]
+                if source in self.ctx.register_flags:
+                    self.code.local_get(self.ctx.register_flags[source])
+                    self.code.op(0x45)
+                    self.code.if_else(lambda: self.code.op(0x00), lambda: None)
+                self._emit_frame_address(self.ctx.reg_mem_offsets[source])
+                self.code.op(0xAD)  # i64.extend_i32_u
+            self._write_register(destination)
+        elif op is Op.TREFLOAD:
+            destination, reference = instruction.registers
+            target = instruction.reference_target
+            self._read_register(reference)
+            self.code.op(0xA7)  # i32.wrap_i64
+            if target is Ty.TRIT:
+                self.code.op(0x30)  # i64.load8_s
+                self.code.u32(0)
+            elif target is Ty.TRYTE:
+                self.code.op(0x32)  # i64.load16_s
+                self.code.u32(1)
+            else:
+                self.code.op(0x29)  # i64.load
+                self.code.u32(3)
+            self.code.u32(0)
+            self._write_register(destination)
+        elif op is Op.TREFSTORE:
+            reference, source = instruction.registers
+            target = instruction.reference_target
+            self._read_register(reference)
+            self.code.op(0xA7)  # i32.wrap_i64
+            self._read_register(source)
+            self.code.local_set(self.ctx.memory_value_local)
+            if target is not None:
+                self._validate_slot(self.ctx.memory_value_local, target)
+            self.code.local_get(self.ctx.memory_value_local)
+            if target is Ty.TRIT:
+                self.code.op(0x3C)  # i64.store8
+                self.code.u32(0)
+            elif target is Ty.TRYTE:
+                self.code.op(0x3D)  # i64.store16
+                self.code.u32(1)
+            else:
+                self.code.op(0x37)  # i64.store
+                self.code.u32(3)
+            self.code.u32(0)
+        elif op is Op.TAGGADDR:
+            destination = instruction.registers[0]
+            table_off = self.ctx.agg_table_offsets[(self._cur_block_label, self._cur_insn_index)]
+            for field_idx, field_reg in enumerate(instruction.registers[1:]):
+                if field_reg in self.ctx.register_flags:
+                    self.code.local_get(self.ctx.register_flags[field_reg])
+                    self.code.op(0x45)
+                    self.code.if_else(lambda: self.code.op(0x00), lambda: None)
+                self._emit_frame_address(table_off + field_idx * 8)
+                self._emit_frame_address(self.ctx.reg_mem_offsets[field_reg])
+                self.code.op(0xAD)  # i64.extend_i32_u
+                self.code.op(0x37)  # i64.store
+                self.code.u32(3)
+                self.code.u32(0)
+            self._emit_frame_address(table_off)
+            self.code.op(0xAD)  # i64.extend_i32_u
+            self._write_register(destination)
+        elif op is Op.TAGGLOAD:
+            destination, reference = instruction.registers
+            field_idx = self.ctx.aggregate_field_indices.get(
+                (instruction.reference_aggregate or "", instruction.aggregate_field_path)
+            )
+            if field_idx is None:
+                raise WasmUnsupportedType(
+                    f"TAGGLOAD could not resolve field '{'.'.join(instruction.aggregate_field_path)}' of '{instruction.reference_aggregate}'"
+                )
+            self._read_register(reference)
+            self.code.op(0xA7)  # i32.wrap_i64
+            self.code.op(0x29)  # i64.load field pointer
+            self.code.u32(3)
+            self.code.u32(field_idx * 8)
+            self.code.op(0xA7)  # i32.wrap_i64
+            dst_type = self.function.type_of(destination)
+            if dst_type is Ty.TRIT:
+                self.code.op(0x30)
+                self.code.u32(0)
+            elif dst_type is Ty.TRYTE:
+                self.code.op(0x32)
+                self.code.u32(1)
+            else:
+                self.code.op(0x29)
+                self.code.u32(3)
+            self.code.u32(0)
+            self._write_register(destination)
+        elif op is Op.TAGGFIELDADDR:
+            destination, reference = instruction.registers
+            field_idx = self.ctx.aggregate_field_indices.get(
+                (instruction.reference_aggregate or "", instruction.aggregate_field_path)
+            )
+            if field_idx is None:
+                raise WasmUnsupportedType(
+                    f"TAGGFIELDADDR could not resolve field '{'.'.join(instruction.aggregate_field_path)}' of '{instruction.reference_aggregate}'"
+                )
+            self._read_register(reference)
+            self.code.op(0xA7)  # i32.wrap_i64
+            self.code.op(0x29)  # i64.load field pointer
+            self.code.u32(3)
+            self.code.u32(field_idx * 8)
+            self._write_register(destination)
+        elif op is Op.TSLICE_NO_ALIAS:
+            destination, ref_a, len_a, ref_b, len_b = instruction.registers
+            shift_a = _slice_element_bytes(self._slice_targets.get(ref_a, Ty.I64)).bit_length() - 1
+            shift_b = _slice_element_bytes(self._slice_targets.get(ref_b, Ty.I64)).bit_length() - 1
+            self.code.op(0x42)
+            self.code.i64(-1)
+            self.code.op(0x42)
+            self.code.i64(0)
+            self._read_register(len_a)
+            self.code.op(0x42)
+            self.code.i64(0)
+            self.code.op(0x57)  # i64.le_s
+            self._read_register(len_b)
+            self.code.op(0x42)
+            self.code.i64(0)
+            self.code.op(0x57)  # i64.le_s
+            self.code.op(0x72)  # i32.or
+            self._read_register(ref_a)
+            self._read_register(len_a)
+            if shift_a:
+                self.code.op(0x42)
+                self.code.i64(shift_a)
+                self.code.op(0x86)  # i64.shl
+            self.code.op(0x7C)  # i64.add
+            self._read_register(ref_b)
+            self.code.op(0x58)  # i64.le_u
+            self.code.op(0x72)  # i32.or
+            self._read_register(ref_b)
+            self._read_register(len_b)
+            if shift_b:
+                self.code.op(0x42)
+                self.code.i64(shift_b)
+                self.code.op(0x86)  # i64.shl
+            self.code.op(0x7C)  # i64.add
+            self._read_register(ref_a)
+            self.code.op(0x58)  # i64.le_u
+            self.code.op(0x72)  # i32.or
+            self.code.op(0x1B)  # select(-1, 0, disjoint)
             self._write_register(destination)
         elif op is Op.TCALL:
             self._emit_call(instruction)
@@ -2614,13 +3001,22 @@ class _FunctionEmitter:
             if parameter.register not in callee_pairs:
                 continue
             register = arguments[position]
-            if caller_pairs.get(register) != arguments[position + 1]:
+            if register in caller_pairs:
+                if caller_pairs.get(register) != arguments[position + 1]:
+                    raise WasmUnsupportedType(
+                        f"TCALL to '{callee}' must pass a slice parameter together with its own length"
+                    )
+                origin = caller_parameters[register]
+                origin_target = origin.reference_target
+                origin_mutable = origin.reference_mutable
+            elif register in self.ctx.local_slices:
+                origin_target, origin_mutable = self.ctx.local_slices[register]
+            else:
                 raise WasmUnsupportedType(
                     f"TCALL to '{callee}' must pass a slice parameter together with its own length"
                 )
-            origin = caller_parameters[register]
-            if origin.reference_target is not parameter.reference_target or (
-                parameter.reference_mutable and not origin.reference_mutable
+            if origin_target is not parameter.reference_target or (
+                parameter.reference_mutable and not origin_mutable
             ):
                 raise WasmUnsupportedType(
                     f"TCALL to '{callee}' passes slice r{register} with an incompatible element type or mutability"
@@ -6961,12 +7357,27 @@ def _boundary_type(type_name: Ty) -> int:
     return _VAL_F64 if type_name is Ty.F64 else _VAL_I64
 
 
-def _emit_export_wrapper(function_index: int, function: AssemblyFunction) -> bytes:
+def _emit_export_wrapper(
+    function_index: int,
+    function: AssemblyFunction,
+    *,
+    heap_base: int | None = None,
+    allow_packed_slices: bool = False,
+) -> bytes:
     code = _Code()
     for global_index in (2, 3, 4):
         code.op(0x41)
         code.i32(0)
         code.global_set(global_index)
+    if heap_base is not None:
+        slice_params = _slice_pairs(function, allow_packed_slices=allow_packed_slices)
+        for position, parameter in enumerate(function.parameters):
+            if parameter.register in slice_params:
+                code.local_get(position)
+                code.global_get(_HEAP_BASE_GLOBAL)
+                code.op(0xAD)  # i64.extend_i32_u
+                code.op(0x54)  # i64.lt_u
+                code.if_else(lambda: code.op(0x00), lambda: None)
     for position, parameter in enumerate(function.parameters):
         code.local_get(position)
         if parameter.type is Ty.F64:
@@ -6977,8 +7388,6 @@ def _emit_export_wrapper(function_index: int, function: AssemblyFunction) -> byt
     if not any(item is Ty.F64 for item in results):
         code.op(0x0B)
         return b"\x00" + bytes(code.data)
-    # Pop the result group into scratch locals, then push it back with every
-    # f64 reinterpreted for the host.
     first_scratch = len(function.parameters)
     for offset in reversed(range(len(results))):
         code.local_set(first_scratch + offset)
@@ -6988,6 +7397,102 @@ def _emit_export_wrapper(function_index: int, function: AssemblyFunction) -> byt
             code.op(0xBF)  # f64.reinterpret_i64
     code.op(0x0B)
     return _vector((_uleb(len(results)) + bytes((_VAL_I64,)),)) + bytes(code.data)
+
+
+def _emit_tryte_minmax_helper() -> bytes:
+    """Private helper __s3_tryte_minmax(a: i64, b: i64, is_max: i32) -> i64."""
+    code = _Code()
+    code.op(0x42)
+    code.i64(0)
+    code.local_set(3)  # res = 0
+    code.op(0x42)
+    code.i64(1)
+    code.local_set(4)  # p = 1
+    code.op(0x41)
+    code.i32(0)
+    code.local_set(7)  # k = 0
+
+    def _extract_balanced_trit(val_local: int, trit_local: int) -> None:
+        code.local_get(val_local)
+        code.op(0x42)
+        code.i64(3)
+        code.op(0x81)  # i64.rem_s
+        code.local_set(trit_local)
+        code.local_get(trit_local)
+        code.op(0x42)
+        code.i64(2)
+        code.op(0x51)
+        code.if_else(
+            lambda: (code.op(0x42), code.i64(-1), code.local_set(trit_local)),
+            lambda: (
+                code.local_get(trit_local),
+                code.op(0x42),
+                code.i64(-2),
+                code.op(0x51),
+                code.if_else(
+                    lambda: (code.op(0x42), code.i64(1), code.local_set(trit_local)),
+                    lambda: None,
+                ),
+            ),
+        )
+        code.local_get(val_local)
+        code.local_get(trit_local)
+        code.op(0x7D)  # i64.sub
+        code.op(0x42)
+        code.i64(3)
+        code.op(0x7F)  # i64.div_s
+        code.local_set(val_local)
+
+    def _loop_body() -> None:
+        code.local_get(7)
+        code.op(0x41)
+        code.i32(6)
+        code.op(0x4E)  # i32.ge_s
+        code.branch_if("$tm_done")
+        _extract_balanced_trit(0, 5)
+        _extract_balanced_trit(1, 6)
+        code.local_get(2)
+        code.if_else(
+            lambda: (
+                code.local_get(5),
+                code.local_get(6),
+                code.local_get(5),
+                code.local_get(6),
+                code.op(0x55),  # i64.gt_s
+                code.op(0x1B),
+            ),
+            lambda: (
+                code.local_get(5),
+                code.local_get(6),
+                code.local_get(5),
+                code.local_get(6),
+                code.op(0x53),  # i64.lt_s
+                code.op(0x1B),
+            ),
+            result_type=_VAL_I64,
+        )
+        code.local_get(4)
+        code.op(0x7E)
+        code.local_get(3)
+        code.op(0x7C)
+        code.local_set(3)
+        code.local_get(4)
+        code.op(0x42)
+        code.i64(3)
+        code.op(0x7E)
+        code.local_set(4)
+        code.local_get(7)
+        code.op(0x41)
+        code.i32(1)
+        code.op(0x6A)
+        code.local_set(7)
+        code.branch("$tm_loop")
+
+    code.block("block", "$tm_done", lambda: code.block("loop", "$tm_loop", _loop_body))
+    code.local_get(3)
+    code.op(0x0B)
+    locals_payload = _vector((_uleb(4) + bytes((_VAL_I64,)), _uleb(1) + bytes((_VAL_I32,))))
+    return locals_payload + bytes(code.data)
 
 
 def _align_up(value: int, alignment: int) -> int:
@@ -7539,6 +8044,17 @@ def _encode_module(
     batch_buffer_type = (
         intern((_VAL_I32,), (_VAL_I32,)) if batch_buffer_plans else None
     )
+    needs_tryte_minmax = any(
+        ins.opcode in {Op.TMIN, Op.TMAX} and fn.type_of(ins.registers[0]) is Ty.TRYTE
+        for fn in functions
+        for blk in fn.blocks
+        for ins in blk.instructions
+    )
+    tryte_minmax_type = (
+        intern((_VAL_I64, _VAL_I64, _VAL_I32), (_VAL_I64,))
+        if needs_tryte_minmax
+        else None
+    )
 
     type_payload = _vector(
         bytes((0x60,))
@@ -7547,7 +8063,7 @@ def _encode_module(
         for params, results in signatures
     )
     frame_status_type = exhausted_type
-    function_types = (
+    base_function_types = (
         *type_indices,
         *wrapper_type_indices,
         setter_type,
@@ -7557,6 +8073,11 @@ def _encode_module(
         reset_fuel_type,
         *((fixed_buffer_type,) * len(fixed_buffer_plans) if fixed_buffer_type is not None else ()),
         *((batch_buffer_type,) * len(batch_buffer_plans) if batch_buffer_type is not None else ()),
+    )
+    tryte_minmax_fn_index = len(base_function_types) if tryte_minmax_type is not None else None
+    function_types = (
+        *base_function_types,
+        *((tryte_minmax_type,) if tryte_minmax_type is not None else ()),
     )
     function_payload = _vector(
         _uleb(item)
@@ -7644,8 +8165,14 @@ def _encode_module(
     export_payload = _vector(exports)
 
     bodies: list[bytes] = []
+    allow_packed_slices = contexts[0].allow_packed_slices if contexts else False
     for context in contexts:
-        code = _FunctionEmitter(context, function_indices, functions_by_name).emit()
+        code = _FunctionEmitter(
+            context,
+            function_indices,
+            functions_by_name,
+            tryte_minmax_fn_index=tryte_minmax_fn_index,
+        ).emit()
         groups: list[tuple[int, int]] = []
         for type_code in context.local_types:
             if groups and groups[-1][1] == type_code:
@@ -7659,7 +8186,12 @@ def _encode_module(
         body = locals_payload + code
         bodies.append(_uleb(len(body)) + body)
     for index, function in enumerate(functions):
-        wrapper = _emit_export_wrapper(index, function)
+        wrapper = _emit_export_wrapper(
+            index,
+            function,
+            heap_base=heap_base,
+            allow_packed_slices=allow_packed_slices,
+        )
         bodies.append(_uleb(len(wrapper)) + wrapper)
     setter_body = _emit_set_fuel()
     bodies.append(_uleb(len(setter_body)) + setter_body)
@@ -7685,6 +8217,9 @@ def _encode_module(
             batch_plan.abi,
         )
         bodies.append(_uleb(len(batch_buffer_body)) + batch_buffer_body)
+    if tryte_minmax_fn_index is not None:
+        helper_body = _emit_tryte_minmax_helper()
+        bodies.append(_uleb(len(helper_body)) + helper_body)
     code_payload = _vector(bodies)
 
     return (
@@ -7881,6 +8416,10 @@ def compile_assembly_to_wasm(
             maximum_activation_frames=memory_layout.maximum_activation_frames,
             allow_packed_slices=allow_packed_slices,
             enable_simd=enable_simd,
+            reg_mem_offsets=memory_layout.reg_mem_offsets.get(function.name),
+            agg_table_offsets=memory_layout.agg_table_offsets.get(function.name),
+            frame_size_override=memory_layout.frame_sizes.get(function.name),
+            aggregate_field_indices=memory_layout.aggregate_field_indices,
         )
         for function in program.functions
     )
@@ -8062,6 +8601,15 @@ def compile_result_to_wasm(
 ) -> ExperimentalWasmArtifact:
     """Lower an existing ``compile_source`` result, so callers compile once."""
 
+    async_ir = getattr(result, "async_ir", None)
+    if bool(getattr(async_ir, "functions", ())) or any(
+        getattr(fn, "is_async", False)
+        for fn in getattr(getattr(result, "ast", None), "functions", ())
+    ):
+        raise WasmHostExtensionError(
+            "async/await is a Host Extension outside the S3 2.0 Portable Core "
+            "(WASM linear-memory runtime deferred to v2.1)"
+        )
     if result.ir is None or result.assembly is None:
         raise WasmUnsupportedControlFlow(
             "source compilation did not produce ordinary IR and Assembly artifacts"
@@ -8080,7 +8628,10 @@ def compile_result_to_wasm(
         _reject_unsupported_i64_array_declarations(result.ast)
     verify_ir(result.ir)
     ir_bytes = json.dumps(
-        result.ir.to_dict(), sort_keys=True, separators=(",", ":")
+        _canonical_value(result.ir.to_dict()),
+        sort_keys=True,
+        separators=(",", ":"),
+        allow_nan=False,
     ).encode("utf-8")
     return compile_assembly_to_wasm(
         result.assembly,

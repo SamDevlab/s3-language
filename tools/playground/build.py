@@ -60,6 +60,7 @@ _SLIM_EXCLUDED_FILES = frozenset({
     "bootstrap/s3/cli.py",
     "bootstrap/s3/compiler_substrate.py",
     "bootstrap/s3/docs_generator.py",
+    "bootstrap/s3/dynamic.py",
     "bootstrap/s3/formatter.py",
     "bootstrap/s3/generic_ir.py",
     "bootstrap/s3/generic_lexer.py",
