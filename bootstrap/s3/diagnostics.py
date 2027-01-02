@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, Mapping
 
@@ -145,6 +145,9 @@ class SourceLocation:
     offset: int
     line: int
     column: int
+    end_offset: int | None = field(default=None, compare=False, hash=False)
+    end_line: int | None = field(default=None, compare=False, hash=False)
+    end_column: int | None = field(default=None, compare=False, hash=False)
 
     def __post_init__(self) -> None:
         for name, value in (
@@ -245,6 +248,9 @@ class DiagnosticSource:
             offset=location.offset,
             line=location.line,
             column=location.column,
+            end_offset=location.end_offset,
+            end_line=location.end_line,
+            end_column=location.end_column,
         )
 
     def to_dict(self) -> dict[str, int]:

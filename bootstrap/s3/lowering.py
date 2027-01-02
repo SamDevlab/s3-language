@@ -2284,6 +2284,35 @@ class FunctionLowerer:
                 )
             )
             return res_val
+        if operator is ast.BinaryOperator.MODULO:
+            q_val = self._allocate(value_type, location)
+            self._emit(
+                IRInstruction(
+                    IROpcode.DIVIDE,
+                    result=q_val,
+                    operands=(cur_val, rhs_val),
+                    location=location,
+                )
+            )
+            p_val = self._allocate(value_type, location)
+            self._emit(
+                IRInstruction(
+                    IROpcode.MULTIPLY,
+                    result=p_val,
+                    operands=(q_val, rhs_val),
+                    location=location,
+                )
+            )
+            res_val = self._allocate(value_type, location)
+            self._emit(
+                IRInstruction(
+                    IROpcode.NUMERIC_DIFFERENCE,
+                    result=res_val,
+                    operands=(cur_val, p_val),
+                    location=location,
+                )
+            )
+            return res_val
         opcode_map = {
             ast.BinaryOperator.ADD: IROpcode.ADD,
             ast.BinaryOperator.MULTIPLY: IROpcode.MULTIPLY,
@@ -2304,6 +2333,130 @@ class FunctionLowerer:
         self,
         statement: ast.CompoundAssignmentStatement,
     ) -> None:
+        if isinstance(statement.target, ast.FieldTarget):
+            indexed_array = self._indexed_record_array_expression(statement.target.target)
+            if indexed_array is not None and not isinstance(indexed_array.target, ast.Identifier):
+                raise LoweringError(
+                    "field updates through a temporary aggregate array are not supported",
+                    statement.target.location,
+                )
+            container = self._lower_field_container(statement.target.target)
+            if container.fields is None:
+                raise LoweringError(
+                    "compound field assignment has no aggregate storage",
+                    statement.target.location,
+                )
+            field = container.fields.get(statement.target.field_name)
+            if field is None:
+                raise LoweringError(
+                    f"record field '{statement.target.field_name}' is unavailable",
+                    statement.target.location,
+                )
+            container_type = container.type_name
+            if not (
+                isinstance(container_type, ast.NominalType)
+                and self.semantic_model.is_record_type(container_type)
+            ):
+                raise LoweringError(
+                    "compound field assignment requires a record container",
+                    statement.target.location,
+                )
+            record_field = self.semantic_model.record(container_type.name).field(
+                statement.target.field_name
+            )
+            if record_field is None or not isinstance(record_field.type_name, ast.TypeName):
+                raise LoweringError(
+                    f"record field '{statement.target.field_name}' must be scalar",
+                    statement.target.location,
+                )
+            field_type = record_field.type_name
+            if field.register is not None:
+                cur_val = field.register
+            else:
+                assert field.memory is not None
+                idx_zero = self._emit_constant(0, ast.TypeName.TRYTE, statement.target.location)
+                cur_val = self._allocate(field_type, statement.location)
+                self._emit(
+                    IRInstruction(
+                        IROpcode.LOAD,
+                        result=cur_val,
+                        operands=(idx_zero,),
+                        memory=field.memory,
+                        location=statement.location,
+                    )
+                )
+            rhs_val = self._lower_expression(statement.value)
+            res_val = self._emit_compound_op(
+                statement.operator,
+                field_type,
+                cur_val,
+                rhs_val,
+                statement.location,
+            )
+            container.fields[statement.target.field_name] = self._binding_from_registers(
+                field_type,
+                (res_val,),
+                statement.target.location,
+            )
+            if indexed_array is not None:
+                array_type = self.semantic_model.declared_type_of(indexed_array.target)
+                assert isinstance(array_type, ast.ArrayType)
+                array_binding = self._lookup_variable(
+                    indexed_array.target.name,
+                    indexed_array.target.location,
+                )
+                if array_binding.array_memory:
+                    index = self._lower_expression(indexed_array.index)
+                    element = self._lower_indexed_aggregate_binding(indexed_array)
+                    element_registers = self._flatten_value_registers(
+                        element,
+                        array_type.element_type,
+                        statement.target.location,
+                    )
+                    self._store_aggregate_array_element(
+                        array_binding,
+                        array_type,
+                        index,
+                        element_registers,
+                        statement.target.location,
+                    )
+            return
+
+        if isinstance(statement.target, ast.DereferenceTarget):
+            reference = self._lower_expression(statement.target.reference)
+            reference_type = self.semantic_model.declared_type_of(statement.target.reference)
+            assert isinstance(reference_type, ast.ReferenceType)
+            assert isinstance(reference_type.target, ast.TypeName)
+            cur_val = self._allocate(reference_type.target, statement.location)
+            self._emit(
+                IRInstruction(
+                    IROpcode.REFERENCE_LOAD,
+                    result=cur_val,
+                    operands=(reference,),
+                    reference_target=TYPE_MAP[reference_type.target],
+                    reference_mutable=reference_type.mutable,
+                    location=statement.location,
+                )
+            )
+            rhs_val = self._lower_expression(statement.value)
+            res_val = self._emit_compound_op(
+                statement.operator,
+                reference_type.target,
+                cur_val,
+                rhs_val,
+                statement.location,
+            )
+            self._emit(
+                IRInstruction(
+                    IROpcode.REFERENCE_STORE,
+                    operands=(reference, res_val),
+                    reference_target=TYPE_MAP[reference_type.target],
+                    reference_mutable=reference_type.mutable,
+                    location=statement.location,
+                )
+            )
+            return
+
         if isinstance(statement.target, ast.VariableTarget):
             binding = self._lookup_variable(
                 statement.target.name,
@@ -2353,6 +2506,41 @@ class FunctionLowerer:
             statement.target.array_name,
             statement.target.location,
         )
+        if isinstance(binding.type_name, ast.SliceType):
+            assert isinstance(binding.type_name.element_type, ast.TypeName)
+            if binding.slice_length_register is None or binding.register is None:
+                raise LoweringError("slice has no runtime storage", statement.location)
+            idx_reg = self._lower_expression(statement.target.index)
+            cur_val = self._allocate(binding.type_name.element_type, statement.location)
+            self._emit(
+                IRInstruction(
+                    IROpcode.SLICE_LOAD,
+                    result=cur_val,
+                    operands=(binding.register, binding.slice_length_register, idx_reg),
+                    reference_target=TYPE_MAP[binding.type_name.element_type],
+                    reference_mutable=True,
+                    location=statement.location,
+                )
+            )
+            rhs_val = self._lower_expression(statement.value)
+            res_val = self._emit_compound_op(
+                statement.operator,
+                binding.type_name.element_type,
+                cur_val,
+                rhs_val,
+                statement.location,
+            )
+            self._emit(
+                IRInstruction(
+                    IROpcode.SLICE_STORE,
+                    operands=(binding.register, binding.slice_length_register, idx_reg, res_val),
+                    reference_target=TYPE_MAP[binding.type_name.element_type],
+                    reference_mutable=True,
+                    location=statement.location,
+                )
+            )
+            return
+
         assert binding.memory is not None
         assert isinstance(binding.type_name, ast.ArrayType)
         assert isinstance(binding.type_name.element_type, ast.TypeName)
@@ -2806,56 +2994,142 @@ class FunctionLowerer:
         exit_block_1 = self._fresh_block("for_exit_1", statement.location)
         exit_block = self._fresh_block("for_exit", statement.location)
 
-        self._emit(
-            IRInstruction(
-                IROpcode.JUMP,
-                targets=(cond_block.name,),
-                location=statement.location,
-            )
-        )
+        const_step = self.semantic_model.constant_value_of(statement.step_expression)
+        if const_step is None:
+            if isinstance(statement.step_expression, ast.IntegerLiteral):
+                const_step = statement.step_expression.value
+            elif (
+                isinstance(statement.step_expression, ast.UnaryExpression)
+                and statement.step_expression.operator == ast.UnaryOperator.NEGATE
+                and isinstance(statement.step_expression.operand, ast.IntegerLiteral)
+            ):
+                const_step = -statement.step_expression.operand.value
 
-        self.current = cond_block
-        cur_val = self._allocate(statement.variable_type, statement.location)
-        idx_zero_c = self._emit_constant(0, ast.TypeName.TRYTE, statement.location)
-        self._emit(
-            IRInstruction(
-                IROpcode.LOAD,
-                result=cur_val,
-                operands=(idx_zero_c,),
-                memory=memory,
-                location=statement.location,
-            )
-        )
-        cmp_reg = self._allocate(ast.TypeName.TRIT, statement.location)
-        self._emit(
-            IRInstruction(
-                IROpcode.COMPARE,
-                result=cmp_reg,
-                operands=(cur_val, end_val),
-                location=statement.location,
-            )
-        )
-        def _is_negative_constant(expr: ast.Expression) -> bool:
-            if isinstance(expr, ast.IntegerLiteral):
-                return expr.value < 0
-            if isinstance(expr, ast.UnaryExpression) and expr.operator == ast.UnaryOperator.NEGATE:
-                if isinstance(expr.operand, ast.IntegerLiteral):
-                    return expr.operand.value > 0
-            return False
-
-        if _is_negative_constant(statement.step_expression):
-            branch_targets = (exit_block_0.name, exit_block_1.name, body_block.name)
+        if isinstance(const_step, int):
+            if const_step == 0:
+                self._emit(
+                    IRInstruction(
+                        IROpcode.JUMP,
+                        targets=(exit_block.name,),
+                        location=statement.location,
+                    )
+                )
+                self.current = cond_block
+                self._emit(
+                    IRInstruction(
+                        IROpcode.JUMP,
+                        targets=(exit_block.name,),
+                        location=statement.location,
+                    )
+                )
+            else:
+                self._emit(
+                    IRInstruction(
+                        IROpcode.JUMP,
+                        targets=(cond_block.name,),
+                        location=statement.location,
+                    )
+                )
+                self.current = cond_block
+                cur_val = self._allocate(statement.variable_type, statement.location)
+                idx_zero_c = self._emit_constant(0, ast.TypeName.TRYTE, statement.location)
+                self._emit(
+                    IRInstruction(
+                        IROpcode.LOAD,
+                        result=cur_val,
+                        operands=(idx_zero_c,),
+                        memory=memory,
+                        location=statement.location,
+                    )
+                )
+                cmp_reg = self._allocate(ast.TypeName.TRIT, statement.location)
+                self._emit(
+                    IRInstruction(
+                        IROpcode.COMPARE,
+                        result=cmp_reg,
+                        operands=(cur_val, end_val),
+                        location=statement.location,
+                    )
+                )
+                if const_step < 0:
+                    branch_targets = (exit_block_0.name, exit_block_1.name, body_block.name)
+                else:
+                    branch_targets = (body_block.name, exit_block_0.name, exit_block_1.name)
+                self._emit(
+                    IRInstruction(
+                        IROpcode.BRANCH3,
+                        operands=(cmp_reg,),
+                        targets=branch_targets,
+                        location=statement.location,
+                    )
+                )
         else:
-            branch_targets = (body_block.name, exit_block_0.name, exit_block_1.name)
-
-        self._emit(
-            IRInstruction(
-                IROpcode.BRANCH3,
-                operands=(cmp_reg,),
-                targets=branch_targets,
-                location=statement.location,
+            zero_step = self._emit_constant(0, statement.variable_type, statement.location)
+            step_sign = self._allocate(ast.TypeName.TRIT, statement.location)
+            self._emit(
+                IRInstruction(
+                    IROpcode.COMPARE,
+                    result=step_sign,
+                    operands=(step_val, zero_step),
+                    location=statement.location,
+                )
             )
-        )
+            cond_neg = self._fresh_block("for_cond_neg", statement.location)
+            cond_pos = self._fresh_block("for_cond_pos", statement.location)
+            self._emit(
+                IRInstruction(
+                    IROpcode.JUMP,
+                    targets=(cond_block.name,),
+                    location=statement.location,
+                )
+            )
+            self.current = cond_block
+            cur_val = self._allocate(statement.variable_type, statement.location)
+            idx_zero_c = self._emit_constant(0, ast.TypeName.TRYTE, statement.location)
+            self._emit(
+                IRInstruction(
+                    IROpcode.LOAD,
+                    result=cur_val,
+                    operands=(idx_zero_c,),
+                    memory=memory,
+                    location=statement.location,
+                )
+            )
+            cmp_reg = self._allocate(ast.TypeName.TRIT, statement.location)
+            self._emit(
+                IRInstruction(
+                    IROpcode.COMPARE,
+                    result=cmp_reg,
+                    operands=(cur_val, end_val),
+                    location=statement.location,
+                )
+            )
+            self._emit(
+                IRInstruction(
+                    IROpcode.BRANCH3,
+                    operands=(step_sign,),
+                    targets=(cond_neg.name, exit_block.name, cond_pos.name),
+                    location=statement.location,
+                )
+            )
+            self.current = cond_neg
+            self._emit(
+                IRInstruction(
+                    IROpcode.BRANCH3,
+                    operands=(cmp_reg,),
+                    targets=(exit_block_0.name, exit_block_1.name, body_block.name),
+                    location=statement.location,
+                )
+            )
+            self.current = cond_pos
+            self._emit(
+                IRInstruction(
+                    IROpcode.BRANCH3,
+                    operands=(cmp_reg,),
+                    targets=(body_block.name, exit_block_0.name, exit_block_1.name),
+                    location=statement.location,
+                )
+            )
 
         self.current = body_block
         self.loop_stack.append(
@@ -3911,6 +4185,36 @@ class FunctionLowerer:
                 return self._lower_relational_expression(expression)
         left = self._lower_expression(expression.left)
         right = self._lower_expression(expression.right)
+        if expression.operator is ast.BinaryOperator.MODULO:
+            q_reg = self._allocate(result_type, expression.location)
+            self._emit(
+                IRInstruction(
+                    IROpcode.DIVIDE,
+                    result=q_reg,
+                    operands=(left, right),
+                    location=expression.location,
+                )
+            )
+            p_reg = self._allocate(result_type, expression.location)
+            self._emit(
+                IRInstruction(
+                    IROpcode.MULTIPLY,
+                    result=p_reg,
+                    operands=(q_reg, right),
+                    location=expression.location,
+                )
+            )
+            result = self._allocate(result_type, expression.location)
+            self._emit(
+                IRInstruction(
+                    IROpcode.NUMERIC_DIFFERENCE,
+                    result=result,
+                    operands=(left, p_reg),
+                    location=expression.location,
+                )
+            )
+            return result
+
         if expression.operator is ast.BinaryOperator.SUBTRACT:
             if result_type in (ast.TypeName.I64, ast.TypeName.F64):
                 result = self._allocate(result_type, expression.location)

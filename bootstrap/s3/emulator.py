@@ -583,6 +583,14 @@ class Emulator(AssemblyVerifier):
                     lower_bound=error.lower_bound,
                     upper_bound=error.upper_bound,
                 ) from error
+            except NumericError as error:
+                raise self._runtime_error(
+                    frame,
+                    instruction,
+                    str(error),
+                    DiagnosticCategory.OVERFLOW,
+                    DiagnosticCode.RUNTIME_OVERFLOW,
+                ) from error
 
         raise EmulatorError(
             "execution stopped without returning a value",

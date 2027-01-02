@@ -794,6 +794,7 @@ class SemanticAnalyzer:
         self.moved_bindings: set[int] = set()
         self.moved_paths: dict[int, set[tuple[str, ...]]] = {}
         self.active_borrows: dict[int, tuple[int, bool]] = {}
+        self._call_arg_depth: int = 0
 
     def analyze(self, program: ast.Program) -> SemanticModel:
         from .semantic_declarations import DeclarationCollector
@@ -903,6 +904,7 @@ class SemanticAnalyzer:
         self.moved_bindings = set()
         self.moved_paths = {}
         self.active_borrows = {}
+        self._call_arg_depth = 0
         self.scopes = [
             {
                 parameter.name: Binding(
@@ -2116,6 +2118,123 @@ class SemanticAnalyzer:
         self,
         statement: ast.CompoundAssignmentStatement,
     ) -> BlockFlow:
+        if isinstance(statement.target, ast.FieldTarget):
+            field_expression = ast.FieldAccessExpression(
+                statement.target.target,
+                statement.target.field_name,
+                statement.target.location,
+            )
+            field_type = self._analyze_field_access(
+                field_expression,
+                check_moved=False,
+            )
+            place = self.place_info.get(id(field_expression))
+            if place is None or not place.writable:
+                raise SemanticError(
+                    "compound field assignment requires a mutable aggregate",
+                    statement.target.location,
+                    diagnostic_code=DiagnosticCode.SEMANTIC_REFERENCE_TARGET_NOT_ADDRESSABLE,
+                )
+            if not isinstance(field_type, ast.TypeName):
+                raise SemanticError(
+                    f"compound assignment is not supported for field type {_type_display(field_type)}",
+                    statement.target.location,
+                )
+            self._reject_string_operation(
+                field_type,
+                statement.location,
+                "compound assignment is not supported for string values",
+            )
+            if isinstance(statement.value, ast.ArrayLiteral):
+                raise SemanticError(
+                    "scalar assignment requires a scalar expression",
+                    statement.value.location,
+                )
+            if (
+                statement.operator is ast.BinaryOperator.MODULO
+                and field_type is not ast.TypeName.I64
+            ):
+                raise SemanticError(
+                    "operator '%' requires i64 operands",
+                    statement.location,
+                )
+            if (
+                statement.operator in (
+                    ast.BinaryOperator.MULTIPLY,
+                    ast.BinaryOperator.DIVIDE,
+                )
+                and field_type not in (ast.TypeName.I64, ast.TypeName.F64)
+            ):
+                raise SemanticError(
+                    f"operator '{statement.operator.value}' requires i64 or f64 operands",
+                    statement.location,
+                )
+            actual = self._analyze_expression(statement.value, field_type)
+            self._require_type(
+                actual,
+                field_type,
+                statement.value.location,
+                f"compound assignment to field '{statement.target.field_name}'",
+            )
+            return BlockFlow(definitely_returns=False, terminates=False)
+
+        if isinstance(statement.target, ast.DereferenceTarget):
+            reference_type = self._analyze_expression(statement.target.reference)
+            if not isinstance(reference_type, ast.ReferenceType):
+                raise SemanticError(
+                    "dereference assignment target must be a reference",
+                    statement.target.location,
+                    diagnostic_code=DiagnosticCode.SEMANTIC_TYPE_MISMATCH,
+                )
+            if not reference_type.mutable:
+                raise SemanticError(
+                    "cannot write through a shared reference",
+                    statement.target.location,
+                    diagnostic_code=DiagnosticCode.SEMANTIC_REFERENCE_SHARED_WRITE,
+                )
+            if not isinstance(reference_type.target, ast.TypeName):
+                raise SemanticError(
+                    f"compound assignment is not supported for type {_type_display(reference_type.target)}",
+                    statement.target.location,
+                )
+            self._reject_string_operation(
+                reference_type.target,
+                statement.location,
+                "compound assignment is not supported for string values",
+            )
+            if isinstance(statement.value, ast.ArrayLiteral):
+                raise SemanticError(
+                    "scalar assignment requires a scalar expression",
+                    statement.value.location,
+                )
+            if (
+                statement.operator is ast.BinaryOperator.MODULO
+                and reference_type.target is not ast.TypeName.I64
+            ):
+                raise SemanticError(
+                    "operator '%' requires i64 operands",
+                    statement.location,
+                )
+            if (
+                statement.operator in (
+                    ast.BinaryOperator.MULTIPLY,
+                    ast.BinaryOperator.DIVIDE,
+                )
+                and reference_type.target not in (ast.TypeName.I64, ast.TypeName.F64)
+            ):
+                raise SemanticError(
+                    f"operator '{statement.operator.value}' requires i64 or f64 operands",
+                    statement.location,
+                )
+            actual = self._analyze_expression(statement.value, reference_type.target)
+            self._require_type(
+                actual,
+                reference_type.target,
+                statement.value.location,
+                "dereference compound assignment",
+            )
+            return BlockFlow(definitely_returns=False, terminates=False)
+
         if isinstance(statement.target, ast.VariableTarget):
             binding = self._assignment_binding(
                 statement.target.name,
@@ -2132,12 +2251,24 @@ class SemanticAnalyzer:
                     "scalar assignment requires a scalar expression",
                     statement.value.location,
                 )
-            assert isinstance(binding.type_name, ast.TypeName)
+            if not isinstance(binding.type_name, ast.TypeName):
+                raise SemanticError(
+                    f"compound assignment is not supported for type {_type_display(binding.type_name)}",
+                    statement.target.location,
+                )
             self._reject_string_operation(
                 binding.type_name,
                 statement.location,
                 "compound assignment is not supported for string values",
             )
+            if (
+                statement.operator is ast.BinaryOperator.MODULO
+                and binding.type_name is not ast.TypeName.I64
+            ):
+                raise SemanticError(
+                    "operator '%' requires i64 operands",
+                    statement.location,
+                )
             if (
                 statement.operator in (
                     ast.BinaryOperator.MULTIPLY,
@@ -2162,7 +2293,7 @@ class SemanticAnalyzer:
             statement.target.array_name,
             statement.target.location,
         )
-        if not isinstance(binding.type_name, ast.ArrayType):
+        if not isinstance(binding.type_name, (ast.ArrayType, ast.SliceType)):
             if binding.type_name is ast.TypeName.STRING:
                 raise SemanticError(
                     "string indexing is not supported",
@@ -2175,7 +2306,15 @@ class SemanticAnalyzer:
                 f"variable '{statement.target.array_name}' is not an array",
                 statement.target.location,
             )
-        self._require_mutable(binding, statement.target.location)
+        if isinstance(binding.type_name, ast.SliceType):
+            if not binding.type_name.mutable:
+                raise SemanticError(
+                    "cannot write through a shared slice",
+                    statement.target.location,
+                    diagnostic_code=DiagnosticCode.SEMANTIC_REFERENCE_SHARED_WRITE,
+                )
+        else:
+            self._require_mutable(binding, statement.target.location)
         self._analyze_index(
             statement.target.array_name,
             statement.target.index,
@@ -2186,25 +2325,38 @@ class SemanticAnalyzer:
                 "array element assignment requires a scalar expression",
                 statement.value.location,
             )
+        element_type = binding.type_name.element_type
+        if not isinstance(element_type, ast.TypeName):
+            raise SemanticError(
+                f"compound assignment is not supported for element type {_type_display(element_type)}",
+                statement.target.location,
+            )
+        if (
+            statement.operator is ast.BinaryOperator.MODULO
+            and element_type is not ast.TypeName.I64
+        ):
+            raise SemanticError(
+                "operator '%' requires i64 operands",
+                statement.location,
+            )
         if (
             statement.operator in (
                 ast.BinaryOperator.MULTIPLY,
                 ast.BinaryOperator.DIVIDE,
             )
-            and binding.type_name.element_type not in (ast.TypeName.I64, ast.TypeName.F64)
+            and element_type not in (ast.TypeName.I64, ast.TypeName.F64)
         ):
             raise SemanticError(
                 f"operator '{statement.operator.value}' requires i64 or f64 operands",
                 statement.location,
             )
-        assert isinstance(binding.type_name.element_type, ast.TypeName)
         actual = self._analyze_expression(
             statement.value,
-            binding.type_name.element_type,
+            element_type,
         )
         self._require_type(
             actual,
-            binding.type_name.element_type,
+            element_type,
             statement.value.location,
             "array element assignment",
         )
@@ -2461,6 +2613,15 @@ class SemanticAnalyzer:
                     )
                 result = ast.TypeName.TRIT
                 self._fold_unary_constant(expression, result)
+            elif (
+                expression.operator is ast.UnaryOperator.NEGATE
+                and isinstance(expression.operand, ast.IntegerLiteral)
+                and expression.operand.value == -I64_MIN
+                and expected is ast.TypeName.I64
+            ):
+                self.expression_types[id(expression.operand)] = ast.TypeName.I64
+                self.constant_values[id(expression)] = I64_MIN
+                result = ast.TypeName.I64
             else:
                 result = self._analyze_expression(expression.operand, expected)
                 self._reject_string_operation(
@@ -2545,6 +2706,11 @@ class SemanticAnalyzer:
                 expression.mutable,
             )
             self.contains_references = True
+            self._register_owner_borrow(
+                expression.operand,
+                expression.mutable,
+                expression.location,
+            )
             return ast.ReferenceType(target_type, expression.mutable, expression.location)
         if isinstance(expression.operand, ast.FieldAccessExpression):
             target_type = self._analyze_expression(expression.operand)
@@ -2602,11 +2768,7 @@ class SemanticAnalyzer:
             expression.operand,
             aggregate_use=not isinstance(binding.type_name, ast.TypeName),
         )
-        if (
-            expression.mutable
-            and not isinstance(binding.type_name, ast.ArrayType)
-            and (not binding.mutable and not binding.parameter)
-        ):
+        if expression.mutable and (not binding.mutable or binding.parameter):
             raise SemanticError(
                 "mutable reference target is not writable",
                 expression.operand.location,
@@ -2625,6 +2787,11 @@ class SemanticAnalyzer:
                 expression.mutable,
             )
             self.contains_references = True
+            self._register_owner_borrow(
+                expression.operand,
+                expression.mutable,
+                expression.location,
+            )
             return ast.SliceType(
                 binding.type_name.element_type,
                 expression.mutable,
@@ -2677,9 +2844,12 @@ class SemanticAnalyzer:
         if not isinstance(root, ast.Identifier):
             return
         binding = self._lookup_binding(root.name)
-        if binding is None or not _type_contains_dynamic(
+        if binding is None:
+            return
+        is_dynamic = _type_contains_dynamic(
             self.records, self.enums, binding.type_name
-        ):
+        )
+        if not is_dynamic and self._call_arg_depth <= 0:
             return
         key = id(binding)
         shared, mutable = self.active_borrows.get(key, (0, False))
@@ -3050,7 +3220,12 @@ class SemanticAnalyzer:
                 "len() argument must be a static array or a compile-time static text expression",
                 expression.argument.location,
             )
-        result = ast.TypeName.TRYTE
+        assert array_length is not None
+        result = (
+            ast.TypeName.I64
+            if (expected is ast.TypeName.I64 or array_length > TRYTE_MAX)
+            else ast.TypeName.TRYTE
+        )
         if expected is not None:
             self._require_type(
                 result,
@@ -3058,7 +3233,6 @@ class SemanticAnalyzer:
                 expression.location,
                 "len expression",
             )
-        assert array_length is not None
         self.constant_values[id(expression)] = array_length
         return result
 
@@ -3228,20 +3402,25 @@ class SemanticAnalyzer:
                     expression.location,
                     diagnostic_code=DiagnosticCode.SEMANTIC_INVALID_ARGUMENT_TYPE,
                 )
-            for index, (argument, parameter_type) in enumerate(
-                zip(expression.arguments, signature.parameter_types, strict=True),
-                start=1,
-            ):
-                actual = self._analyze_expression(argument.expression, parameter_type)
-                self._require_type(
-                    actual,
-                    parameter_type,
-                    argument.location,
-                    f"argument {index} to '{expression.function_name}'",
-                    diagnostic_code=DiagnosticCode.SEMANTIC_INVALID_ARGUMENT_TYPE,
-                )
-            self.active_borrows = borrow_snapshot
-            self.contains_dynamic = True
+            self._call_arg_depth += 1
+            try:
+                for index, (argument, parameter_type) in enumerate(
+                    zip(expression.arguments, signature.parameter_types, strict=True),
+                    start=1,
+                ):
+                    actual = self._analyze_expression(argument.expression, parameter_type)
+                    self._require_type(
+                        actual,
+                        parameter_type,
+                        argument.location,
+                        f"argument {index} to '{expression.function_name}'",
+                        diagnostic_code=DiagnosticCode.SEMANTIC_INVALID_ARGUMENT_TYPE,
+                    )
+            finally:
+                self._call_arg_depth -= 1
+                self.active_borrows = borrow_snapshot
+            if expression.function_name != "sqrt":
+                self.contains_dynamic = True
             return signature.return_type
         if expression.function_name in STATIC_TEXT_TRANSFORM_BUILTINS:
             if expression.function_name not in self.functions or self._is_constant_static_text_transform_call(expression):
@@ -3260,21 +3439,25 @@ class SemanticAnalyzer:
                 expression.location,
             )
         borrow_snapshot = dict(self.active_borrows)
-        for index, (argument, parameter_type) in enumerate(
-            zip(expression.arguments, signature.parameter_types, strict=True),
-            start=1,
-        ):
-            actual = self._analyze_expression(argument.expression, parameter_type)
-            self._require_type(
-                actual,
-                parameter_type,
-                argument.location,
-                f"argument {index} to '{expression.function_name}'",
-                diagnostic_code=DiagnosticCode.SEMANTIC_INVALID_ARGUMENT_TYPE,
-            )
-            if _type_contains_dynamic(self.records, self.enums, parameter_type):
-                self._consume_owner(argument.expression)
-        self.active_borrows = borrow_snapshot
+        self._call_arg_depth += 1
+        try:
+            for index, (argument, parameter_type) in enumerate(
+                zip(expression.arguments, signature.parameter_types, strict=True),
+                start=1,
+            ):
+                actual = self._analyze_expression(argument.expression, parameter_type)
+                self._require_type(
+                    actual,
+                    parameter_type,
+                    argument.location,
+                    f"argument {index} to '{expression.function_name}'",
+                    diagnostic_code=DiagnosticCode.SEMANTIC_INVALID_ARGUMENT_TYPE,
+                )
+                if _type_contains_dynamic(self.records, self.enums, parameter_type):
+                    self._consume_owner(argument.expression)
+        finally:
+            self._call_arg_depth -= 1
+            self.active_borrows = borrow_snapshot
         return signature.return_type
 
     def _analyze_composite_vector_call(
@@ -3583,6 +3766,16 @@ class SemanticAnalyzer:
                         f"operator '{expression.operator.value}' is not supported for enum values",
                         expression.location,
                     )
+                assert isinstance(left_type, ast.NominalType)
+                if any(
+                    variant.payload_fields
+                    for variant in self.enums[left_type.name].variants
+                ):
+                    raise SemanticError(
+                        f"operator '{expression.operator.value}' is not supported for payload enum "
+                        f"'{left_type.name}'; use 'match' instead",
+                        expression.location,
+                    )
                 if expected is not None:
                     self._require_type(
                         ast.TypeName.TRIT,
@@ -3696,6 +3889,16 @@ class SemanticAnalyzer:
                 expression.location,
                 "comparison operands",
             )
+            if isinstance(left_type, ast.NominalType):
+                if left_type.name in self.records or (
+                    left_type.name in self.enums
+                    and self._enum_cell_count(left_type.name) > 1
+                ):
+                    raise SemanticError(
+                        f"operator '{expression.operator.value}' is not supported for "
+                        f"aggregate or payload enum type '{left_type.name}'",
+                        expression.location,
+                    )
             self._fold_binary_constant(expression, ast.TypeName.TRIT)
             return ast.TypeName.TRIT
         if expression.operator is ast.BinaryOperator.ADD:
@@ -3750,6 +3953,14 @@ class SemanticAnalyzer:
             expected if expected is not None else operand_type
         )
         if (
+            expression.operator is ast.BinaryOperator.MODULO
+            and checked_operand_type is not ast.TypeName.I64
+        ):
+            raise SemanticError(
+                "operator '%' requires i64 operands",
+                expression.location,
+            )
+        if (
             expression.operator in (
                 ast.BinaryOperator.MULTIPLY,
                 ast.BinaryOperator.DIVIDE,
@@ -3784,8 +3995,18 @@ class SemanticAnalyzer:
             else left_type
         )
         self._fold_binary_constant(expression, result_type)
-        self._simplify_binary_expression(expression)
+        self._simplify_binary_expression(expression, result_type)
         return left_type
+
+    @staticmethod
+    def _is_contextual_integer_literal(expression: ast.Expression) -> bool:
+        if isinstance(expression, ast.IntegerLiteral):
+            return True
+        return (
+            isinstance(expression, ast.UnaryExpression)
+            and expression.operator is ast.UnaryOperator.NEGATE
+            and isinstance(expression.operand, ast.IntegerLiteral)
+        )
 
     def _comparison_operand_type(
         self,
@@ -3795,6 +4016,17 @@ class SemanticAnalyzer:
         right = self._known_expression_type(expression.right)
         if left is ast.TypeName.STRING or right is ast.TypeName.STRING:
             return ast.TypeName.STRING
+        if left is not None and right is not None and left is not right:
+            if (
+                self._is_contextual_integer_literal(expression.left)
+                and right in (ast.TypeName.I64, ast.TypeName.F64, ast.TypeName.TRIT)
+            ):
+                return right
+            if (
+                self._is_contextual_integer_literal(expression.right)
+                and left in (ast.TypeName.I64, ast.TypeName.F64, ast.TypeName.TRIT)
+            ):
+                return left
         return left or right or ast.TypeName.TRYTE
 
     def _binary_operand_type(self, expression: ast.BinaryExpression) -> ast.DeclaredType:
@@ -3804,15 +4036,15 @@ class SemanticAnalyzer:
             return ast.TypeName.STRING
         if left is not None and right is not None and left is not right:
             # Integer literals begin in the legacy tryte domain, but a typed
-            # machine-numeric peer provides the contextual literal domain.
+            # numeric peer provides the contextual literal domain.
             if (
-                isinstance(expression.left, ast.IntegerLiteral)
-                and right in (ast.TypeName.I64, ast.TypeName.F64)
+                self._is_contextual_integer_literal(expression.left)
+                and right in (ast.TypeName.I64, ast.TypeName.F64, ast.TypeName.TRIT)
             ):
                 return right
             if (
-                isinstance(expression.right, ast.IntegerLiteral)
-                and left in (ast.TypeName.I64, ast.TypeName.F64)
+                self._is_contextual_integer_literal(expression.right)
+                and left in (ast.TypeName.I64, ast.TypeName.F64, ast.TypeName.TRIT)
             ):
                 return left
             self._require_type(left, right, expression.location, "binary operands")
@@ -3912,6 +4144,7 @@ class SemanticAnalyzer:
                 ast.BinaryOperator.SUBTRACT,
                 ast.BinaryOperator.MULTIPLY,
                 ast.BinaryOperator.DIVIDE,
+                ast.BinaryOperator.MODULO,
                 ast.BinaryOperator.MINIMUM,
                 ast.BinaryOperator.MAXIMUM,
             )
@@ -4345,6 +4578,12 @@ class SemanticAnalyzer:
                     ).value
                 else:
                     return
+            elif expression.operator is ast.BinaryOperator.MODULO:
+                if result_type is ast.TypeName.I64:
+                    q = checked_i64_div(int(left), int(right))
+                    value = checked_i64_sub(int(left), checked_i64_mul(q, int(right)))
+                else:
+                    return
             elif expression.operator is ast.BinaryOperator.MINIMUM:
                 value = tritwise_min(left, right, self._width(result_type))
             elif expression.operator is ast.BinaryOperator.MAXIMUM:
@@ -4378,7 +4617,13 @@ class SemanticAnalyzer:
             raise SemanticError(str(error), expression.location) from error
         self.constant_values[id(expression)] = value
 
-    def _simplify_binary_expression(self, expression: ast.BinaryExpression) -> None:
+    def _simplify_binary_expression(
+        self,
+        expression: ast.BinaryExpression,
+        result_type: ast.DeclaredType | None = None,
+    ) -> None:
+        if result_type is ast.TypeName.F64 or self.expression_types.get(id(expression)) is ast.TypeName.F64:
+            return
         left_const = self.constant_values.get(id(expression.left))
         right_const = self.constant_values.get(id(expression.right))
         if expression.operator is ast.BinaryOperator.ADD:

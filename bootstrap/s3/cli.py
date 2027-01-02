@@ -502,7 +502,23 @@ def _build_wasm(args: argparse.Namespace, compilation: object, source: str) -> i
             raise
         message = f"build-wasm: {error}"
         if args.diagnostic_format == "json":
-            print(json.dumps({"error": message, "file": str(args.source)}), file=sys.stderr)
+            from bootstrap.s3.diagnostics import (
+                Diagnostic,
+                DiagnosticCategory,
+                DiagnosticCode,
+                DiagnosticPhase,
+                DiagnosticSeverity,
+            )
+
+            diag = Diagnostic(
+                DiagnosticSeverity.ERROR,
+                DiagnosticCategory.UNSUPPORTED_TARGET,
+                DiagnosticPhase.NATIVE_BACKEND,
+                DiagnosticCode.UNSUPPORTED_TARGET,
+                message,
+                file=str(args.source),
+            )
+            print(diag.to_json(), end="", file=sys.stderr)
         else:
             print(f"s3: error: {message}", file=sys.stderr)
         return 1

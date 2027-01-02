@@ -71,10 +71,12 @@ class TokenKind(Enum):
     MINUS = auto()
     STAR = auto()
     SLASH = auto()
+    PERCENT = auto()
     PLUS_EQUAL = auto()
     MINUS_EQUAL = auto()
     STAR_EQUAL = auto()
     SLASH_EQUAL = auto()
+    PERCENT_EQUAL = auto()
     EQUAL = auto()
     LEFT_PAREN = auto()
     RIGHT_PAREN = auto()
@@ -117,7 +119,26 @@ class Token:
 
     @property
     def location(self) -> SourceLocation:
-        return SourceLocation(self.position, self.line, self.column)
+        text = self.text
+        length = len(text)
+        if "\n" not in text:
+            return SourceLocation(
+                self.position,
+                self.line,
+                self.column,
+                end_offset=self.position + length,
+                end_line=self.line,
+                end_column=self.column + length,
+            )
+        lines = text.split("\n")
+        return SourceLocation(
+            self.position,
+            self.line,
+            self.column,
+            end_offset=self.position + length,
+            end_line=self.line + len(lines) - 1,
+            end_column=1 + len(lines[-1]),
+        )
 
     def to_dict(self) -> dict[str, str | int]:
         return {
@@ -466,6 +487,10 @@ class Lexer:
             self._advance()
             self._advance()
             return Token(TokenKind.SLASH_EQUAL, two, line, column, start)
+        if two == "%=":
+            self._advance()
+            self._advance()
+            return Token(TokenKind.PERCENT_EQUAL, two, line, column, start)
         if two == "..":
             self._advance()
             self._advance()
@@ -478,6 +503,7 @@ class Lexer:
             "-": TokenKind.MINUS,
             "*": TokenKind.STAR,
             "/": TokenKind.SLASH,
+            "%": TokenKind.PERCENT,
             "=": TokenKind.EQUAL,
             "<": TokenKind.LESS,
             ">": TokenKind.GREATER,

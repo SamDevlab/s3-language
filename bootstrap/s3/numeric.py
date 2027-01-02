@@ -72,6 +72,8 @@ def f64_min(lhs: float | int, rhs: float | int) -> float:
     a, b = validate_f64(lhs), validate_f64(rhs)
     if math.isnan(a) or math.isnan(b):
         return float("nan")
+    if a == 0.0 and b == 0.0:
+        return -0.0 if (math.copysign(1.0, a) < 0.0 or math.copysign(1.0, b) < 0.0) else 0.0
     return a if a < b else b
 
 
@@ -79,6 +81,8 @@ def f64_max(lhs: float | int, rhs: float | int) -> float:
     a, b = validate_f64(lhs), validate_f64(rhs)
     if math.isnan(a) or math.isnan(b):
         return float("nan")
+    if a == 0.0 and b == 0.0:
+        return 0.0 if (math.copysign(1.0, a) > 0.0 or math.copysign(1.0, b) > 0.0) else -0.0
     return a if a > b else b
 
 

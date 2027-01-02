@@ -145,6 +145,7 @@ def _build_synthetic_program(
     )
 
     functions: list[ast.FunctionDeclaration] = []
+    foreign_functions: list[ast.ForeignFunctionDeclaration] = []
     records: list[ast.RecordDeclaration] = []
     enums: list[ast.EnumDeclaration] = []
     for module in graph.ordered_modules:
@@ -175,6 +176,20 @@ def _build_synthetic_program(
             _rewrite_enum(enum, context)
             for enum in program.enums
         )
+        for foreign_fn in program.foreign_functions:
+            foreign_functions.append(
+                replace(
+                    foreign_fn,
+                    signature=replace(
+                        foreign_fn.signature,
+                        parameters=tuple(
+                            replace(param, type_name=_rewrite_type(param.type_name, context))
+                            for param in foreign_fn.signature.parameters
+                        ),
+                        return_type=_rewrite_type(foreign_fn.signature.return_type, context),
+                    ),
+                )
+            )
         for function in program.functions:
             functions.append(
                 _rewrite_function(
@@ -192,6 +207,7 @@ def _build_synthetic_program(
         location,
         records=tuple(records),
         enums=tuple(enums),
+        foreign_functions=tuple(foreign_functions),
     )
 
 
@@ -677,6 +693,16 @@ def _rewrite_target(
             target,
             index=_rewrite_expression(target.index, context),
         )
+    if isinstance(target, ast.FieldTarget):
+        return replace(
+            target,
+            target=_rewrite_expression(target.target, context),
+        )
+    if isinstance(target, ast.DereferenceTarget):
+        return replace(
+            target,
+            reference=_rewrite_expression(target.reference, context),
+        )
     return target
 
 
@@ -784,6 +810,22 @@ def _rewrite_expression(
             end=_rewrite_expression(expression.end, context),
         )
     if isinstance(expression, ast.UnaryExpression):
+        return replace(
+            expression,
+            operand=_rewrite_expression(
+                expression.operand,
+                context,
+            ),
+        )
+    if isinstance(expression, ast.AddressOfExpression):
+        return replace(
+            expression,
+            operand=_rewrite_expression(
+                expression.operand,
+                context,
+            ),
+        )
+    if isinstance(expression, ast.DereferenceExpression):
         return replace(
             expression,
             operand=_rewrite_expression(
