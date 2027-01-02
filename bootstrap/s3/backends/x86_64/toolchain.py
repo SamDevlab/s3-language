@@ -87,7 +87,7 @@ def assembly_program_digest(program: object) -> str:
     hasher = hashlib.sha256()
     hasher.update(f"{getattr(program, 'version', '')}\0".encode("utf-8"))
     for static in getattr(program, "static_strings", ()):
-        hasher.update(f"{static.string_id}:{static.value!r}\0".encode("utf-8"))
+        hasher.update(f"{static.id}:{static.value!r}\0".encode("utf-8"))
     for fn in getattr(program, "functions", ()):
         hasher.update(fn.render().encode("utf-8"))
         hasher.update(

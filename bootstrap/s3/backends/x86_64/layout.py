@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from ...assembly import (
     AssemblyFunction,
     AssemblyMemoryObject,
+    AssemblyOpcode,
     AssemblyType,
 )
 from .diagnostics import NativeBackendError
@@ -85,6 +86,13 @@ class CallerSavedSpillSlot:
 
 
 @dataclass(frozen=True, slots=True)
+class AggregateTableSlot:
+    block_label: str
+    instruction_index: int
+    region: StackRegion
+
+
+@dataclass(frozen=True, slots=True)
 class FrameLayout:
     function_name: str
     registers: tuple[RegisterSlot, ...]
@@ -95,6 +103,7 @@ class FrameLayout:
     hidden_sret_pointer: StackRegion | None = None
     callee_saved_slots: tuple[CalleeSavedSlot, ...] = ()
     caller_saved_spill_slots: tuple[CallerSavedSpillSlot, ...] = ()
+    aggregate_tables: tuple[AggregateTableSlot, ...] = ()
 
     def register(self, index: int) -> RegisterSlot:
         for slot in self.registers:
@@ -128,6 +137,14 @@ class FrameLayout:
             f"function '{self.function_name}' has no caller-saved spill slot for {register}"
         )
 
+    def aggregate_table(self, block_label: str, instruction_index: int) -> StackRegion:
+        for slot in self.aggregate_tables:
+            if slot.block_label == block_label and slot.instruction_index == instruction_index:
+                return slot.region
+        raise NativeBackendError(
+            f"function '{self.function_name}' has no aggregate table for {block_label}:{instruction_index}"
+        )
+
     @property
     def regions(self) -> tuple[StackRegion, ...]:
         return (
@@ -138,6 +155,7 @@ class FrameLayout:
             *((self.hidden_sret_pointer,) if self.hidden_sret_pointer else ()),
             *(slot.region for slot in self.callee_saved_slots),
             *(slot.region for slot in self.caller_saved_spill_slots),
+            *(slot.region for slot in self.aggregate_tables),
         )
 
 
@@ -244,6 +262,16 @@ def layout_frame(
         if function.result_width > 1
         else None
     )
+    aggregate_tables: list[AggregateTableSlot] = []
+    for block in function.blocks:
+        for ins_idx, ins in enumerate(block.instructions):
+            if ins.opcode is AssemblyOpcode.TAGGADDR:
+                field_count = max(1, len(ins.registers) - 1)
+                region = allocator.allocate(
+                    field_count * REGISTER_SLOT_SIZE,
+                    REGISTER_SLOT_ALIGNMENT,
+                )
+                aggregate_tables.append(AggregateTableSlot(block.label, ins_idx, region))
 
     # Allocate callee-saved slots in canonical order
     canonical_pool = ("rbx", "r12", "r13", "r14", "r15")
@@ -291,4 +319,5 @@ def layout_frame(
         hidden_sret_pointer=hidden_sret_pointer,
         callee_saved_slots=tuple(callee_saved_slots),
         caller_saved_spill_slots=tuple(caller_saved_spill_slots),
+        aggregate_tables=tuple(aggregate_tables),
     )

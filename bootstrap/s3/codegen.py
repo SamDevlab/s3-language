@@ -170,6 +170,7 @@ def _generate_instruction(instruction: IRInstruction) -> AssemblyInstruction:
             opcode, registers, memory=instruction.memory, source=instruction.location,
             reference_target=TYPE_MAP[instruction.reference_target],
             reference_mutable=instruction.reference_mutable,
+            reference_is_slice=instruction.reference_is_slice,
         )
     if opcode is AssemblyOpcode.TAGGADDR:
         assert instruction.result is not None

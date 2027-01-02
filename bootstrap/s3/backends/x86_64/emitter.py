@@ -362,6 +362,13 @@ class X8664Emitter:
         self.current_block: str | None = None
         self.current_instruction: AssemblyInstruction | None = None
         self.functions = {function.name: function for function in program.functions}
+        self._aggregate_field_indices: dict[tuple[str, tuple[str, ...]], int] = {}
+        for fn in program.functions:
+            for blk in fn.blocks:
+                for ins in blk.instructions:
+                    if ins.opcode is AssemblyOpcode.TAGGADDR and ins.reference_aggregate:
+                        for field_idx, path in enumerate(ins.aggregate_field_paths):
+                            self._aggregate_field_indices[(ins.reference_aggregate, path)] = field_idx
         self.current_plan: AllocationPlan | None = None
         self._physical_residence_active = False
         self._entry_live_registers: frozenset[int] = frozenset()
@@ -441,11 +448,21 @@ class X8664Emitter:
             if self.prune_unused_runtime
             else None
         )
+        main_fn = next(
+            (fn for fn in self.program.functions if fn.name == "main"),
+            None,
+        )
+        main_return_f64 = (
+            main_fn is not None and main_fn.return_type is AssemblyType.F64
+        )
         lines.append(
             render_runtime(
                 include_standalone_entry=self.include_standalone_entry,
                 recoverable_error_handler=self.recoverable_error_handler,
                 referenced_symbols=referenced_runtime_symbols,
+                main_return_f64=main_return_f64,
+                max_instructions=self.max_instructions,
+                uses_remaining_budget=self._budget_register_enabled,
             ).rstrip()
         )
         return "\n".join(lines) + "\n"
@@ -573,6 +590,7 @@ class X8664Emitter:
                 vec_regs: set[int] = set()
                 referenced_regs: set[int] = set(self._entry_live_registers)
                 referenced_mems: set[int] = set()
+                has_agg_addr = False
                 for blk in function.blocks:
                     for ins in blk.instructions:
                         referenced_regs.update(ins.registers)
@@ -580,21 +598,23 @@ class X8664Emitter:
                             referenced_mems.add(ins.memory)
                         if ins.opcode is AssemblyOpcode.TCALL:
                             call_arg_regs.update(ins.registers[ins.result_width:])
+                        elif ins.opcode is AssemblyOpcode.TAGGADDR:
+                            has_agg_addr = True
                         elif ins.opcode.name.startswith("TVEC_"):
                             vec_regs.update(ins.registers)
                 param_regs = {p.register for p in function.parameters}
-                has_f64_param = function.result_width == 1 and any(
+                has_f64_param = any(
                     p.type is AssemblyType.F64 for p in function.parameters
                 )
+                extra_sret = 1 if function.result_width > 1 else 0
                 if has_f64_param:
-                    int_arg_count = sum(1 for p in function.parameters if p.type is not AssemblyType.F64)
+                    int_arg_count = sum(1 for p in function.parameters if p.type is not AssemblyType.F64) + extra_sret
                     flt_arg_count = sum(1 for p in function.parameters if p.type is AssemblyType.F64)
                     has_stack_params = (
                         int_arg_count > len(_ARGUMENT_REGISTERS)
                         or flt_arg_count > len(SYSV_FLOAT_ARGUMENT_REGISTERS)
                     )
                 else:
-                    extra_sret = 1 if function.result_width > 1 else 0
                     has_stack_params = (len(function.parameters) + extra_sret) > len(_ARGUMENT_REGISTERS)
                 need_stack_slot: set[int] = set()
                 for reg_idx, reg_type in function.all_register_types.items():
@@ -640,6 +660,7 @@ class X8664Emitter:
                     and not has_calls_or_helpers
                     and not has_stack_params
                     and not referenced_mems
+                    and not has_agg_addr
                     and not need_stack_slot
                 )
                 self._leaf_no_frame = leaf_no_frame
@@ -2347,7 +2368,7 @@ class X8664Emitter:
         layout: FrameLayout,
     ) -> list[str]:
         lines: list[str] = []
-        if function.result_width == 1 and any(
+        if any(
             parameter.type is AssemblyType.F64 for parameter in function.parameters
         ):
             return self._save_numeric_parameters(function, layout)
@@ -2451,6 +2472,13 @@ class X8664Emitter:
                 ]
         lines: list[str] = []
         integer_index = 0
+        if function.result_width > 1:
+            if layout.hidden_sret_pointer is None:
+                raise NativeBackendError("missing hidden sret pointer slot")
+            lines.append(
+                f"    mov qword ptr {_address(layout.hidden_sret_pointer)}, rdi"
+            )
+            integer_index = 1
         float_index = 0
         stack_index = 0
         for parameter in function.parameters:
@@ -3118,6 +3146,53 @@ class X8664Emitter:
                 *source_check,
                 f"    lea r10, {address}",
                 *self._write_register(layout, destination, "r10"),
+            ]
+        if opcode is AssemblyOpcode.TAGGADDR:
+            destination = registers[0]
+            site = self._current_instruction_sites.get(id(instruction))
+            if site is None:
+                raise NativeBackendError("TAGGADDR is missing its instruction site metadata")
+            table = layout.aggregate_table(site[0], site[1])
+            lines = list(instrumentation)
+            for field_idx, field_reg in enumerate(registers[1:]):
+                lines.extend(self._check_register_initialized(layout, field_reg))
+                lines.append(f"    lea rax, {_address(layout.register(field_reg).value)}")
+                lines.append(f"    mov qword ptr {_address(table, disp_offset=field_idx * 8)}, rax")
+            lines.append(f"    lea r10, {_address(table)}")
+            lines.extend(self._write_register(layout, destination, "r10"))
+            return lines
+        if opcode is AssemblyOpcode.TAGGLOAD:
+            destination, reference = registers
+            field_idx = self._aggregate_field_indices.get(
+                (instruction.reference_aggregate or "", instruction.aggregate_field_path)
+            )
+            if field_idx is None:
+                raise NativeBackendError(
+                    f"TAGGLOAD could not resolve field '{'.'.join(instruction.aggregate_field_path)}' "
+                    f"of aggregate '{instruction.reference_aggregate}'"
+                )
+            slot_mem = "[r10]" if field_idx == 0 else f"[r10 + {field_idx * 8}]"
+            return instrumentation + [
+                *self._read_register(layout, reference, "r10"),
+                f"    mov r10, qword ptr {slot_mem}",
+                "    mov r11, qword ptr [r10]",
+                *self._write_register(layout, destination, "r11"),
+            ]
+        if opcode is AssemblyOpcode.TAGGFIELDADDR:
+            destination, reference = registers
+            field_idx = self._aggregate_field_indices.get(
+                (instruction.reference_aggregate or "", instruction.aggregate_field_path)
+            )
+            if field_idx is None:
+                raise NativeBackendError(
+                    f"TAGGFIELDADDR could not resolve field '{'.'.join(instruction.aggregate_field_path)}' "
+                    f"of aggregate '{instruction.reference_aggregate}'"
+                )
+            slot_mem = "[r10]" if field_idx == 0 else f"[r10 + {field_idx * 8}]"
+            return instrumentation + [
+                *self._read_register(layout, reference, "r10"),
+                f"    mov r11, qword ptr {slot_mem}",
+                *self._write_register(layout, destination, "r11"),
             ]
         if opcode is AssemblyOpcode.TREFLOAD:
             destination, reference = registers
@@ -5508,10 +5583,44 @@ class X8664Emitter:
         callee: AssemblyFunction,
     ) -> list[str]:
         sret_size = callee.result_width * 8
-        stack_argument_capacity = max(len(_ARGUMENT_REGISTERS) - 1, 0)
-        stack_arguments = arguments[stack_argument_capacity:]
+        has_f64_arg = any(
+            param.type is AssemblyType.F64 for param in callee.parameters
+        )
+        register_assignments: list[tuple[int, str, bool]] = []
+        stack_arguments: list[tuple[int, bool]] = []
+        if has_f64_arg:
+            int_idx = 1  # rdi is reserved for hidden sret pointer
+            flt_idx = 0
+            for register, param in zip(arguments, callee.parameters, strict=True):
+                if param.type is AssemblyType.F64:
+                    if flt_idx < len(SYSV_FLOAT_ARGUMENT_REGISTERS):
+                        register_assignments.append(
+                            (register, SYSV_FLOAT_ARGUMENT_REGISTERS[flt_idx], True)
+                        )
+                        flt_idx += 1
+                    else:
+                        stack_arguments.append((register, True))
+                else:
+                    if int_idx < len(_ARGUMENT_REGISTERS):
+                        register_assignments.append(
+                            (register, _ARGUMENT_REGISTERS[int_idx], False)
+                        )
+                        int_idx += 1
+                    else:
+                        stack_arguments.append((register, False))
+        else:
+            stack_argument_capacity = max(len(_ARGUMENT_REGISTERS) - 1, 0)
+            for register, target in zip(
+                arguments[:stack_argument_capacity],
+                _ARGUMENT_REGISTERS[1:],
+                strict=False,
+            ):
+                register_assignments.append((register, target, False))
+            for register in arguments[stack_argument_capacity:]:
+                stack_arguments.append((register, False))
+
         pushed_words = len(stack_arguments)
-        padding = 1 if (pushed_words + 1) % 2 else 0
+        padding = 1 if (pushed_words + callee.result_width) % 2 else 0
         survivor_physicals = self._call_survivor_physicals(instruction)
         lines: list[str] = []
         if self._physical_residence_active:
@@ -5522,23 +5631,26 @@ class X8664Emitter:
             lines.append("    sub rsp, 8")
         lines.append(f"    sub rsp, {sret_size}")
         lines.append("    mov rdi, rsp")
-        for register in reversed(stack_arguments):
+        for register, _is_float in reversed(stack_arguments):
             lines.extend(
                 self._load_snapshot(layout, register, "rax")
                 if self._physical_residence_active
                 else self._read_register(layout, register, "rax")
             )
             lines.append("    push rax")
-        for register, target in zip(
-            arguments[:stack_argument_capacity],
-            _ARGUMENT_REGISTERS[1:],
-            strict=False,
-        ):
-            lines.extend(
-                self._load_snapshot(layout, register, target)
-                if self._physical_residence_active
-                else self._read_register(layout, register, target)
-            )
+        for register, target, is_float in register_assignments:
+            if is_float:
+                lines.extend(
+                    self._load_snapshot(layout, register, target)
+                    if self._physical_residence_active
+                    else self._load_f64_into_xmm(layout, register, target, "rax")
+                )
+            else:
+                lines.extend(
+                    self._load_snapshot(layout, register, target)
+                    if self._physical_residence_active
+                    else self._read_register(layout, register, target)
+                )
         assert instruction.callee is not None
         lines.append(f"    call {function_symbol(callee)}")
         if self._physical_residence_active:
@@ -5715,14 +5827,17 @@ class X8664Emitter:
             return frozenset()
 
         param_regs = {p.register for p in function.parameters}
-        addr_taken = {
-            ins.registers[1]
-            for block in function.blocks
-            for ins in block.instructions
-            if ins.opcode is AssemblyOpcode.TADDR
-            and ins.memory is None
-            and len(ins.registers) == 2
-        }
+        addr_taken: set[int] = set()
+        for block in function.blocks:
+            for ins in block.instructions:
+                if (
+                    ins.opcode is AssemblyOpcode.TADDR
+                    and ins.memory is None
+                    and len(ins.registers) == 2
+                ):
+                    addr_taken.add(ins.registers[1])
+                elif ins.opcode is AssemblyOpcode.TAGGADDR:
+                    addr_taken.update(ins.registers[1:])
         mem_by_idx = {m.index: m for m in function.memory_objects}
         no_write = {AssemblyOpcode.TSTORE, AssemblyOpcode.TSSTORE}
         checked_ops = {
@@ -5829,14 +5944,17 @@ class X8664Emitter:
                         preds[lbl].append(b.label)
 
         param_regs = {p.register for p in function.parameters}
-        addr_taken = {
-            ins.registers[1]
-            for block in function.blocks
-            for ins in block.instructions
-            if ins.opcode is AssemblyOpcode.TADDR
-            and ins.memory is None
-            and len(ins.registers) == 2
-        }
+        addr_taken: set[int] = set()
+        for block in function.blocks:
+            for ins in block.instructions:
+                if (
+                    ins.opcode is AssemblyOpcode.TADDR
+                    and ins.memory is None
+                    and len(ins.registers) == 2
+                ):
+                    addr_taken.add(ins.registers[1])
+                elif ins.opcode is AssemblyOpcode.TAGGADDR:
+                    addr_taken.update(ins.registers[1:])
         mem_by_idx = {m.index: m for m in function.memory_objects}
         no_write = {AssemblyOpcode.TSTORE, AssemblyOpcode.TSSTORE}
 
@@ -5981,14 +6099,17 @@ class X8664Emitter:
         if not self.register_allocation or self._compact_ea_active:
             return frozenset()
         slice_regs = set(function.slice_registers)
-        addr_taken = {
-            inst.registers[1]
-            for block in function.blocks
-            for inst in block.instructions
-            if inst.opcode is AssemblyOpcode.TADDR
-            and inst.memory is None
-            and len(inst.registers) == 2
-        }
+        addr_taken: set[int] = set()
+        for block in function.blocks:
+            for inst in block.instructions:
+                if (
+                    inst.opcode is AssemblyOpcode.TADDR
+                    and inst.memory is None
+                    and len(inst.registers) == 2
+                ):
+                    addr_taken.add(inst.registers[1])
+                elif inst.opcode is AssemblyOpcode.TAGGADDR:
+                    addr_taken.update(inst.registers[1:])
         excluded = slice_regs | addr_taken
         if not function.blocks:
             return frozenset()

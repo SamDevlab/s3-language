@@ -20,7 +20,7 @@ from .backends.x86_64.toolchain import (
     load_cached_ffi_artifact,
     store_cached_ffi_artifact,
 )
-from .emulator import DEFAULT_MAX_INSTRUCTIONS
+from .emulator import DEFAULT_MAX_FRAMES, DEFAULT_MAX_INSTRUCTIONS
 from .lexer import SyntaxMode
 from .optimizer import OptimizationLevel
 from .pipeline import (
@@ -168,6 +168,7 @@ def _source_ffi_cache_key(
     optimization: OptimizationLevel,
     mode: SyntaxMode,
     max_instructions: int,
+    max_frames: int = DEFAULT_MAX_FRAMES,
     native_policy: str | None,
     extra_objects: tuple[Path, ...],
     predictive_exact: bool = False,
@@ -183,7 +184,7 @@ def _source_ffi_cache_key(
     budget_part = str(instruction_budget_mode or "")
     hp_part = "1" if selective_hp_cost_model else "0"
     hasher.update(
-        f"\0{optimization.value}\0{mode.value}\0{max_instructions}\0"
+        f"\0{optimization.value}\0{mode.value}\0{max_instructions}\0{max_frames}\0"
         f"{native_policy or ''}\0{'1' if predictive_exact else '0'}\0"
         f"{cutoff_part}\0{'1' if allow_fp_reassociation else '0'}\0"
         f"{budget_part}\0{hp_part}".encode("utf-8")
@@ -198,6 +199,7 @@ def _assembly_ffi_cache_key(
     compiler: str,
     ordinary_assembly: object,
     max_instructions: int,
+    max_frames: int = DEFAULT_MAX_FRAMES,
     native_policy: str | None,
     extra_objects: tuple[Path, ...],
     instruction_budget_mode: str | None = None,
@@ -207,7 +209,7 @@ def _assembly_ffi_cache_key(
     hasher.update(f"ffi_asm_v1\0{compiler_fingerprint()}\0{compiler}\0".encode("utf-8"))
     hasher.update(assembly_program_digest(ordinary_assembly).encode("ascii"))
     hasher.update(
-        f"\0{max_instructions}\0{native_policy or ''}\0"
+        f"\0{max_instructions}\0{max_frames}\0{native_policy or ''}\0"
         f"{str(instruction_budget_mode or '')}\0{'1' if selective_hp_cost_model else '0'}".encode("utf-8")
     )
     if not _hash_extra_objects(hasher, extra_objects):
@@ -222,6 +224,7 @@ def _build_shared_from_compilation(
     extra_objects: tuple[Path, ...] = (),
     keep_assembly: Path | None = None,
     max_instructions: int = DEFAULT_MAX_INSTRUCTIONS,
+    max_frames: int = DEFAULT_MAX_FRAMES,
     native_policy: str | None = None,
     instruction_budget_mode: str | None = None,
     selective_hp_cost_model: bool = False,
@@ -244,6 +247,7 @@ def _build_shared_from_compilation(
             compiler=toolchain.compiler,
             ordinary_assembly=ordinary_assembly,
             max_instructions=max_instructions,
+            max_frames=max_frames,
             native_policy=native_policy,
             extra_objects=extra_objects,
             instruction_budget_mode=instruction_budget_mode,
@@ -264,6 +268,7 @@ def _build_shared_from_compilation(
         extra_gen_kwargs["selective_hp_cost_model"] = selective_hp_cost_model
     assembly = _x86_64_mod.generate_ffi_assembly(
         ordinary_assembly,
+        max_frames=max_frames,
         max_instructions=max_instructions,
         native_policy=native_policy,
         **extra_gen_kwargs,
@@ -290,6 +295,7 @@ def build_shared_library(
     extra_objects: tuple[Path, ...] = (),
     keep_assembly: Path | None = None,
     max_instructions: int = DEFAULT_MAX_INSTRUCTIONS,
+    max_frames: int = DEFAULT_MAX_FRAMES,
     native_policy: str | None = None,
     optimization: OptimizationLevel | str = OptimizationLevel.O0,
     mode: SyntaxMode = SyntaxMode.V0_6,
@@ -317,6 +323,7 @@ def build_shared_library(
             optimization=opt_level,
             mode=mode,
             max_instructions=max_instructions,
+            max_frames=max_frames,
             native_policy=native_policy,
             extra_objects=extra_objects,
             predictive_exact=effective_predictive,
@@ -344,6 +351,7 @@ def build_shared_library(
         extra_objects=extra_objects,
         keep_assembly=keep_assembly,
         max_instructions=max_instructions,
+        max_frames=max_frames,
         native_policy=native_policy,
         instruction_budget_mode=instruction_budget_mode,
         selective_hp_cost_model=selective_hp_cost_model,
@@ -358,6 +366,7 @@ def build_shared_library_from_compilation(
     extra_objects: tuple[Path, ...] = (),
     keep_assembly: Path | None = None,
     max_instructions: int = DEFAULT_MAX_INSTRUCTIONS,
+    max_frames: int = DEFAULT_MAX_FRAMES,
     native_policy: str | None = None,
     instruction_budget_mode: str | None = None,
     selective_hp_cost_model: bool = False,
@@ -374,6 +383,7 @@ def build_shared_library_from_compilation(
         extra_objects=extra_objects,
         keep_assembly=keep_assembly,
         max_instructions=max_instructions,
+        max_frames=max_frames,
         native_policy=native_policy,
         instruction_budget_mode=instruction_budget_mode,
         selective_hp_cost_model=selective_hp_cost_model,

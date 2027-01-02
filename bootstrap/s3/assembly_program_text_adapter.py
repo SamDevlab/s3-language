@@ -129,10 +129,34 @@ SUPPORTED_PROGRAM_OPCODES = frozenset(
         AssemblyOpcode.TAGGLOAD,
         AssemblyOpcode.TAGGFIELDADDR,
         AssemblyOpcode.TREFLOAD,
-    AssemblyOpcode.TREFSTORE,
-    AssemblyOpcode.TSLEN,
-    AssemblyOpcode.TSLOAD,
-    AssemblyOpcode.TSSTORE,
+        AssemblyOpcode.TREFSTORE,
+        AssemblyOpcode.TSLEN,
+        AssemblyOpcode.TSLOAD,
+        AssemblyOpcode.TSSTORE,
+        AssemblyOpcode.TSLICE_NO_ALIAS,
+        AssemblyOpcode.TVEC_CPU_HAS_SSE2,
+        AssemblyOpcode.TVEC_CPU_HAS_AVX2,
+        AssemblyOpcode.TVEC_CPU_HAS_FMA,
+        AssemblyOpcode.TVEC_ZEROUPPER,
+        AssemblyOpcode.TVEC_LOAD_F64X2,
+        AssemblyOpcode.TVEC_STORE_F64X2,
+        AssemblyOpcode.TVEC_SPLAT_F64X2,
+        AssemblyOpcode.TVEC_ADD_F64X2,
+        AssemblyOpcode.TVEC_SUB_F64X2,
+        AssemblyOpcode.TVEC_MUL_F64X2,
+        AssemblyOpcode.TVEC_DIV_F64X2,
+        AssemblyOpcode.TVEC_REDUCE_ADD_F64X2,
+        AssemblyOpcode.TVEC_ORDERED_ADD_F64X2,
+        AssemblyOpcode.TVEC_LOAD_F64X4,
+        AssemblyOpcode.TVEC_STORE_F64X4,
+        AssemblyOpcode.TVEC_SPLAT_F64X4,
+        AssemblyOpcode.TVEC_ADD_F64X4,
+        AssemblyOpcode.TVEC_SUB_F64X4,
+        AssemblyOpcode.TVEC_MUL_F64X4,
+        AssemblyOpcode.TVEC_DIV_F64X4,
+        AssemblyOpcode.TVEC_FMA_F64X4,
+        AssemblyOpcode.TVEC_REDUCE_ADD_F64X4,
+        AssemblyOpcode.TVEC_ORDERED_ADD_F64X4,
     }
 )
 
@@ -613,7 +637,10 @@ def _emit_supported_instruction(
         AssemblyOpcode.TMOV,
         AssemblyOpcode.TINV,
         AssemblyOpcode.TCVT,
-        AssemblyOpcode.TSLEN,
+        AssemblyOpcode.TVEC_SPLAT_F64X2,
+        AssemblyOpcode.TVEC_SPLAT_F64X4,
+        AssemblyOpcode.TVEC_REDUCE_ADD_F64X2,
+        AssemblyOpcode.TVEC_REDUCE_ADD_F64X4,
     }:
         left, right = _register_pair(
             instruction,
@@ -625,6 +652,83 @@ def _emit_supported_instruction(
             opcode.value,
             _register(left),
             _register(right),
+            source=source,
+        )
+        return
+
+    if opcode is AssemblyOpcode.TVEC_ZEROUPPER:
+        if instruction.registers:
+            raise AssemblyProgramTextAdapterError(
+                "supported adapter expects TVEC_ZEROUPPER to have zero registers"
+            )
+        _require_no_extra_operands(instruction, opcode.value, "supported adapter")
+        renderer.emit_instruction(opcode.value, source=source)
+        return
+
+    if opcode in {
+        AssemblyOpcode.TVEC_CPU_HAS_SSE2,
+        AssemblyOpcode.TVEC_CPU_HAS_AVX2,
+        AssemblyOpcode.TVEC_CPU_HAS_FMA,
+    }:
+        reg = _single_register(instruction, opcode.value, "supported adapter")
+        _require_no_extra_operands(instruction, opcode.value, "supported adapter")
+        renderer.emit_instruction(opcode.value, _register(reg), source=source)
+        return
+
+    if opcode is AssemblyOpcode.TSLEN:
+        if len(instruction.registers) not in {2, 3}:
+            raise AssemblyProgramTextAdapterError(
+                "supported adapter expects TSLEN to have two or three registers"
+            )
+        _require_no_extra_operands(instruction, opcode.value, "supported adapter")
+        renderer.emit_instruction(
+            opcode.value,
+            *(_register(register) for register in instruction.registers),
+            source=source,
+        )
+        return
+
+    if opcode in {AssemblyOpcode.TSLOAD, AssemblyOpcode.TSSTORE}:
+        if len(instruction.registers) not in {3, 4}:
+            raise AssemblyProgramTextAdapterError(
+                f"supported adapter expects {opcode.value} to have three or four registers"
+            )
+        _require_no_extra_operands(instruction, opcode.value, "supported adapter")
+        renderer.emit_instruction(
+            opcode.value,
+            *(_register(register) for register in instruction.registers),
+            source=source,
+        )
+        return
+
+    if opcode is AssemblyOpcode.TSLICE_NO_ALIAS:
+        if len(instruction.registers) != 5:
+            raise AssemblyProgramTextAdapterError(
+                "supported adapter expects TSLICE_NO_ALIAS to have five registers"
+            )
+        _require_no_extra_operands(instruction, opcode.value, "supported adapter")
+        renderer.emit_instruction(
+            opcode.value,
+            *(_register(register) for register in instruction.registers),
+            source=source,
+        )
+        return
+
+    if opcode in {
+        AssemblyOpcode.TVEC_LOAD_F64X2,
+        AssemblyOpcode.TVEC_STORE_F64X2,
+        AssemblyOpcode.TVEC_LOAD_F64X4,
+        AssemblyOpcode.TVEC_STORE_F64X4,
+        AssemblyOpcode.TVEC_FMA_F64X4,
+    }:
+        if len(instruction.registers) != 4:
+            raise AssemblyProgramTextAdapterError(
+                f"supported adapter expects {opcode.value} to have four registers"
+            )
+        _require_no_extra_operands(instruction, opcode.value, "supported adapter")
+        renderer.emit_instruction(
+            opcode.value,
+            *(_register(register) for register in instruction.registers),
             source=source,
         )
         return
@@ -662,8 +766,16 @@ def _emit_supported_instruction(
         AssemblyOpcode.TMIN,
         AssemblyOpcode.TMAX,
         AssemblyOpcode.TCMP,
-        AssemblyOpcode.TSLOAD,
-        AssemblyOpcode.TSSTORE,
+        AssemblyOpcode.TVEC_ADD_F64X2,
+        AssemblyOpcode.TVEC_SUB_F64X2,
+        AssemblyOpcode.TVEC_MUL_F64X2,
+        AssemblyOpcode.TVEC_DIV_F64X2,
+        AssemblyOpcode.TVEC_ORDERED_ADD_F64X2,
+        AssemblyOpcode.TVEC_ADD_F64X4,
+        AssemblyOpcode.TVEC_SUB_F64X4,
+        AssemblyOpcode.TVEC_MUL_F64X4,
+        AssemblyOpcode.TVEC_DIV_F64X4,
+        AssemblyOpcode.TVEC_ORDERED_ADD_F64X4,
     }:
         left, middle, right = _register_triple(
             instruction,

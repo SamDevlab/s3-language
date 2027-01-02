@@ -38,7 +38,14 @@ class RegisterInitializationAnalysis:
 
 def _has_reference_memory_ops(function: AssemblyFunction) -> bool:
     return any(
-        instruction.opcode in (AssemblyOpcode.TADDR, AssemblyOpcode.TREFLOAD, AssemblyOpcode.TREFSTORE)
+        instruction.opcode in (
+            AssemblyOpcode.TADDR,
+            AssemblyOpcode.TAGGADDR,
+            AssemblyOpcode.TAGGLOAD,
+            AssemblyOpcode.TAGGFIELDADDR,
+            AssemblyOpcode.TREFLOAD,
+            AssemblyOpcode.TREFSTORE,
+        )
         for block in function.blocks
         for instruction in block.instructions
     )
@@ -92,14 +99,17 @@ def analyze_register_initialization(
             allow_calls=allow_calls,
         )
         unproven_registers = {site[2] for site in read_sites - safe_reads}
-        address_taken = {
-            instruction.registers[1]
-            for block in function.blocks
-            for instruction in block.instructions
-            if instruction.opcode is AssemblyOpcode.TADDR
-            and instruction.memory is None
-            and len(instruction.registers) == 2
-        }
+        address_taken: set[int] = set()
+        for block in function.blocks:
+            for instruction in block.instructions:
+                if (
+                    instruction.opcode is AssemblyOpcode.TADDR
+                    and instruction.memory is None
+                    and len(instruction.registers) == 2
+                ):
+                    address_taken.add(instruction.registers[1])
+                elif instruction.opcode is AssemblyOpcode.TAGGADDR:
+                    address_taken.update(instruction.registers[1:])
     except (KeyError, StopIteration, TypeError, ValueError):
         return conservative("unsupported instruction or incomplete read/use model")
 
@@ -159,6 +169,8 @@ def _address_taken_registers(function: AssemblyFunction) -> set[int]:
     for block in function.blocks:
         for instruction in block.instructions:
             if instruction.opcode is AssemblyOpcode.TADDR and instruction.memory is None:
+                result.update(instruction.registers[1:])
+            elif instruction.opcode is AssemblyOpcode.TAGGADDR:
                 result.update(instruction.registers[1:])
     return result
 

@@ -128,6 +128,8 @@ def execute_ir(
     host_context: HostExecutionContext | None = None,
     arguments: Sequence[object] = (),
     verify: bool = True,
+    max_frames: int | None = None,
+    max_instructions: int | None = None,
 ) -> object:
     """Execute one IR function, optionally passing numeric slice arguments.
 
@@ -214,6 +216,11 @@ def execute_ir(
         if parameter.reference_mutable:
             mutable_slices.append((argument, cells))
 
+    if max_frames is not None and (isinstance(max_frames, bool) or not isinstance(max_frames, int) or max_frames < 1):
+        raise IRExecutionError("max_frames must be a positive integer")
+    if max_instructions is not None and (isinstance(max_instructions, bool) or not isinstance(max_instructions, int) or max_instructions < 1):
+        raise IRExecutionError("max_instructions must be a positive integer")
+    limit_state = [0, 0, max_frames, max_instructions] if (max_frames is not None or max_instructions is not None) else None
     try:
         return _execute_function(
             functions,
@@ -222,6 +229,7 @@ def execute_ir(
             (),
             static_strings,
             context,
+            _limit_state=limit_state,
         )
     finally:
         for target, cells in mutable_slices:
@@ -250,6 +258,41 @@ def _execute_function(
     host_context,
     execution_observer=None,
     _fn_cache=None,
+    _limit_state=None,
+):
+    if _limit_state is not None:
+        _limit_state[0] += 1
+        max_f = _limit_state[2]
+        if max_f is not None and _limit_state[0] > max_f:
+            _limit_state[0] -= 1
+            raise IRExecutionError(f"frame limit {max_f} exceeded in function '{function.name}'")
+    try:
+        return _execute_function_body(
+            functions,
+            function,
+            arguments,
+            caller,
+            static_strings,
+            host_context,
+            execution_observer,
+            _fn_cache,
+            _limit_state,
+        )
+    finally:
+        if _limit_state is not None:
+            _limit_state[0] -= 1
+
+
+def _execute_function_body(
+    functions,
+    function,
+    arguments,
+    caller,
+    static_strings,
+    host_context,
+    execution_observer=None,
+    _fn_cache=None,
+    _limit_state=None,
 ):
     if execution_observer is not None:
         execution_observer.function_call(caller, function)
@@ -311,7 +354,13 @@ def _execute_function(
     builtin_cache = _BUILTIN_NAME_CACHE
     i64_min = I64_MIN
     i64_max = I64_MAX
+    limit_inst = _limit_state[3] if _limit_state is not None else None
     while True:
+        if limit_inst is not None:
+            step = _limit_state[1] + 1
+            if step > limit_inst:
+                raise IRExecutionError(f"instruction limit {limit_inst} exceeded in function '{function.name}'")
+            _limit_state[1] = step
         if obs_inst is not None:
             obs_inst(function, block_name, idx)
         instruction = block_insns[idx]
@@ -389,6 +438,7 @@ def _execute_function(
                     host_context,
                     execution_observer,
                     _fn_cache,
+                    _limit_state,
                 )
             res_regs = instruction.results
             if res_regs:
