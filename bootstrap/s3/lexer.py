@@ -19,6 +19,7 @@ class SyntaxMode(Enum):
 
 
 class TokenKind(Enum):
+    __hash__ = object.__hash__
     MODULE = auto()
     FROM = auto()
     IMPORT = auto()

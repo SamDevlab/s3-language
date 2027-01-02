@@ -79,6 +79,353 @@ _VEC_ORDERED_ADD_OPS = frozenset((IROpcode.VEC_ORDERED_ADD_F64X2, IROpcode.VEC_O
 _F64_VEC_TYPES = frozenset((IRType.F64X2, IRType.F64X4))
 _BUILTIN_NAME_CACHE: dict[str, bool] = {}
 _COMPOSITE_VEC_SPEC_CACHE: dict[str, tuple[str, tuple[str, ...], str, int]] = {}
+_UNINIT = object()
+
+
+class _FlatCaller:
+    __slots__ = ("function", "registers", "block", "index")
+
+    def __init__(self, function) -> None:
+        self.function = function
+        self.registers: dict[int, _Cell] = {}
+        self.block = "entry"
+        self.index = 0
+
+
+def _compile_flat_function(function, functions, static_strings):
+    """Pre-compile a function into flat integer-tagged tuples with exact step counts.
+
+    Remaps arbitrary register indices into 0..n_regs-1 and memory objects into
+    0..n_mem-1 once at cache time. Non-address-taken memory objects (including
+    scalar `mut` locals at -O0) use flat Python lists with zero _Cell objects;
+    address-taken registers receive dedicated 1-element _Cell slots in `mems`.
+    """
+    block_lists: dict[str, list] = {b.name: [] for b in function.blocks}
+    if "entry" not in block_lists:
+        return None
+    reg_map: dict[int, int] = {}
+    reg_types_list: list[IRType] = []
+    for i, r in enumerate(function.registers):
+        reg_map[r.index] = i
+        reg_types_list.append(r.type)
+    register_types = tuple(reg_types_list)
+    base_n_regs = len(reg_types_list)
+    mem_objects = function.memory_objects
+    OP_ADDRESS_OF = IROpcode.ADDRESS_OF
+    OP_AGG_ADDR_OF = IROpcode.AGGREGATE_ADDRESS_OF
+    addr_taken_mems: set[int] = set()
+    addr_taken_regs: set[int] = set()
+    for block in function.blocks:
+        for insn in block.instructions:
+            op = insn.opcode
+            if op is OP_ADDRESS_OF:
+                if insn.memory is None:
+                    addr_taken_regs.add(insn.operands[0])
+                else:
+                    addr_taken_mems.add(insn.memory)
+            elif op is OP_AGG_ADDR_OF:
+                for r in insn.operands:
+                    addr_taken_regs.add(r)
+    mem_plan_list: list[tuple[int, bool, bool]] = []
+    mem_map: dict[int, int] = {}
+    scalar_mem_slot: dict[int, int] = {}
+    next_slot = base_n_regs
+    for obj in mem_objects:
+        if obj.length == 1 and obj.mutable and obj.index not in addr_taken_mems:
+            scalar_mem_slot[obj.index] = next_slot
+            next_slot += 1
+        else:
+            mem_map[obj.index] = len(mem_plan_list)
+            mem_plan_list.append((obj.length, obj.mutable, obj.index in addr_taken_mems))
+    reg_cell_mem: dict[int, int] = {}
+    for orig_r in sorted(addr_taken_regs):
+        reg_cell_mem[orig_r] = len(mem_plan_list)
+        mem_plan_list.append((1, True, True))
+    mem_plan = tuple(mem_plan_list)
+    flat_param_regs = tuple(
+        -(reg_cell_mem[p.register] + 1) if p.register in reg_cell_mem else reg_map[p.register]
+        for p in function.parameters
+    )
+    scratch_base = next_slot
+    max_n_regs = next_slot
+    mem_obj_by_index = {obj.index: obj for obj in mem_objects}
+
+    OP_CONST = IROpcode.CONST
+    OP_MOVE = IROpcode.MOVE
+    OP_JUMP = IROpcode.JUMP
+    OP_BRANCH3 = IROpcode.BRANCH3
+    OP_CALL = IROpcode.CALL
+    OP_RETURN = IROpcode.RETURN
+    OP_RELATE = IROpcode.RELATE
+    OP_ADD = IROpcode.ADD
+    OP_SUB = IROpcode.NUMERIC_DIFFERENCE
+    OP_MUL = IROpcode.MULTIPLY
+    OP_DIV = IROpcode.DIVIDE
+    OP_LOAD = IROpcode.LOAD
+    OP_STORE = IROpcode.STORE
+    OP_CONST_STR = IROpcode.CONST_STR
+    OP_INVERT = IROpcode.INVERT
+    OP_CONVERT = IROpcode.CONVERT
+    OP_COMPARE = IROpcode.COMPARE
+    OP_REF_LOAD = IROpcode.REFERENCE_LOAD
+    OP_REF_STORE = IROpcode.REFERENCE_STORE
+    OP_AGG_LOAD = IROpcode.AGGREGATE_FIELD_LOAD
+    OP_AGG_ADDR = IROpcode.AGGREGATE_FIELD_ADDRESS
+    TYPE_I64 = IRType.I64
+    TYPE_TRIT = IRType.TRIT
+    builtin_cache = _BUILTIN_NAME_CACHE
+
+    for block in function.blocks:
+        out = block_lists[block.name]
+        seg = 0
+        for insn in block.instructions:
+            op = insn.opcode
+            seg += 1
+            scratch = scratch_base
+            post_writes: list[tuple[int, int]] = []
+
+            if op is OP_ADDRESS_OF and insn.memory is None:
+                mi = reg_cell_mem[insn.operands[0]]
+                res_orig = insn.result
+                res = reg_map[res_orig]
+                if res_orig in reg_cell_mem:
+                    post_writes.append((reg_cell_mem[res_orig], res))
+                out.append((26, res, mi, -1, False, insn.reference_mutable, register_types[res]))
+                for pw_mi, pw_slot in post_writes:
+                    out.append((31, pw_mi, pw_slot))
+                continue
+            if op is OP_AGG_ADDR_OF:
+                if not insn.reference_aggregate or len(insn.operands) != len(insn.aggregate_field_paths):
+                    return None
+                res_orig = insn.result
+                res = reg_map[res_orig]
+                if res_orig in reg_cell_mem:
+                    post_writes.append((reg_cell_mem[res_orig], res))
+                field_mems = tuple(reg_cell_mem[r] for r in insn.operands)
+                out.append((
+                    32,
+                    res,
+                    insn.reference_aggregate,
+                    insn.aggregate_field_paths,
+                    field_mems,
+                    insn.reference_mutable,
+                    register_types[res],
+                ))
+                for pw_mi, pw_slot in post_writes:
+                    out.append((31, pw_mi, pw_slot))
+                continue
+
+            # Materialize any address-taken input operands into scratch flat slots.
+            mapped_in: list[int] = []
+            for r in insn.operands:
+                if r in reg_cell_mem:
+                    out.append((30, scratch, reg_cell_mem[r], r))
+                    mapped_in.append(scratch)
+                    scratch += 1
+                else:
+                    mapped_in.append(reg_map[r])
+            if scratch > max_n_regs:
+                max_n_regs = scratch
+
+            if insn.result is not None and insn.result in reg_cell_mem:
+                post_writes.append((reg_cell_mem[insn.result], reg_map[insn.result]))
+            for r in insn.results:
+                if r in reg_cell_mem:
+                    post_writes.append((reg_cell_mem[r], reg_map[r]))
+
+            if op is OP_CONST:
+                out.append((0, reg_map[insn.result], insn.immediate))
+            elif op is OP_LOAD:
+                res = reg_map[insn.result]
+                ix_reg = mapped_in[0]
+                rt = register_types[res]
+                s_slot = scalar_mem_slot.get(insn.memory)
+                if s_slot is not None:
+                    m_obj = mem_obj_by_index[insn.memory]
+                    if rt is m_obj.element_type:
+                        out.append((24, res, s_slot, ix_reg))
+                    else:
+                        out.append((33, res, s_slot, ix_reg, rt))
+                else:
+                    mi = mem_map[insn.memory]
+                    is_cell = insn.memory in addr_taken_mems
+                    out.append((27, res, mi, ix_reg, is_cell, rt))
+            elif op is OP_STORE:
+                ix_reg = mapped_in[0]
+                val_reg = mapped_in[1]
+                m_obj = mem_obj_by_index[insn.memory]
+                s_slot = scalar_mem_slot.get(insn.memory)
+                if s_slot is not None:
+                    if m_obj.element_type is TYPE_I64:
+                        out.append((25, s_slot, ix_reg, val_reg))
+                    else:
+                        out.append((34, s_slot, ix_reg, val_reg, m_obj.element_type))
+                else:
+                    mi = mem_map[insn.memory]
+                    is_cell = insn.memory in addr_taken_mems
+                    out.append((28, mi, ix_reg, val_reg, is_cell, m_obj.mutable, insn.initialization, m_obj.element_type))
+            elif op is OP_ADDRESS_OF:
+                mi = mem_map[insn.memory]
+                res = reg_map[insn.result]
+                ix_reg = mapped_in[0] if mapped_in else -1
+                out.append((26, res, mi, ix_reg, insn.reference_is_slice, insn.reference_mutable, register_types[res]))
+            elif op is OP_MOVE:
+                res = reg_map[insn.result]
+                rt = register_types[res]
+                if rt is TYPE_I64:
+                    out.append((1, res, mapped_in[0]))
+                else:
+                    out.append((2, res, mapped_in[0], rt))
+            elif op is OP_RELATE:
+                res = reg_map[insn.result]
+                rt = register_types[res]
+                if rt is TYPE_TRIT:
+                    out.append((3, res, mapped_in[0], mapped_in[1], insn.immediate))
+                else:
+                    out.append((23, res, mapped_in[0], mapped_in[1], insn.immediate, rt))
+            elif op is OP_ADD:
+                res = reg_map[insn.result]
+                rt = register_types[res]
+                if rt is TYPE_I64:
+                    out.append((4, res, mapped_in[0], mapped_in[1]))
+                else:
+                    out.append((22, op, res, mapped_in[0], mapped_in[1], rt))
+            elif op is OP_SUB:
+                res = reg_map[insn.result]
+                rt = register_types[res]
+                if rt is TYPE_I64:
+                    out.append((5, res, mapped_in[0], mapped_in[1]))
+                else:
+                    out.append((22, op, res, mapped_in[0], mapped_in[1], rt))
+            elif op is OP_MUL:
+                res = reg_map[insn.result]
+                rt = register_types[res]
+                if rt is TYPE_I64:
+                    out.append((6, res, mapped_in[0], mapped_in[1]))
+                else:
+                    out.append((22, op, res, mapped_in[0], mapped_in[1], rt))
+            elif op is OP_DIV:
+                res = reg_map[insn.result]
+                rt = register_types[res]
+                if rt is TYPE_I64:
+                    out.append((7, res, mapped_in[0], mapped_in[1]))
+                else:
+                    out.append((22, op, res, mapped_in[0], mapped_in[1], rt))
+            elif op is OP_JUMP:
+                tlist = block_lists.get(insn.targets[0])
+                if tlist is None:
+                    return None
+                out.append((8, tlist, seg))
+                seg = 0
+            elif op is OP_BRANCH3:
+                tgts = insn.targets
+                t0 = block_lists.get(tgts[0])
+                t1 = block_lists.get(tgts[1])
+                t2 = block_lists.get(tgts[2])
+                if t0 is None or t1 is None or t2 is None:
+                    return None
+                out.append((9, mapped_in[0], t0, t1, t2, seg))
+                seg = 0
+            elif op is OP_CALL:
+                cname = insn.callee or ""
+                is_builtin = builtin_cache.get(cname)
+                if is_builtin is None:
+                    is_builtin = (
+                        cname in DYNAMIC_BUILTIN_SIGNATURES
+                        or cname in BITWISE_INTRINSIC_SIGNATURES
+                        or composite_vector_runtime_signature(cname) is not None
+                    )
+                    builtin_cache[cname] = is_builtin
+                res_regs = tuple(reg_map[r] for r in insn.results)
+                mapped_ops = tuple(mapped_in)
+                if not res_regs:
+                    r0, r0_i64, r_meta = -1, False, None
+                elif len(res_regs) == 1:
+                    r0 = res_regs[0]
+                    r_meta = register_types[r0]
+                    r0_i64 = r_meta is TYPE_I64
+                else:
+                    r0 = -2
+                    r0_i64 = False
+                    r_meta = tuple(register_types[r] for r in res_regs)
+                if not is_builtin:
+                    callee_fn = functions.get(cname)
+                    if callee_fn is None:
+                        return None
+                    out.append((10, callee_fn, mapped_ops, res_regs, r0, r0_i64, r_meta, seg))
+                else:
+                    extra = 0
+                    if cname == "bytes_get":
+                        bkind = 1
+                    elif cname == "bytes_len":
+                        bkind = 2
+                    elif cname == "bytes_push":
+                        bkind = 3
+                    elif cname == "i64_vector_get":
+                        bkind = 4
+                    elif cname == "i64_vector_len":
+                        bkind = 5
+                    elif cname == "i64_vector_push":
+                        bkind = 6
+                    elif cname == "i64_vector_set":
+                        bkind = 7
+                    elif cname.startswith("__s3_composite_vector__"):
+                        spec = _COMPOSITE_VEC_SPEC_CACHE.get(cname)
+                        if spec is None and composite_vector_runtime_signature(cname) is not None:
+                            parts = cname[len("__s3_composite_vector__"):].split("__")
+                            if len(parts) == 3:
+                                etypes = tuple(parts[1].split("-")) if parts[1] != "empty" else ()
+                                spec = (parts[0], etypes, parts[2], len(etypes))
+                                _COMPOSITE_VEC_SPEC_CACHE[cname] = spec
+                        if spec is not None and spec[2] == "get":
+                            bkind = 8
+                            extra = spec[3]
+                        elif spec is not None and spec[2] == "len":
+                            bkind = 9
+                        else:
+                            bkind = 0
+                    else:
+                        bkind = 0
+                    out.append((11, bkind, cname, mapped_ops, res_regs, r0, r0_i64, r_meta, extra, seg))
+                seg = 0
+            elif op is OP_RETURN:
+                ops = tuple(mapped_in)
+                if len(ops) == 1:
+                    out.append((12, ops[0], seg))
+                else:
+                    out.append((13, ops, seg))
+                seg = 0
+            elif op is OP_CONST_STR:
+                if insn.static_string not in static_strings:
+                    return None
+                out.append((14, reg_map[insn.result], static_strings[insn.static_string]))
+            elif op is OP_INVERT:
+                res = reg_map[insn.result]
+                out.append((15, res, mapped_in[0], register_types[res]))
+            elif op is OP_CONVERT:
+                res = reg_map[insn.result]
+                op0_orig = insn.operands[0]
+                out.append((16, res, mapped_in[0], register_types[reg_map[op0_orig]], register_types[res]))
+            elif op is OP_COMPARE:
+                res = reg_map[insn.result]
+                op0_orig = insn.operands[0]
+                out.append((17, res, mapped_in[0], mapped_in[1], register_types[reg_map[op0_orig]], register_types[res]))
+            elif op is OP_REF_LOAD:
+                res = reg_map[insn.result]
+                out.append((18, res, mapped_in[0], register_types[res]))
+            elif op is OP_REF_STORE:
+                out.append((19, mapped_in[0], mapped_in[1], insn.reference_target))
+            elif op is OP_AGG_LOAD:
+                res = reg_map[insn.result]
+                out.append((20, res, mapped_in[0], insn.aggregate_field_path, register_types[res]))
+            elif op is OP_AGG_ADDR:
+                res = reg_map[insn.result]
+                out.append((21, res, mapped_in[0], insn.aggregate_field_path, insn.reference_mutable, register_types[res]))
+            else:
+                return None
+            for pw_mi, pw_slot in post_writes:
+                out.append((31, pw_mi, pw_slot))
+    return block_lists["entry"], _FlatCaller(function), flat_param_regs, max_n_regs, mem_plan
 
 
 class IRExecutionError(RuntimeError):
@@ -294,6 +641,7 @@ def _execute_function(
     execution_observer=None,
     _fn_cache=None,
     _limit_state=None,
+    _obs_batch=_UNINIT,
 ):
     if execution_observer is not None:
         execution_observer.function_call(caller, function)
@@ -313,10 +661,712 @@ def _execute_function(
         memory_types = {obj.index: obj.element_type for obj in function.memory_objects}
         param_regs = tuple(p.register for p in function.parameters)
         blocks = {block.name: block.instructions for block in function.blocks}
-        cached = (contiguous, n_regs, reg_indices, register_types, mem_specs, memory_types, param_regs, blocks)
+        flat_compiled = _compile_flat_function(function, functions, static_strings)
+        cached = (
+            contiguous,
+            n_regs,
+            reg_indices,
+            register_types,
+            mem_specs,
+            memory_types,
+            param_regs,
+            blocks,
+            flat_compiled,
+        )
         _fn_cache[fn_key] = cached
     else:
-        contiguous, n_regs, reg_indices, register_types, mem_specs, memory_types, param_regs, blocks = cached
+        (
+            contiguous,
+            n_regs,
+            reg_indices,
+            register_types,
+            mem_specs,
+            memory_types,
+            param_regs,
+            blocks,
+            flat_compiled,
+        ) = cached
+
+    if len(param_regs) != len(arguments):
+        raise ValueError("argument count mismatch")
+    if _obs_batch is _UNINIT:
+        obs_batch = getattr(execution_observer, "instruction_batch", None) if execution_observer is not None else None
+    else:
+        obs_batch = _obs_batch
+    obs_inst = None if obs_batch is not None else (execution_observer.instruction if execution_observer is not None else None)
+    if _limit_state is not None and _limit_state[3] is not None:
+        obs_batch = None
+        obs_inst = _make_limited_observer(_limit_state, execution_observer.instruction if execution_observer is not None else None)
+
+    if flat_compiled is not None and obs_inst is None:
+        insns, caller_stub, flat_param_regs, flat_n_regs, mem_plan = flat_compiled
+        uninit = _UNINIT
+        vals = [uninit] * flat_n_regs
+        if mem_plan:
+            mems = []
+            for m_len, m_mut, is_cell_mem in mem_plan:
+                if is_cell_mem:
+                    mems.append(list(map(_Cell, repeat(None, m_len), repeat(False, m_len), repeat(m_mut, m_len))))
+                else:
+                    mems.append([uninit] * m_len)
+        else:
+            mems = None
+        for p_reg, value in zip(flat_param_regs, arguments):
+            if p_reg >= 0:
+                vals[p_reg] = value
+            else:
+                cell = mems[-p_reg - 1][0]
+                cell.value = value
+                cell.initialized = True
+        idx = 0
+        local_steps = 0
+        i64_min = I64_MIN
+        i64_max = I64_MAX
+        ref_cls = ReferenceValue
+        bytes_cls = DynamicBytes
+        vec_cls = DynamicVector
+        cvec_cls = DynamicCompositeVector
+        type_i64 = IRType.I64
+        type_tryte = IRType.TRYTE
+        type_trit = IRType.TRIT
+        type_ref = IRType.REFERENCE
+        caller_arg = caller_stub if execution_observer is not None else None
+        while True:
+            op_t = insns[idx]
+            tag = op_t[0]
+            if tag == 0:
+                vals[op_t[1]] = op_t[2]
+            elif tag == 24:
+                ix = vals[op_t[3]]
+                if ix == 0 and type(ix) is int:
+                    v = vals[op_t[2]]
+                    if v is not uninit:
+                        vals[op_t[1]] = v
+                        idx += 1
+                        continue
+                    raise IRExecutionError("uninitialized memory load")
+                if ix is uninit:
+                    raise IRExecutionError(f"uninitialized register r{op_t[3]}")
+                raise IRExecutionError("memory index is out of bounds")
+            elif tag == 25:
+                ix = vals[op_t[2]]
+                v = vals[op_t[3]]
+                if ix == 0 and type(ix) is int and type(v) is int and i64_min <= v <= i64_max:
+                    vals[op_t[1]] = v
+                    idx += 1
+                    continue
+                if ix is uninit or v is uninit:
+                    raise IRExecutionError("uninitialized register")
+                if ix != 0 or type(ix) is not int:
+                    raise IRExecutionError("memory index is out of bounds")
+                vals[op_t[1]] = _validate_value(v, type_i64)
+            elif tag == 1:
+                v = vals[op_t[2]]
+                if type(v) is int and i64_min <= v <= i64_max:
+                    vals[op_t[1]] = v
+                else:
+                    if v is uninit:
+                        raise IRExecutionError(f"uninitialized register r{op_t[2]}")
+                    vals[op_t[1]] = _validate_value(v, type_i64)
+            elif tag == 3:
+                a = vals[op_t[2]]
+                b = vals[op_t[3]]
+                if a is uninit:
+                    raise IRExecutionError(f"uninitialized register r{op_t[2]}")
+                if b is uninit:
+                    raise IRExecutionError(f"uninitialized register r{op_t[3]}")
+                rel = op_t[4]
+                if rel == 0:
+                    vals[op_t[1]] = -1 if a == b else 0
+                elif rel == 1:
+                    vals[op_t[1]] = -1 if a != b else 0
+                elif rel == 2:
+                    vals[op_t[1]] = -1 if a < b else 0
+                elif rel == 3:
+                    vals[op_t[1]] = -1 if a <= b else 0
+                elif rel == 4:
+                    vals[op_t[1]] = -1 if a > b else 0
+                elif rel == 5:
+                    vals[op_t[1]] = -1 if a >= b else 0
+                else:
+                    raise KeyError(rel)
+            elif tag == 4:
+                a = vals[op_t[2]]
+                b = vals[op_t[3]]
+                if type(a) is int and type(b) is int:
+                    r = a + b
+                    if i64_min <= r <= i64_max:
+                        vals[op_t[1]] = r
+                        idx += 1
+                        continue
+                if a is uninit or b is uninit:
+                    raise IRExecutionError("uninitialized register")
+                vals[op_t[1]] = checked_i64_add(a, b)
+            elif tag == 5:
+                a = vals[op_t[2]]
+                b = vals[op_t[3]]
+                if type(a) is int and type(b) is int:
+                    r = a - b
+                    if i64_min <= r <= i64_max:
+                        vals[op_t[1]] = r
+                        idx += 1
+                        continue
+                if a is uninit or b is uninit:
+                    raise IRExecutionError("uninitialized register")
+                vals[op_t[1]] = checked_i64_sub(a, b)
+            elif tag == 8:
+                if obs_batch is not None:
+                    local_steps += op_t[2]
+                    if local_steps >= 4096:
+                        obs_batch(function, local_steps)
+                        local_steps = 0
+                insns = op_t[1]
+                idx = 0
+                continue
+            elif tag == 9:
+                if obs_batch is not None:
+                    local_steps += op_t[5]
+                    if local_steps >= 4096:
+                        obs_batch(function, local_steps)
+                        local_steps = 0
+                v = vals[op_t[1]]
+                if v == -1:
+                    insns = op_t[2]
+                elif v == 0:
+                    insns = op_t[3]
+                elif v == 1:
+                    insns = op_t[4]
+                else:
+                    if v is uninit:
+                        raise IRExecutionError(f"uninitialized register r{op_t[1]}")
+                    raise KeyError(v)
+                idx = 0
+                continue
+            elif tag == 11:
+                if obs_batch is not None:
+                    local_steps += op_t[9]
+                    if local_steps >= 4096:
+                        obs_batch(function, local_steps)
+                        local_steps = 0
+                bkind = op_t[1]
+                ops = op_t[3]
+                fast_ok = False
+                if bkind == 1:
+                    ref = vals[ops[0]]
+                    ix = vals[ops[1]]
+                    if type(ref) is ref_cls and ref.cell.initialized:
+                        owner = ref.cell.value
+                        if type(owner) is bytes_cls and not owner._moved and type(ix) is int and 0 <= ix < owner._length:
+                            r0 = op_t[5]
+                            if r0 >= 0 and (op_t[7] is IRType.TRYTE or op_t[6]):
+                                vals[r0] = owner._storage[ix]
+                                idx += 1
+                                continue
+                            result = owner._storage[ix]
+                            fast_ok = True
+                elif bkind == 4:
+                    ref = vals[ops[0]]
+                    ix = vals[ops[1]]
+                    if type(ref) is ref_cls and ref.cell.initialized:
+                        owner = ref.cell.value
+                        if type(owner) is vec_cls and owner.element_type == "i64" and not owner._moved and type(ix) is int and 0 <= ix < owner._length:
+                            result = owner._storage[ix]
+                            if op_t[6] and type(result) is int and i64_min <= result <= i64_max:
+                                vals[op_t[5]] = result
+                                idx += 1
+                                continue
+                            fast_ok = True
+                elif bkind == 8:
+                    ref = vals[ops[0]]
+                    ix = vals[ops[1]]
+                    if type(ref) is ref_cls and ref.cell.initialized:
+                        owner = ref.cell.value
+                        if type(owner) is cvec_cls and not owner._moved and type(ix) is int and 0 <= ix < owner._length:
+                            val = owner._storage[ix]
+                            result = val[0] if op_t[8] == 1 else val
+                            fast_ok = True
+                elif bkind == 2:
+                    ref = vals[ops[0]]
+                    if type(ref) is ref_cls and ref.cell.initialized:
+                        owner = ref.cell.value
+                        if type(owner) is bytes_cls and not owner._moved:
+                            if op_t[6]:
+                                vals[op_t[5]] = owner._length
+                                idx += 1
+                                continue
+                            result = owner._length
+                            fast_ok = True
+                elif bkind == 5:
+                    ref = vals[ops[0]]
+                    if type(ref) is ref_cls and ref.cell.initialized:
+                        owner = ref.cell.value
+                        if type(owner) is vec_cls and owner.element_type == "i64" and not owner._moved:
+                            if op_t[6]:
+                                vals[op_t[5]] = owner._length
+                                idx += 1
+                                continue
+                            result = owner._length
+                            fast_ok = True
+                elif bkind == 9:
+                    ref = vals[ops[0]]
+                    if type(ref) is ref_cls and ref.cell.initialized:
+                        owner = ref.cell.value
+                        if type(owner) is cvec_cls and not owner._moved:
+                            if op_t[6]:
+                                vals[op_t[5]] = owner._length
+                                idx += 1
+                                continue
+                            result = owner._length
+                            fast_ok = True
+                elif bkind == 3:
+                    ref = vals[ops[0]]
+                    bv = vals[ops[1]]
+                    if type(ref) is ref_cls and ref.cell.initialized:
+                        owner = ref.cell.value
+                        if (
+                            type(owner) is bytes_cls
+                            and not owner._moved
+                            and not owner._shared_borrows
+                            and not owner._mutable_borrow
+                            and type(bv) is int
+                            and 0 <= bv <= 255
+                            and owner._length < len(owner._storage)
+                        ):
+                            owner._storage[owner._length] = bv
+                            owner._length += 1
+                            r0 = op_t[5]
+                            if r0 >= 0 and (op_t[7] is IRType.TRYTE or op_t[6]):
+                                vals[r0] = 0
+                                idx += 1
+                                continue
+                            result = 0
+                            fast_ok = True
+                elif bkind == 6:
+                    ref = vals[ops[0]]
+                    iv = vals[ops[1]]
+                    if type(ref) is ref_cls and ref.cell.initialized:
+                        owner = ref.cell.value
+                        if (
+                            type(owner) is vec_cls
+                            and owner.element_type == "i64"
+                            and not owner._moved
+                            and not owner._shared_borrows
+                            and not owner._mutable_borrow
+                            and type(iv) is int
+                            and i64_min <= iv <= i64_max
+                            and owner._length < len(owner._storage)
+                        ):
+                            owner._storage[owner._length] = iv
+                            owner._length += 1
+                            r0 = op_t[5]
+                            if r0 >= 0 and (op_t[7] is IRType.TRYTE or op_t[6]):
+                                vals[r0] = 0
+                                idx += 1
+                                continue
+                            result = 0
+                            fast_ok = True
+                elif bkind == 7:
+                    ref = vals[ops[0]]
+                    ix = vals[ops[1]]
+                    iv = vals[ops[2]]
+                    if type(ref) is ref_cls and ref.cell.initialized:
+                        owner = ref.cell.value
+                        if (
+                            type(owner) is vec_cls
+                            and owner.element_type == "i64"
+                            and not owner._moved
+                            and not owner._shared_borrows
+                            and not owner._mutable_borrow
+                            and type(ix) is int
+                            and 0 <= ix < owner._length
+                            and type(iv) is int
+                            and i64_min <= iv <= i64_max
+                        ):
+                            owner._storage[ix] = iv
+                            r0 = op_t[5]
+                            if r0 >= 0 and (op_t[7] is IRType.TRYTE or op_t[6]):
+                                vals[r0] = 0
+                                idx += 1
+                                continue
+                            result = 0
+                            fast_ok = True
+                if not fast_ok:
+                    arg_list = []
+                    for reg in ops:
+                        av = vals[reg]
+                        if av is uninit:
+                            raise IRExecutionError(f"uninitialized register r{reg}")
+                        arg_list.append(av)
+                    result = _execute_dynamic_builtin(
+                        op_t[2],
+                        tuple(arg_list),
+                        runtime=host_context.resources,
+                    )
+                r0 = op_t[5]
+                if r0 >= 0:
+                    if op_t[6] and type(result) is int and i64_min <= result <= i64_max:
+                        vals[r0] = result
+                    else:
+                        vals[r0] = _validate_value(result, op_t[7])
+                elif r0 == -2:
+                    res_regs = op_t[4]
+                    values = result if isinstance(result, tuple) else (result,)
+                    if len(values) != len(res_regs):
+                        raise IRExecutionError("call result width does not match returned value width")
+                    for reg, rtype, val in zip(res_regs, op_t[7], values, strict=True):
+                        if rtype is IRType.I64 and type(val) is int and i64_min <= val <= i64_max:
+                            vals[reg] = val
+                        else:
+                            vals[reg] = _validate_value(val, rtype)
+            elif tag == 10:
+                if obs_batch is not None:
+                    obs_batch(function, local_steps + op_t[7])
+                    local_steps = 0
+                ops = op_t[2]
+                n_ops = len(ops)
+                if n_ops == 1:
+                    v0 = vals[ops[0]]
+                    if v0 is uninit:
+                        raise IRExecutionError(f"uninitialized register r{ops[0]}")
+                    args = (v0,)
+                elif n_ops == 2:
+                    v0 = vals[ops[0]]
+                    v1 = vals[ops[1]]
+                    if v0 is uninit or v1 is uninit:
+                        raise IRExecutionError("uninitialized register")
+                    args = (v0, v1)
+                elif n_ops == 3:
+                    v0 = vals[ops[0]]
+                    v1 = vals[ops[1]]
+                    v2 = vals[ops[2]]
+                    if v0 is uninit or v1 is uninit or v2 is uninit:
+                        raise IRExecutionError("uninitialized register")
+                    args = (v0, v1, v2)
+                elif n_ops == 0:
+                    args = ()
+                else:
+                    arg_list = []
+                    for reg in ops:
+                        av = vals[reg]
+                        if av is uninit:
+                            raise IRExecutionError(f"uninitialized register r{reg}")
+                        arg_list.append(av)
+                    args = tuple(arg_list)
+                callee = op_t[1]
+                if _limit_state is not None:
+                    next_depth = _limit_state[0] + 1
+                    max_f = _limit_state[2]
+                    if max_f is not None and next_depth > max_f:
+                        raise IRExecutionError(
+                            f"frame limit {max_f} exceeded in function '{callee.name}'"
+                        )
+                    _limit_state[0] = next_depth
+                    try:
+                        result = _execute_function(
+                            functions,
+                            callee,
+                            args,
+                            caller_arg,
+                            static_strings,
+                            host_context,
+                            execution_observer,
+                            _fn_cache,
+                            _limit_state,
+                            obs_batch,
+                        )
+                    finally:
+                        _limit_state[0] -= 1
+                else:
+                    result = _execute_function(
+                        functions,
+                        callee,
+                        args,
+                        caller_arg,
+                        static_strings,
+                        host_context,
+                        execution_observer,
+                        _fn_cache,
+                        None,
+                        obs_batch,
+                    )
+                r0 = op_t[4]
+                if r0 >= 0:
+                    if op_t[5] and type(result) is int and i64_min <= result <= i64_max:
+                        vals[r0] = result
+                    else:
+                        vals[r0] = _validate_value(result, op_t[6])
+                elif r0 == -2:
+                    res_regs = op_t[3]
+                    values = result if isinstance(result, tuple) else (result,)
+                    if len(values) != len(res_regs):
+                        raise IRExecutionError("call result width does not match returned value width")
+                    for reg, rtype, val in zip(res_regs, op_t[6], values, strict=True):
+                        if rtype is IRType.I64 and type(val) is int and i64_min <= val <= i64_max:
+                            vals[reg] = val
+                        else:
+                            vals[reg] = _validate_value(val, rtype)
+            elif tag == 12:
+                if obs_batch is not None:
+                    obs_batch(function, local_steps + op_t[2])
+                result = vals[op_t[1]]
+                if result is uninit:
+                    raise IRExecutionError(f"uninitialized register r{op_t[1]}")
+                if execution_observer is not None:
+                    execution_observer.function_return(caller, function, result)
+                return result
+            elif tag == 2:
+                v = vals[op_t[2]]
+                rt = op_t[3]
+                if rt is type_ref and type(v) is ref_cls:
+                    vals[op_t[1]] = v
+                elif rt is type_tryte and type(v) is int and -364 <= v <= 364:
+                    vals[op_t[1]] = v
+                elif rt is type_trit and type(v) is int and -1 <= v <= 1:
+                    vals[op_t[1]] = v
+                else:
+                    if v is uninit:
+                        raise IRExecutionError(f"uninitialized register r{op_t[2]}")
+                    vals[op_t[1]] = _validate_value(v, rt)
+            elif tag == 16:
+                v = vals[op_t[2]]
+                rt = op_t[4]
+                if rt is type_i64 and type(v) is int and i64_min <= v <= i64_max:
+                    vals[op_t[1]] = v
+                elif v is uninit:
+                    raise IRExecutionError(f"uninitialized register r{op_t[2]}")
+                elif rt is type_i64:
+                    vals[op_t[1]] = validate_i64(int(v))
+                elif rt is IRType.F64:
+                    vals[op_t[1]] = validate_f64(v)
+                elif op_t[3] is type_i64 and rt is type_tryte:
+                    if type(v) is int and -364 <= v <= 364:
+                        vals[op_t[1]] = v
+                    else:
+                        vals[op_t[1]] = checked_i64_to_tryte(v)
+                else:
+                    raise IRExecutionError(f"unsupported conversion {op_t[3].value} -> {rt.value}")
+            elif tag == 34:
+                ix = vals[op_t[2]]
+                v = vals[op_t[3]]
+                rt = op_t[4]
+                if ix == 0 and type(ix) is int:
+                    if (
+                        (rt is type_tryte and type(v) is int and -364 <= v <= 364)
+                        or (rt is type_trit and type(v) is int and -1 <= v <= 1)
+                        or (rt is type_ref and type(v) is ref_cls)
+                    ):
+                        vals[op_t[1]] = v
+                        idx += 1
+                        continue
+                if ix is uninit or v is uninit:
+                    raise IRExecutionError("uninitialized register")
+                if ix != 0 or type(ix) is not int:
+                    raise IRExecutionError("memory index is out of bounds")
+                vals[op_t[1]] = _validate_value(v, rt)
+            elif tag == 33:
+                ix = vals[op_t[3]]
+                if ix == 0 and type(ix) is int:
+                    v = vals[op_t[2]]
+                    if v is not uninit:
+                        vals[op_t[1]] = _validate_value(v, op_t[4])
+                        idx += 1
+                        continue
+                    raise IRExecutionError("uninitialized memory load")
+                if ix is uninit:
+                    raise IRExecutionError(f"uninitialized register r{op_t[3]}")
+                raise IRExecutionError("memory index is out of bounds")
+            elif tag == 6:
+                a = vals[op_t[2]]
+                b = vals[op_t[3]]
+                if type(a) is int and type(b) is int:
+                    r = a * b
+                    if i64_min <= r <= i64_max:
+                        vals[op_t[1]] = r
+                        idx += 1
+                        continue
+                if a is uninit or b is uninit:
+                    raise IRExecutionError("uninitialized register")
+                vals[op_t[1]] = checked_i64_mul(a, b)
+            elif tag == 7:
+                a = vals[op_t[2]]
+                b = vals[op_t[3]]
+                if a is uninit or b is uninit:
+                    raise IRExecutionError("uninitialized register")
+                vals[op_t[1]] = checked_i64_div(a, b)
+            elif tag == 13:
+                if obs_batch is not None:
+                    obs_batch(function, local_steps + op_t[2])
+                out_vals = []
+                for reg in op_t[1]:
+                    rv = vals[reg]
+                    if rv is uninit:
+                        raise IRExecutionError(f"uninitialized register r{reg}")
+                    out_vals.append(rv)
+                result = tuple(out_vals)
+                if execution_observer is not None:
+                    execution_observer.function_return(caller, function, result)
+                return result
+            elif tag == 14:
+                vals[op_t[1]] = op_t[2]
+            elif tag == 15:
+                v = vals[op_t[2]]
+                if v is uninit:
+                    raise IRExecutionError(f"uninitialized register r{op_t[2]}")
+                rt = op_t[3]
+                if rt is IRType.I64:
+                    vals[op_t[1]] = checked_i64_neg(v)
+                elif rt is IRType.F64:
+                    vals[op_t[1]] = validate_f64(-float(v))
+                else:
+                    vals[op_t[1]] = _validate_value(invert(v, _width(rt)), rt)
+            elif tag == 17:
+                a = vals[op_t[2]]
+                b = vals[op_t[3]]
+                if a is uninit or b is uninit:
+                    raise IRExecutionError("uninitialized register")
+                ot = op_t[4]
+                if ot is IRType.I64 or ot is IRType.F64:
+                    r = -1 if a < b else 1 if a > b else 0
+                else:
+                    r = compare(a, b, _width(ot))
+                vals[op_t[1]] = _validate_value(r, op_t[5])
+            elif tag == 18:
+                ref = vals[op_t[2]]
+                if not isinstance(ref, ref_cls) or not ref.cell.initialized:
+                    raise IRExecutionError("invalid reference load")
+                vals[op_t[1]] = _validate_value(ref.cell.value, op_t[3])
+            elif tag == 19:
+                ref = vals[op_t[1]]
+                v = vals[op_t[2]]
+                if not isinstance(ref, ref_cls) or not ref.mutable:
+                    raise IRExecutionError("shared reference store")
+                if v is uninit:
+                    raise IRExecutionError(f"uninitialized register r{op_t[2]}")
+                _store_value(ref.cell, v, op_t[3])
+            elif tag == 20:
+                agg = vals[op_t[2]]
+                if not isinstance(agg, AggregateReferenceValue):
+                    raise IRExecutionError("invalid aggregate reference load")
+                cell = agg.field(op_t[3])
+                if not cell.initialized:
+                    raise IRExecutionError("uninitialized aggregate field load")
+                vals[op_t[1]] = _validate_value(cell.value, op_t[4])
+            elif tag == 21:
+                agg = vals[op_t[2]]
+                if not isinstance(agg, AggregateReferenceValue):
+                    raise IRExecutionError("invalid aggregate reference address")
+                cell = agg.field(op_t[3])
+                vals[op_t[1]] = _validate_value(ref_cls(cell, 0, op_t[4]), op_t[5])
+            elif tag == 22:
+                op = op_t[1]
+                a = vals[op_t[3]]
+                b = vals[op_t[4]]
+                if a is uninit or b is uninit:
+                    raise IRExecutionError("uninitialized register")
+                rt = op_t[5]
+                if rt is IRType.F64:
+                    if op is IROpcode.ADD:
+                        r = validate_f64(float(a) + float(b))
+                    elif op is IROpcode.NUMERIC_DIFFERENCE:
+                        r = validate_f64(float(a) - float(b))
+                    elif op is IROpcode.MULTIPLY:
+                        r = validate_f64(float(a) * float(b))
+                    else:
+                        r = NumericValue.f64(float(a)).divide(NumericValue.f64(float(b))).value
+                else:
+                    r = add(a, b, _width(rt))
+                vals[op_t[2]] = _validate_value(r, rt)
+            elif tag == 27:
+                ix = vals[op_t[3]]
+                if ix is uninit:
+                    raise IRExecutionError(f"uninitialized register r{op_t[3]}")
+                arr = mems[op_t[2]]
+                if type(ix) is not int or not 0 <= ix < len(arr):
+                    raise IRExecutionError("memory index is out of bounds")
+                if op_t[4]:
+                    cell = arr[ix]
+                    if not cell.initialized:
+                        raise IRExecutionError("uninitialized memory load")
+                    v = cell.value
+                else:
+                    v = arr[ix]
+                    if v is uninit:
+                        raise IRExecutionError("uninitialized memory load")
+                vals[op_t[1]] = _validate_value(v, op_t[5])
+            elif tag == 28:
+                ix = vals[op_t[2]]
+                v = vals[op_t[3]]
+                if ix is uninit or v is uninit:
+                    raise IRExecutionError("uninitialized register")
+                arr = mems[op_t[1]]
+                if type(ix) is not int or not 0 <= ix < len(arr):
+                    raise IRExecutionError("memory index is out of bounds")
+                if op_t[4]:
+                    cell = arr[ix]
+                    if not cell.mutable and cell.initialized and not op_t[6]:
+                        raise IRExecutionError("immutable memory write")
+                    _store_value(cell, v, op_t[7])
+                else:
+                    if not op_t[5] and arr[ix] is not uninit and not op_t[6]:
+                        raise IRExecutionError("immutable memory write")
+                    arr[ix] = _validate_value(v, op_t[7])
+            elif tag == 26:
+                cells = mems[op_t[2]]
+                ix_reg = op_t[3]
+                if ix_reg >= 0:
+                    ix = vals[ix_reg]
+                    if ix is uninit:
+                        raise IRExecutionError(f"uninitialized register r{ix_reg}")
+                else:
+                    ix = 0
+                if type(ix) is not int or not 0 <= ix < len(cells):
+                    raise IRExecutionError("array reference index is out of bounds")
+                if op_t[4]:
+                    vals[op_t[1]] = _validate_value(
+                        SliceValue(tuple(cells), ix, len(cells) - ix, op_t[5]),
+                        op_t[6],
+                    )
+                else:
+                    vals[op_t[1]] = _validate_value(ref_cls(cells[ix], 0, op_t[5]), op_t[6])
+            elif tag == 30:
+                cell = mems[op_t[2]][0]
+                if not cell.initialized:
+                    raise IRExecutionError(f"uninitialized register r{op_t[3]}")
+                vals[op_t[1]] = cell.value
+            elif tag == 31:
+                cell = mems[op_t[1]][0]
+                cell.value = vals[op_t[2]]
+                cell.initialized = True
+            elif tag == 32:
+                fields_list = []
+                for path, f_mi in zip(op_t[3], op_t[4], strict=True):
+                    fields_list.append((path, mems[f_mi][0]))
+                vals[op_t[1]] = _validate_value(
+                    AggregateReferenceValue(op_t[2], tuple(fields_list), op_t[5]),
+                    op_t[6],
+                )
+            else:
+                a = vals[op_t[2]]
+                b = vals[op_t[3]]
+                if a is uninit or b is uninit:
+                    raise IRExecutionError("uninitialized register")
+                rel = op_t[4]
+                if rel == 0:
+                    truth = a == b
+                elif rel == 1:
+                    truth = a != b
+                elif rel == 2:
+                    truth = a < b
+                elif rel == 3:
+                    truth = a <= b
+                elif rel == 4:
+                    truth = a > b
+                elif rel == 5:
+                    truth = a >= b
+                else:
+                    raise KeyError(rel)
+                vals[op_t[1]] = _validate_value(-1 if truth else 0, op_t[5])
+            idx += 1
 
     if contiguous:
         registers = list(map(_Cell, repeat(None, n_regs)))
@@ -331,8 +1381,6 @@ def _execute_function(
     else:
         memory = {}
     frame = _Frame(function, registers, memory, register_types, memory_types)
-    if len(param_regs) != len(arguments):
-        raise ValueError("argument count mismatch")
     for p_reg, value in zip(param_regs, arguments):
         cell = registers[p_reg]
         cell.value = value
@@ -341,8 +1389,6 @@ def _execute_function(
     idx = 0
     seg_start = 0
     block_insns = blocks[block_name]
-    obs_batch = getattr(execution_observer, "instruction_batch", None) if execution_observer is not None else None
-    obs_inst = None if obs_batch is not None else (execution_observer.instruction if execution_observer is not None else None)
     OP_CONST = IROpcode.CONST
     OP_MOVE = IROpcode.MOVE
     OP_JUMP = IROpcode.JUMP
@@ -369,9 +1415,6 @@ def _execute_function(
     builtin_cache = _BUILTIN_NAME_CACHE
     i64_min = I64_MIN
     i64_max = I64_MAX
-    if _limit_state is not None and _limit_state[3] is not None:
-        obs_batch = None
-        obs_inst = _make_limited_observer(_limit_state, execution_observer.instruction if execution_observer is not None else None)
     while True:
         if obs_inst is not None:
             obs_inst(function, block_name, idx)
@@ -899,8 +1942,29 @@ def _checked_memory_cell(cells, index):
     return cells[index]
 
 
-def _store_value(cell, value, value_type):
-    if value_type is IRType.REFERENCE:
+def _validate_value(value, value_type):
+    if value_type is IRType.I64:
+        if type(value) is int and I64_MIN <= value <= I64_MAX:
+            return value
+        try:
+            return validate_i64(value)
+        except (TypeError, ValueError) as error:
+            raise IRExecutionError(f"invalid i64 value: {value!r}") from error
+    elif value_type is IRType.TRYTE:
+        if type(value) is int and -364 <= value <= 364:
+            return value
+        try:
+            return validate(value, TernaryWidth.TRYTE)
+        except (TernaryRangeError, TypeError, ValueError) as error:
+            raise IRExecutionError(f"invalid {value_type.value} value: {value!r}") from error
+    elif value_type is IRType.TRIT:
+        if type(value) is int and -1 <= value <= 1:
+            return value
+        try:
+            return validate(value, TernaryWidth.TRIT)
+        except (TernaryRangeError, TypeError, ValueError) as error:
+            raise IRExecutionError(f"invalid {value_type.value} value: {value!r}") from error
+    elif value_type is IRType.REFERENCE:
         if not isinstance(value, (ReferenceValue, SliceValue, AggregateReferenceValue)):
             raise IRExecutionError("invalid null or non-provenance reference")
     elif value_type is IRType.STRING:
@@ -915,11 +1979,6 @@ def _store_value(cell, value, value_type):
     elif value_type is IRType.VECTOR:
         if not isinstance(value, (DynamicVector, DynamicCompositeVector, DynamicMap, DynamicTextMap, DynamicSet)):
             raise IRExecutionError("invalid vector value")
-    elif value_type is IRType.I64:
-        try:
-            validate_i64(value)
-        except (TypeError, ValueError) as error:
-            raise IRExecutionError(f"invalid i64 value: {value!r}") from error
     elif value_type is IRType.F64:
         try:
             validate_f64(value)
@@ -939,7 +1998,11 @@ def _store_value(cell, value, value_type):
             validate(value, _width(value_type))
         except (TernaryRangeError, TypeError, ValueError) as error:
             raise IRExecutionError(f"invalid {value_type.value} value: {value!r}") from error
-    cell.value = value
+    return value
+
+
+def _store_value(cell, value, value_type):
+    cell.value = _validate_value(value, value_type)
     cell.initialized = True
 
 

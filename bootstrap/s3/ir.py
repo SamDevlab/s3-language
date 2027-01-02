@@ -12,6 +12,7 @@ from .vector_types import COMPOSITE_VECTOR_BUILTIN_PREFIX
 
 
 class IRType(Enum):
+    __hash__ = object.__hash__
     TRIT = "trit"
     TRYTE = "tryte"
     I64 = "i64"
@@ -209,6 +210,7 @@ BITWISE_INTRINSIC_SIGNATURES: dict[str, tuple[tuple[IRType, ...], tuple[IRType, 
 
 
 class IROpcode(Enum):
+    __hash__ = object.__hash__
     CONST = "const"
     CONST_STR = "const_str"
     MOVE = "move"
