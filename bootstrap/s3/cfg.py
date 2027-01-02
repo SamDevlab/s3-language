@@ -71,7 +71,20 @@ def remove_unreachable_blocks_cfg(function: IRFunction) -> IRFunction:
     """Eliminates unreachable basic blocks using CFG reachability analysis."""
     cfg = ControlFlowGraph.build(function)
     reachable = cfg.reachable_nodes()
-    return replace(
-        function,
-        blocks=tuple(block for block in function.blocks if block.name in reachable),
+    kept = tuple(block for block in function.blocks if block.name in reachable)
+    has_orig_ret = any(
+        instruction.opcode is IROpcode.RETURN
+        for block in function.blocks
+        for instruction in block.instructions
     )
+    has_kept_ret = any(
+        instruction.opcode is IROpcode.RETURN
+        for block in kept
+        for instruction in block.instructions
+    )
+    if has_orig_ret and not has_kept_ret:
+        # Preserve original blocks when pruning would eliminate the only RETURN
+        # (e.g. an intentional infinite loop simplified by SCCP), keeping the
+        # S3 assembly verifier invariant that every function has a TRET.
+        return function
+    return replace(function, blocks=kept)

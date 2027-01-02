@@ -18,9 +18,10 @@ from bootstrap.s3.emulator import (
     AssemblyValue,
     Emulator,
 )
+from bootstrap.s3.compilation_context import CompilationContext
 from bootstrap.s3.lexer import SyntaxMode
 from bootstrap.s3.optimizer import OptimizationLevel
-from bootstrap.s3.pipeline import compile_source
+from bootstrap.s3.pipeline import _compile_source_with_context, compile_source
 from bootstrap.s3.ternary import TernaryRangeError
 
 
@@ -98,10 +99,13 @@ def _run_hosted(
 ) -> ObservedResult:
     memory_capture: list[dict[int, list[AssemblyValue | None]]] = []
     try:
-        compilation = compile_source(
+        compilation = _compile_source_with_context(
             case.source,
-            optimization,
-            mode=case.mode,
+            CompilationContext(
+                optimization=optimization,
+                mode=case.mode,
+            ),
+            preserve_memory_observability=bool(case.observable_memory),
         )
         return_value = Emulator(
             max_frames=case.max_frames,

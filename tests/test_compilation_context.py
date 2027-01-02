@@ -30,12 +30,14 @@ def test_compilation_context_is_small_immutable_compile_state() -> None:
         "predictive_exact",
         "predictive_small_t_cutoff",
         "allow_fp_reassociation",
+        "enable_auto_vectorize",
     )
     assert context.optimization == "O1"
     assert context.mode is SyntaxMode.V0_6
     assert context.predictive_exact is False
     assert context.predictive_small_t_cutoff is None
     assert context.allow_fp_reassociation is False
+    assert context.enable_auto_vectorize is True
     assert not hasattr(context, "__dict__")
 
     with pytest.raises(FrozenInstanceError):
@@ -48,14 +50,16 @@ def test_compile_source_signature_remains_compatible() -> None:
     assert tuple(parameters) == (
         "source", "optimization", "mode", "predictive_exact",
         "predictive_small_t_cutoff", "allow_fp_reassociation",
+        "enable_auto_vectorize",
     )
     assert parameters["predictive_exact"].default is None
     assert parameters["predictive_small_t_cutoff"].default is None
     assert parameters["allow_fp_reassociation"].default is False
+    assert parameters["enable_auto_vectorize"].default is True
     assert parameters["optimization"].default is OptimizationLevel.O0
     assert parameters["mode"].kind is Parameter.KEYWORD_ONLY
     assert parameters["mode"].default is SyntaxMode.V0_6
-    for name in ("predictive_exact", "predictive_small_t_cutoff", "allow_fp_reassociation"):
+    for name in ("predictive_exact", "predictive_small_t_cutoff", "allow_fp_reassociation", "enable_auto_vectorize"):
         assert parameters[name].kind is Parameter.KEYWORD_ONLY
 
     compilation = compile_source(SOURCE_V0_6, OptimizationLevel.O0)

@@ -250,7 +250,14 @@ def compile_sources(
             context.optimization,
             allow_fp_reassociation=context.allow_fp_reassociation,
         )
-    assembly_program = generate_assembly(ir_program) if ir_program is not None else None
+    assembly_program = (
+        generate_assembly(
+            ir_program,
+            allow_fp_reassociation=context.allow_fp_reassociation,
+        )
+        if ir_program is not None
+        else None
+    )
     return CompilationResult(
         plan.tokens,
         syntax_tree,
@@ -311,6 +318,7 @@ def _compile_source_with_context(
                 preserve_memory_observability=preserve_memory_observability,
                 allow_fp_reassociation=context.allow_fp_reassociation,
                 enable_auto_vectorize=context.enable_auto_vectorize,
+                unroll_small_loops=not context.predictive_exact,
             )
             if context.predictive_exact:
                 from .predictive_native_lowering import apply_predictive_native_lowering
@@ -327,7 +335,14 @@ def _compile_source_with_context(
                 ir_program = lowering_report.module
                 predictive_certs = lowering_report.certificates
                 predictive_lowered = lowering_report.lowered_functions
-    assembly_program = generate_assembly(ir_program) if ir_program is not None else None
+    assembly_program = (
+        generate_assembly(
+            ir_program,
+            allow_fp_reassociation=context.allow_fp_reassociation,
+        )
+        if ir_program is not None
+        else None
+    )
     return CompilationResult(
         tokens,
         syntax_tree,

@@ -62,6 +62,7 @@ class X8664Backend:
     experimental_slice_interval_v16: bool = field(default=False, kw_only=True)
     experimental_dynamic_interval_v17: bool = field(default=False, kw_only=True)
     experimental_auto_guard_v18: bool = field(default=False, kw_only=True)
+    prune_unused_runtime: bool = field(default=True, kw_only=True)
 
     def __post_init__(self) -> None:
         if type(self.experimental_auto_guard_v18) is not bool:
@@ -150,6 +151,7 @@ class X8664Backend:
             hp10_by_function=(
                 None if self.enable_hp10 is None else hp10_by_function
             ),
+            prune_unused_runtime=self.prune_unused_runtime,
         ).emit()
         return self._maybe_optimize_generated_asm_v14(assembly)
 
@@ -354,6 +356,7 @@ class X8664Backend:
             hp10_by_function=(
                 None if self.enable_hp10 is None else hp10_by_function
             ),
+            prune_unused_runtime=self.prune_unused_runtime,
             compact_ea_by_function=(
                 {
                     name: decision.applied

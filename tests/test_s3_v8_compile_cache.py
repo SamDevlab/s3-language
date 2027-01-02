@@ -107,12 +107,13 @@ print(json.dumps({{"stats": pcache.stats(), "lowered": list(res.lowered_function
     assert out3["stats"]["stores"] >= 1
     assert out3["val"] == 1496
 
-    # Corrupting one cached envelope on disk must fail closed cleanly and recompute.
+    # Corrupting cached envelopes on disk must fail closed cleanly and recompute.
     json_files = sorted(cache_dir.glob("*.json"))
     assert json_files
-    corrupted = json.loads(json_files[0].read_text(encoding="utf-8"))
-    corrupted["payload_sha256"] = "0" * 64
-    json_files[0].write_text(json.dumps(corrupted), encoding="utf-8")
+    for jf in json_files:
+        corrupted = json.loads(jf.read_text(encoding="utf-8"))
+        corrupted["payload_sha256"] = "0" * 64
+        jf.write_text(json.dumps(corrupted), encoding="utf-8")
 
     p4 = subprocess.run(
         [sys.executable, str(child_script), str(cache_dir), "0"],

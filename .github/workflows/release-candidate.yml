@@ -20,6 +20,7 @@ concurrency:
 jobs:
   package-gate:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -121,11 +122,14 @@ jobs:
               second = next(pathlib.Path('dist-b').glob(suffix))
               print(first.name, digest(first))
               print(second.name, digest(second))
-              print('byte_identical=', first.read_bytes() == second.read_bytes())
+              identical = first.read_bytes() == second.read_bytes()
+              print('byte_identical=', identical)
+              assert identical, f'Non-reproducible archive: {first.name}'
           PY
 
   security-supply-chain-gate:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -175,7 +179,7 @@ jobs:
 
       - name: Run TLS, registry, archive and trust-policy regressions
         run: >-
-          PYTHONPATH=. python -m pytest -q
+          PYTHONPATH=. python -m pytest -q --timeout=60
           labs/registry/tests/test_m168_tls_client.py
           labs/concurrency/tests/test_m175_async_tls.py
           labs/registry/tests/test_m179_registry_client.py

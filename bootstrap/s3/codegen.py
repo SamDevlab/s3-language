@@ -230,7 +230,11 @@ def _generate_instruction(instruction: IRInstruction) -> AssemblyInstruction:
     )
 
 
-def generate_assembly(ir_program: IRProgram) -> AssemblyProgram:
+def generate_assembly(
+    ir_program: IRProgram,
+    *,
+    allow_fp_reassociation: bool = False,
+) -> AssemblyProgram:
     verify_ir(ir_program)
     analyze_initialization(ir_program)
     functions: list[AssemblyFunction] = []
@@ -317,6 +321,7 @@ def generate_assembly(ir_program: IRProgram) -> AssemblyProgram:
             AssemblyStaticString(entry.id, entry.value)
             for entry in ir_program.static_strings
         ),
+        allow_fp_reassociation=bool(allow_fp_reassociation),
     )
 
 

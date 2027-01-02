@@ -152,8 +152,15 @@ def _render_source(text: str) -> str:
 
 
 def _run_s3(text: str, optimization: str = "O0") -> tuple[int, list[Token]]:
+    from bootstrap.s3.compilation_context import CompilationContext
+    from bootstrap.s3.pipeline import _compile_source_with_context
+
     source = _render_source(text)
-    compilation = compile_source(source, optimization)
+    compilation = _compile_source_with_context(
+        source,
+        CompilationContext(optimization=optimization),
+        preserve_memory_observability=True,
+    )
     main = next(function for function in compilation.ir.functions if function.name == "main")
 
     input_memories = sorted(

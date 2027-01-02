@@ -315,8 +315,10 @@ class X8664Emitter:
         recoverable_error_handler: str | None = None,
         hp10_by_function: Mapping[str, bool] | None = None,
         trusted_auto_guard_blocks: Mapping[str, frozenset[str]] | None = None,
+        prune_unused_runtime: bool = True,
     ):
         self.program = program
+        self.prune_unused_runtime = prune_unused_runtime
         self.max_frames = max_frames
         self.max_instructions = max_instructions
         self.register_allocation = register_allocation
@@ -434,7 +436,11 @@ class X8664Emitter:
             for cap_sym in sorted(self._vec_cpu_cache_symbols):
                 lines.extend((f".local {cap_sym}", f"{cap_sym}:", "    .zero 1"))
             lines.append("")
-        referenced_runtime_symbols = extract_runtime_symbol_references(lines)
+        referenced_runtime_symbols = (
+            extract_runtime_symbol_references(lines)
+            if self.prune_unused_runtime
+            else None
+        )
         lines.append(
             render_runtime(
                 include_standalone_entry=self.include_standalone_entry,
@@ -602,10 +608,22 @@ class X8664Emitter:
                         or reg_idx in vec_regs
                     ):
                         need_stack_slot.add(reg_idx)
+                has_param_class_mismatch = any(
+                    p.register in self._entry_live_registers
+                    and (
+                        plan.physical_register(p.register) is None
+                        or (
+                            (p.type is AssemblyType.F64)
+                            != plan.physical_register(p.register).startswith("xmm")
+                        )
+                    )
+                    for p in function.parameters
+                )
                 can_direct_params = (
                     function.result_width == 1
                     and not has_stack_params
                     and not (param_regs & need_stack_slot)
+                    and not has_param_class_mismatch
                 )
                 if not can_direct_params:
                     need_stack_slot.update(param_regs)
@@ -1540,7 +1558,7 @@ class X8664Emitter:
                         )
                         bitnet2b_header_emitted = True
 
-                    else:
+                    elif self.program.allow_fp_reassociation:
                         f64_mv_spec = match_f64_matvec_loop(
                             self,
                             function,

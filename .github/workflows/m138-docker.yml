@@ -15,14 +15,21 @@ on:
 jobs:
   docker-capability:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: pyproject.toml
       - name: Install test dependencies
         run: python -m pip install -e ".[dev]"
       - name: Docker version
         run: docker version
       - name: Focused provider and project proof
-        run: python -m pytest -q tests/test_s3_docker.py tests/test_project_container.py
+        run: python -m pytest -q --timeout=60 tests/test_s3_docker.py tests/test_project_container.py
       - name: Create deterministic S3 container fixture
         shell: bash
         run: |

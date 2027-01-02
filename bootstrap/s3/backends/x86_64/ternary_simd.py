@@ -2591,8 +2591,7 @@ def emit_f64_dot_kernel(
         for idx, xr in enumerate(live_xmms):
             off = idx * 16
             lines.append(f"    vmovdqu xmmword ptr [rsp + {off}], {xr}" if off else f"    vmovdqu xmmword ptr [rsp], {xr}")
-    from .vector_kernels_v170 import emit_fma_cached_check
-    lines.extend(emit_fma_cached_check(emitter, p, lbl_gfail))
+    lines.extend(_emit_avx2_cached_check(emitter, p, lbl_gfail))
 
     op_iv = _reg_location_operand(emitter, layout, spec.iv_reg, xmm_save_bytes=xmm_bytes)
     op_bnd = _reg_location_operand(emitter, layout, spec.bound_reg, xmm_save_bytes=xmm_bytes)
@@ -2661,17 +2660,29 @@ def emit_f64_dot_kernel(
         f"    mov rsi, {op_bref}",
         "    shl r9, 3",
         "    add rsi, r9",
-        _emit_load_f64_reg(emitter, layout, spec.acc_reg, "xmm4", live_xmms),
-        "    vxorpd ymm0, ymm0, ymm0",
-        "    vxorpd ymm1, ymm1, ymm1",
+        _emit_load_f64_reg(emitter, layout, spec.acc_reg, "xmm0", live_xmms),
         "    cmp rcx, 8",
         f"    jb {lbl_v4_chk}",
         "    .p2align 4, 0x90",
         f"{lbl_v8}:",
         "    vmovupd ymm2, ymmword ptr [rdi]",
-        "    vfmadd231pd ymm0, ymm2, ymmword ptr [rsi]",
-        "    vmovupd ymm3, ymmword ptr [rdi + 32]",
-        "    vfmadd231pd ymm1, ymm3, ymmword ptr [rsi + 32]",
+        "    vmulpd ymm2, ymm2, ymmword ptr [rsi]",
+        "    vaddsd xmm0, xmm0, xmm2",
+        "    vunpckhpd xmm3, xmm2, xmm2",
+        "    vaddsd xmm0, xmm0, xmm3",
+        "    vextractf128 xmm2, ymm2, 1",
+        "    vaddsd xmm0, xmm0, xmm2",
+        "    vunpckhpd xmm3, xmm2, xmm2",
+        "    vaddsd xmm0, xmm0, xmm3",
+        "    vmovupd ymm2, ymmword ptr [rdi + 32]",
+        "    vmulpd ymm2, ymm2, ymmword ptr [rsi + 32]",
+        "    vaddsd xmm0, xmm0, xmm2",
+        "    vunpckhpd xmm3, xmm2, xmm2",
+        "    vaddsd xmm0, xmm0, xmm3",
+        "    vextractf128 xmm2, ymm2, 1",
+        "    vaddsd xmm0, xmm0, xmm2",
+        "    vunpckhpd xmm3, xmm2, xmm2",
+        "    vaddsd xmm0, xmm0, xmm3",
         "    add rdi, 64",
         "    add rsi, 64",
         "    sub rcx, 8",
@@ -2681,17 +2692,18 @@ def emit_f64_dot_kernel(
         "    cmp rcx, 4",
         f"    jb {lbl_red}",
         "    vmovupd ymm2, ymmword ptr [rdi]",
-        "    vfmadd231pd ymm0, ymm2, ymmword ptr [rsi]",
+        "    vmulpd ymm2, ymm2, ymmword ptr [rsi]",
+        "    vaddsd xmm0, xmm0, xmm2",
+        "    vunpckhpd xmm3, xmm2, xmm2",
+        "    vaddsd xmm0, xmm0, xmm3",
+        "    vextractf128 xmm2, ymm2, 1",
+        "    vaddsd xmm0, xmm0, xmm2",
+        "    vunpckhpd xmm3, xmm2, xmm2",
+        "    vaddsd xmm0, xmm0, xmm3",
         "    add rdi, 32",
         "    add rsi, 32",
         "    sub rcx, 4",
         f"{lbl_red}:",
-        "    vaddpd ymm0, ymm0, ymm1",
-        "    vextractf128 xmm1, ymm0, 1",
-        "    vaddpd xmm0, xmm0, xmm1",
-        "    vunpckhpd xmm1, xmm0, xmm0",
-        "    vaddsd xmm0, xmm0, xmm1",
-        "    vaddsd xmm0, xmm0, xmm4",
         "    test rcx, rcx",
         f"    jz {lbl_done}",
         f"{lbl_tail}:",
@@ -2884,8 +2896,7 @@ def emit_f64_axpy_kernel(
         for idx, xr in enumerate(live_xmms):
             off = idx * 16
             lines.append(f"    vmovdqu xmmword ptr [rsp + {off}], {xr}" if off else f"    vmovdqu xmmword ptr [rsp], {xr}")
-    from .vector_kernels_v170 import emit_fma_cached_check
-    lines.extend(emit_fma_cached_check(emitter, p, lbl_gfail))
+    lines.extend(_emit_avx2_cached_check(emitter, p, lbl_gfail))
 
     op_iv = _reg_location_operand(emitter, layout, spec.iv_reg, xmm_save_bytes=xmm_bytes)
     op_bnd = _reg_location_operand(emitter, layout, spec.bound_reg, xmm_save_bytes=xmm_bytes)
@@ -2971,10 +2982,12 @@ def emit_f64_axpy_kernel(
         "    .p2align 4, 0x90",
         f"{lbl_v8}:",
         "    vmovupd ymm0, ymmword ptr [rdi]",
-        "    vfmadd231pd ymm0, ymm4, ymmword ptr [rsi]",
+        "    vmulpd ymm2, ymm4, ymmword ptr [rsi]",
+        "    vaddpd ymm0, ymm0, ymm2",
         "    vmovupd ymmword ptr [rdi], ymm0",
         "    vmovupd ymm1, ymmword ptr [rdi + 32]",
-        "    vfmadd231pd ymm1, ymm4, ymmword ptr [rsi + 32]",
+        "    vmulpd ymm3, ymm4, ymmword ptr [rsi + 32]",
+        "    vaddpd ymm1, ymm1, ymm3",
         "    vmovupd ymmword ptr [rdi + 32], ymm1",
         "    add rdi, 64",
         "    add rsi, 64",
@@ -2985,7 +2998,8 @@ def emit_f64_axpy_kernel(
         "    cmp rcx, 4",
         f"    jb {lbl_tail_chk}",
         "    vmovupd ymm0, ymmword ptr [rdi]",
-        "    vfmadd231pd ymm0, ymm4, ymmword ptr [rsi]",
+        "    vmulpd ymm2, ymm4, ymmword ptr [rsi]",
+        "    vaddpd ymm0, ymm0, ymm2",
         "    vmovupd ymmword ptr [rdi], ymm0",
         "    add rdi, 32",
         "    add rsi, 32",

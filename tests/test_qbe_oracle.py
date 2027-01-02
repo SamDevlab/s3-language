@@ -1289,7 +1289,7 @@ def _qbe_s3_runtime_assembly(optimization: OptimizationLevel) -> str:
         optimization=optimization,
     )
     assert runtime_provider.assembly is not None
-    return X8664Backend().generate(runtime_provider.assembly)
+    return X8664Backend(prune_unused_runtime=False).generate(runtime_provider.assembly)
 
 
 @pytest.mark.parametrize("optimization", [OptimizationLevel.O0, OptimizationLevel.O1])

@@ -13,6 +13,7 @@ from .ir import (
     IRBasicBlock,
     IRFunction,
     IRInstruction,
+    IRMemoryObject,
     IRModule,
     IROpcode,
     IRRegister,
@@ -808,8 +809,10 @@ def _inline_leaf_calls_in_function(
         return caller, False
 
     next_reg = max((r.index for r in caller.registers), default=-1) + 1
+    next_mem = max((m.index for m in caller.memory_objects), default=-1) + 1
     existing_blocks = {b.name for b in caller.blocks}
     new_registers = list(caller.registers)
+    new_memories = list(caller.memory_objects)
     blocks = list(caller.blocks)
     seq = 0
     inlined_count = 0
@@ -864,7 +867,39 @@ def _inline_leaf_calls_in_function(
                 reg_map[creg.index] = fresh
                 new_registers.append(IRRegister(fresh, creg.type))
 
+            return_count = sum(
+                1
+                for cb in callee.blocks
+                for cins in cb.instructions
+                if cins.opcode is IROpcode.RETURN
+            )
+            ret_mem_idx: int | None = None
+            zero_reg_idx: int | None = None
+            if return_count > 1:
+                ret_mem_idx = next_mem
+                next_mem += 1
+                new_memories.append(
+                    IRMemoryObject(
+                        ret_mem_idx,
+                        callee.return_type,
+                        1,
+                        mutable=True,
+                    )
+                )
+                zero_reg_idx = next_reg
+                next_reg += 1
+                new_registers.append(IRRegister(zero_reg_idx, IRType.TRYTE))
+
             prefix_insns = list(blk.instructions[:call_pos])
+            if zero_reg_idx is not None:
+                prefix_insns.append(
+                    IRInstruction(
+                        IROpcode.CONST,
+                        result=zero_reg_idx,
+                        immediate=0,
+                        location=call_ins.location,
+                    )
+                )
             for param, arg_reg in zip(callee.parameters, call_ins.operands):
                 prefix_insns.append(
                     IRInstruction(
@@ -888,14 +923,24 @@ def _inline_leaf_calls_in_function(
                 new_cinsns: list[IRInstruction] = []
                 for cins in cb.instructions:
                     if cins.opcode is IROpcode.RETURN and len(cins.operands) == 1:
-                        new_cinsns.append(
-                            IRInstruction(
-                                IROpcode.MOVE,
-                                result=call_ins.result,
-                                operands=(reg_map[cins.operands[0]],),
-                                location=cins.location,
+                        if ret_mem_idx is not None and zero_reg_idx is not None:
+                            new_cinsns.append(
+                                IRInstruction(
+                                    IROpcode.STORE,
+                                    operands=(zero_reg_idx, reg_map[cins.operands[0]]),
+                                    memory=ret_mem_idx,
+                                    location=cins.location,
+                                )
                             )
-                        )
+                        else:
+                            new_cinsns.append(
+                                IRInstruction(
+                                    IROpcode.MOVE,
+                                    result=call_ins.result,
+                                    operands=(reg_map[cins.operands[0]],),
+                                    location=cins.location,
+                                )
+                            )
                         new_cinsns.append(
                             IRInstruction(
                                 IROpcode.JUMP,
@@ -927,7 +972,23 @@ def _inline_leaf_calls_in_function(
                     IRBasicBlock(cloned_names[cb.name], tuple(new_cinsns))
                 )
 
-            cont_blk = IRBasicBlock(cont_name, blk.instructions[call_pos + 1:])
+            cont_prefix = (
+                (
+                    IRInstruction(
+                        IROpcode.LOAD,
+                        result=call_ins.result,
+                        operands=(zero_reg_idx,),
+                        memory=ret_mem_idx,
+                        location=call_ins.location,
+                    ),
+                )
+                if ret_mem_idx is not None and zero_reg_idx is not None
+                else ()
+            )
+            cont_blk = IRBasicBlock(
+                cont_name,
+                cont_prefix + blk.instructions[call_pos + 1:],
+            )
             blocks[b_idx : b_idx + 1] = [prefix_blk, *cloned_blocks, cont_blk]
             total_insns += callee_insns + len(callee.parameters)
             inlined_count += 1
@@ -940,6 +1001,7 @@ def _inline_leaf_calls_in_function(
         replace(
             caller,
             registers=tuple(new_registers),
+            memory_objects=tuple(new_memories),
             blocks=tuple(blocks),
         ),
         True,
@@ -989,10 +1051,20 @@ def _run_ssa_optimizations(
     optimized = ssa_fn.to_ir()
     if _has_undefined_register_use(optimized):
         return function
+    if _has_return_instruction(function) and not _has_return_instruction(optimized):
+        return function
     return replace(
         optimized,
         external=function.external,
         exported=function.exported,
+    )
+
+
+def _has_return_instruction(function: IRFunction) -> bool:
+    return any(
+        instruction.opcode is IROpcode.RETURN
+        for block in function.blocks
+        for instruction in block.instructions
     )
 
 
@@ -1121,6 +1193,7 @@ def _o1_passes(
     preserve_memory_observability: bool = False,
     allow_fp_reassociation: bool = False,
     enable_auto_vectorize: bool = True,
+    unroll_small_loops: bool = True,
 ) -> tuple[_FunctionPass, ...]:
     auto_vec_passes: tuple[_FunctionPass, ...] = (
         (
@@ -1138,11 +1211,16 @@ def _o1_passes(
         else ()
     )
     if not preserve_memory_observability:
+        unroll_pass: tuple[_FunctionPass, ...] = (
+            (_FunctionPass("unroll-sroa-fold", _unroll_and_sroa_pipeline),)
+            if unroll_small_loops
+            else ()
+        )
         return (
             _O1_PASSES[0],
             _O1_PASSES[1],
             _O1_PASSES[2],
-            _FunctionPass("unroll-sroa-fold", _unroll_and_sroa_pipeline),
+            *unroll_pass,
             _O1_PASSES[3],
             _FunctionPass("promote-scalar-memory", _promote_slice_function_scalars),
             _O1_PASSES[4],
@@ -1175,6 +1253,7 @@ def optimize_ir(
     preserve_memory_observability: bool = False,
     allow_fp_reassociation: bool = False,
     enable_auto_vectorize: bool = True,
+    unroll_small_loops: bool = True,
 ) -> IRModule:
     selected = OptimizationLevel.parse(level)
     verify_ir(module)
@@ -1186,6 +1265,7 @@ def optimize_ir(
             preserve_memory_observability=preserve_memory_observability,
             allow_fp_reassociation=allow_fp_reassociation,
             enable_auto_vectorize=enable_auto_vectorize,
+            unroll_small_loops=unroll_small_loops,
         )
     ).run(module)
     if not preserve_memory_observability:
@@ -1195,6 +1275,7 @@ def optimize_ir(
                 preserve_memory_observability=False,
                 allow_fp_reassociation=allow_fp_reassociation,
                 enable_auto_vectorize=enable_auto_vectorize,
+                unroll_small_loops=unroll_small_loops,
             )
             final_fns: list[IRFunction] = []
             for fn in inlined_module.functions:
