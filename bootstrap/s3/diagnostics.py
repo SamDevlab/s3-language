@@ -243,14 +243,25 @@ class DiagnosticSource:
                 raise ValueError("end column must not precede start column")
 
     @classmethod
-    def from_location(cls, location: SourceLocation) -> DiagnosticSource:
+    def from_location(
+        cls,
+        location: SourceLocation,
+        *,
+        include_span: bool = False,
+    ) -> DiagnosticSource:
+        if include_span:
+            return cls(
+                offset=location.offset,
+                line=location.line,
+                column=location.column,
+                end_offset=location.end_offset,
+                end_line=location.end_line,
+                end_column=location.end_column,
+            )
         return cls(
             offset=location.offset,
             line=location.line,
             column=location.column,
-            end_offset=location.end_offset,
-            end_line=location.end_line,
-            end_column=location.end_column,
         )
 
     def to_dict(self) -> dict[str, int]:
@@ -527,6 +538,7 @@ def diagnostic_from_exception(
     error: Exception,
     *,
     file: str | None = None,
+    include_span: bool = False,
 ) -> Diagnostic:
     """Convert an annotated public exception without parsing its message."""
 
@@ -566,7 +578,7 @@ def diagnostic_from_exception(
     location = getattr(error, "location", None)
     source = context.pop("source", None)
     if source is None and isinstance(location, SourceLocation):
-        source = DiagnosticSource.from_location(location)
+        source = DiagnosticSource.from_location(location, include_span=include_span)
     if source is not None and not isinstance(source, DiagnosticSource):
         raise TypeError("diagnostic source context must be a DiagnosticSource")
     context_file = context.pop("file", None)

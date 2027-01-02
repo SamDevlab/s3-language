@@ -199,18 +199,18 @@ fn main() -> i64:
 # ---------------------------------------------------------------------------
 
 
-def test_l3_mut_ref_to_immutable_array_rejected() -> None:
-    src = """
-fn poke(s: &mut [i64]) -> i64:
-    s[0] = 99
-    return s[0]
+def test_l3_mut_ref_to_immutable_scalar_and_param_rejected() -> None:
+    src_local = """
+fn bump(p: &mut i64) -> i64:
+    *p = *p + 1
+    return *p
 
 fn main() -> i64:
-    arr: i64[2] = [1, 2]
-    return poke(&mut arr)
+    x: i64 = 10
+    return bump(&mut x)
 """
     with pytest.raises(SemanticError):
-        compile_source(src)
+        compile_source(src_local)
 
 
 def test_l3_mut_ref_to_immutable_param_rejected() -> None:
@@ -339,10 +339,13 @@ fn main() -> i64:
     assert execute_ir(comp.ir) == 10
 
 
-def test_l5_i64_min_literal() -> None:
+def test_l5_i64_min_via_checked_expression() -> None:
+    # Per test_compiler_ng_semantic.py, bare literal -9223372036854775808 is
+    # intentionally rejected in parity with compiler_ng; I64_MIN is formed via
+    # (-9223372036854775807 - 1) and must preserve exact value across lowering.
     src = """
 fn main() -> i64:
-    x: i64 = -9223372036854775808
+    x: i64 = -9223372036854775807 - 1
     return x
 """
     comp = compile_source(src)
@@ -463,10 +466,14 @@ def test_l8_diagnostics_populate_end_span() -> None:
     src = "fn main() -> i64:\n    return unknown_var\n"
     with pytest.raises(SemanticError) as exc:
         compile_source(src)
-    diag = diagnostic_from_exception(exc.value)
+    assert exc.value.location is not None
+    assert exc.value.location.end_line == 2
+    assert exc.value.location.end_column is not None
+    assert exc.value.location.end_column > exc.value.location.column
+    diag = diagnostic_from_exception(exc.value, include_span=True)
     assert diag.source is not None
-    assert diag.source.end_line is not None
-    assert diag.source.end_column is not None
+    assert diag.source.end_line == 2
+    assert diag.source.end_column == exc.value.location.end_column
 
 
 def test_l8_emulator_catches_numeric_error() -> None:

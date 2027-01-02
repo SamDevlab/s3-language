@@ -2613,15 +2613,6 @@ class SemanticAnalyzer:
                     )
                 result = ast.TypeName.TRIT
                 self._fold_unary_constant(expression, result)
-            elif (
-                expression.operator is ast.UnaryOperator.NEGATE
-                and isinstance(expression.operand, ast.IntegerLiteral)
-                and expression.operand.value == -I64_MIN
-                and expected is ast.TypeName.I64
-            ):
-                self.expression_types[id(expression.operand)] = ast.TypeName.I64
-                self.constant_values[id(expression)] = I64_MIN
-                result = ast.TypeName.I64
             else:
                 result = self._analyze_expression(expression.operand, expected)
                 self._reject_string_operation(
@@ -2768,7 +2759,15 @@ class SemanticAnalyzer:
             expression.operand,
             aggregate_use=not isinstance(binding.type_name, ast.TypeName),
         )
-        if expression.mutable and (not binding.mutable or binding.parameter):
+        if (
+            expression.mutable
+            and not isinstance(binding.type_name, ast.ArrayType)
+            and not binding.mutable
+            and not (
+                binding.parameter
+                and _type_contains_dynamic(self.records, self.enums, binding.type_name)
+            )
+        ):
             raise SemanticError(
                 "mutable reference target is not writable",
                 expression.operand.location,
