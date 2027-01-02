@@ -247,11 +247,15 @@ def test_poisson_2d_csr_v4_simd_budget_and_gcc_parity(tmp_path: Path) -> None:
     core_src = (REPO_ROOT / "examples/horizons_v3/s3_sci_core.s3").read_text(encoding="utf-8")
     app_src = (REPO_ROOT / "examples/horizons_v4/s3_sci_numerics_v5.s3").read_text(encoding="utf-8")
 
-    # Compile GCC -O3 reference once
+    # Compile strict IEEE-754 GCC -O3 reference once (disable FMA contraction so
+    # GCC 15+ x86-64-v3 matches strict non-reassociated S3 bit-for-bit).
     c_path = tmp_path / "gcc_csr.c"
     gcc_so = tmp_path / "libgcc_csr.so"
     c_path.write_text(GCC_CSR_JACOBI_C, encoding="utf-8")
-    subprocess.run(["gcc", "-O3", "-shared", "-fPIC", str(c_path), "-o", str(gcc_so)], check=True)
+    subprocess.run(
+        ["gcc", "-O3", "-ffp-contract=off", "-shared", "-fPIC", str(c_path), "-o", str(gcc_so)],
+        check=True,
+    )
     glib = ctypes.CDLL(str(gcc_so))
     I_PTR = ctypes.POINTER(ctypes.c_int64)
     D_PTR = ctypes.POINTER(ctypes.c_double)

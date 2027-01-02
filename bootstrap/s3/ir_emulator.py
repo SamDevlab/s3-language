@@ -49,21 +49,21 @@ class IRExecutionError(RuntimeError):
     pass
 
 
-@dataclass
+@dataclass(slots=True)
 class _Cell:
     value: object = None
     initialized: bool = False
     mutable: bool = True
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class ReferenceValue:
     cell: _Cell
     offset: int
     mutable: bool
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class SliceValue:
     cells: tuple[_Cell, ...]
     offset: int
@@ -71,7 +71,7 @@ class SliceValue:
     mutable: bool
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class AggregateReferenceValue:
     """Read-only view of one nominal record's existing storage cells."""
 
@@ -88,7 +88,7 @@ class AggregateReferenceValue:
         )
 
 
-@dataclass
+@dataclass(slots=True)
 class _Frame:
     function: IRFunction
     registers: dict[int, _Cell]
@@ -232,33 +232,53 @@ def _execute_function(
     static_strings,
     host_context,
     execution_observer=None,
+    _fn_cache=None,
 ):
     if execution_observer is not None:
         execution_observer.function_call(caller, function)
-    registers = {r.index: _Cell(mutable=True) for r in function.registers}
+    if _fn_cache is None:
+        _fn_cache = {}
+    fn_key = id(function)
+    cached = _fn_cache.get(fn_key)
+    if cached is None:
+        reg_indices = tuple(r.index for r in function.registers)
+        register_types = {r.index: r.type for r in function.registers}
+        mem_specs = tuple((obj.index, obj.length, obj.mutable) for obj in function.memory_objects)
+        memory_types = {obj.index: obj.element_type for obj in function.memory_objects}
+        param_regs = tuple(p.register for p in function.parameters)
+        blocks = {block.name: block.instructions for block in function.blocks}
+        builtin_cache: dict[str, bool] = {}
+        cached = (reg_indices, register_types, mem_specs, memory_types, param_regs, blocks, builtin_cache)
+        _fn_cache[fn_key] = cached
+    else:
+        reg_indices, register_types, mem_specs, memory_types, param_regs, blocks, builtin_cache = cached
+
+    registers = {idx: _Cell(None, False, True) for idx in reg_indices}
     memory = {
-        obj.index: [_Cell(mutable=obj.mutable) for _ in range(obj.length)]
-        for obj in function.memory_objects
+        m_idx: [_Cell(None, False, m_mut) for _ in range(m_len)]
+        for m_idx, m_len, m_mut in mem_specs
     }
-    register_types = {r.index: r.type for r in function.registers}
-    memory_types = {obj.index: obj.element_type for obj in function.memory_objects}
     frame = _Frame(function, registers, memory, register_types, memory_types)
-    for parameter, value in zip(function.parameters, arguments, strict=True):
-        frame.registers[parameter.register].value = value
-        frame.registers[parameter.register].initialized = True
-    blocks = {block.name: block for block in function.blocks}
+    if len(param_regs) != len(arguments):
+        raise ValueError("argument count mismatch")
+    for p_reg, value in zip(param_regs, arguments):
+        cell = registers[p_reg]
+        cell.value = value
+        cell.initialized = True
+    block_insns = blocks[frame.block]
     while True:
         if execution_observer is not None:
             execution_observer.instruction(function, frame.block, frame.index)
-        block = blocks[frame.block]
-        instruction = block.instructions[frame.index]
+        instruction = block_insns[frame.index]
         op = instruction.opcode
         if op is IROpcode.CONST:
-            frame.registers[instruction.result].value = instruction.immediate
-            frame.registers[instruction.result].initialized = True
+            cell = registers[instruction.result]
+            cell.value = instruction.immediate
+            cell.initialized = True
         elif op is IROpcode.CONST_STR:
-            frame.registers[instruction.result].value = static_strings[instruction.static_string]
-            frame.registers[instruction.result].initialized = True
+            cell = registers[instruction.result]
+            cell.value = static_strings[instruction.static_string]
+            cell.initialized = True
         elif op is IROpcode.MOVE:
             src = _read(frame, instruction.operands[0])
             _write(frame, instruction.result, src)
@@ -301,14 +321,20 @@ def _execute_function(
             left = _read(frame, instruction.operands[0])
             right = _read(frame, instruction.operands[1])
             relation = instruction.immediate
-            truth = {
-                0: left == right,
-                1: left != right,
-                2: left < right,
-                3: left <= right,
-                4: left > right,
-                5: left >= right,
-            }[relation]
+            if relation == 0:
+                truth = left == right
+            elif relation == 1:
+                truth = left != right
+            elif relation == 2:
+                truth = left < right
+            elif relation == 3:
+                truth = left <= right
+            elif relation == 4:
+                truth = left > right
+            elif relation == 5:
+                truth = left >= right
+            else:
+                raise KeyError(relation)
             _write(frame, instruction.result, -1 if truth else 0)
         elif op is IROpcode.CONVERT:
             source_type = register_types[instruction.operands[0]]
@@ -508,12 +534,16 @@ def _execute_function(
             _write(frame, instruction.result, acc)
         elif op is IROpcode.CALL:
             args = tuple(_read(frame, reg) for reg in instruction.operands)
-            signature = DYNAMIC_BUILTIN_SIGNATURES.get(instruction.callee or "")
-            if signature is None:
-                signature = BITWISE_INTRINSIC_SIGNATURES.get(instruction.callee or "")
-            if signature is None:
-                signature = composite_vector_runtime_signature(instruction.callee or "")
-            if signature is not None:
+            callee_name = instruction.callee or ""
+            is_builtin = builtin_cache.get(callee_name)
+            if is_builtin is None:
+                is_builtin = (
+                    callee_name in DYNAMIC_BUILTIN_SIGNATURES
+                    or callee_name in BITWISE_INTRINSIC_SIGNATURES
+                    or composite_vector_runtime_signature(callee_name) is not None
+                )
+                builtin_cache[callee_name] = is_builtin
+            if is_builtin:
                 result = _execute_dynamic_builtin(
                     instruction.callee,
                     args,
@@ -529,6 +559,7 @@ def _execute_function(
                     static_strings,
                     host_context,
                     execution_observer,
+                    _fn_cache,
                 )
             if instruction.results:
                 values = result if isinstance(result, tuple) and len(instruction.results) > 1 else (result,)
@@ -543,9 +574,25 @@ def _execute_function(
                 execution_observer.function_return(caller, function, result)
             return result
         elif op is IROpcode.JUMP:
-            frame.block, frame.index = instruction.targets[0], 0; continue
+            target_name = instruction.targets[0]
+            frame.block = target_name
+            frame.index = 0
+            block_insns = blocks[target_name]
+            continue
         elif op is IROpcode.BRANCH3:
-            value = _read(frame, instruction.operands[0]); frame.block, frame.index = instruction.targets[{ -1: 0, 0: 1, 1: 2}[value]], 0; continue
+            value = _read(frame, instruction.operands[0])
+            if value == -1:
+                target_name = instruction.targets[0]
+            elif value == 0:
+                target_name = instruction.targets[1]
+            elif value == 1:
+                target_name = instruction.targets[2]
+            else:
+                raise KeyError(value)
+            frame.block = target_name
+            frame.index = 0
+            block_insns = blocks[target_name]
+            continue
         else:
             raise IRExecutionError(f"unsupported IR opcode {op}")
         frame.index += 1

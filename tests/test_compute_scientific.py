@@ -475,8 +475,17 @@ def test_scientific_host_demo_runs_without_python_or_compiler(native_artifacts, 
             target.parent.mkdir(parents=True, exist_ok=True)
             if not target.exists():
                 shutil.copy2(dependency.resolve(), target)
-    assert not (fs / "usr").exists()
+    # Minimal rootfs must contain no tools/compilers/headers; on usrmerge distros
+    # (e.g. Ubuntu 26.04), ldd paths may resolve under /usr/lib* for libc only.
+    assert not (fs / "usr" / "bin").exists()
+    assert not (fs / "usr" / "include").exists()
     assert not (fs / "opt").exists()
+    if (fs / "usr").exists():
+        usr_files = [p for p in (fs / "usr").rglob("*") if p.is_file()]
+        assert all(
+            p.relative_to(fs / "usr").parts[0].startswith("lib") and ".so" in p.name
+            for p in usr_files
+        ), usr_files
     try:
         result = subprocess.run(
             [

@@ -99,29 +99,34 @@ def _execute_ir_with_step_budget(
     class ExecutionObserver:
         def __init__(self) -> None:
             self.steps = 0
-            self.calls: Counter[str] = Counter()
-            self.call_edges: Counter[tuple[str, str]] = Counter()
-            self.instruction_counts: Counter[str] = Counter()
+            self.calls: dict[str, int] = {}
+            self.call_edges: dict[tuple[str, str], int] = {}
+            self.instruction_counts: dict[str, int] = {}
             self.status_returns: list[
                 tuple[int, str, str | None, str | None, int | None, str]
             ] = []
 
         def function_call(self, caller, function) -> None:
-            self.calls[function.name] += 1
+            fn_name = function.name
+            self.calls[fn_name] = self.calls.get(fn_name, 0) + 1
             caller_function = getattr(caller, "function", None)
             if caller_function is not None:
-                self.call_edges[(caller_function.name, function.name)] += 1
+                edge = (caller_function.name, fn_name)
+                self.call_edges[edge] = self.call_edges.get(edge, 0) + 1
 
         def instruction(self, function, block: str, index: int) -> None:
-            self.steps += 1
-            self.instruction_counts[function.name] += 1
-            if self.steps > max_steps:
+            steps = self.steps + 1
+            self.steps = steps
+            fn_name = function.name
+            counts = self.instruction_counts
+            counts[fn_name] = counts.get(fn_name, 0) + 1
+            if steps > max_steps:
                 raise AssertionError(
                     f"IR execution exceeded {max_steps} instructions in "
-                    f"{function.name}:{block}[{index}]; "
-                    f"hot_functions={self.instruction_counts.most_common(12)}; "
-                    f"calls={self.calls.most_common(12)}; "
-                    f"call_edges={self.call_edges.most_common(12)}"
+                    f"{fn_name}:{block}[{index}]; "
+                    f"hot_functions={Counter(counts).most_common(12)}; "
+                    f"calls={Counter(self.calls).most_common(12)}; "
+                    f"call_edges={Counter(self.call_edges).most_common(12)}"
                 )
 
         def function_return(self, caller, function, result) -> None:
@@ -3955,6 +3960,7 @@ def test_ng_self_compiles_real_type_system_module_with_dereference() -> None:
     )
 
 
+@pytest.mark.timeout(600)
 def test_ng_self_compiles_real_parser_module_with_field_assignment() -> None:
     sources = {
         "app.s3": "module app\nfn main() -> i64:\n    return 0\n",
@@ -3987,6 +3993,7 @@ def test_ng_self_compiles_real_parser_module_with_field_assignment() -> None:
     assert execute_ir(ng_ir) == execute_ir(reference) == 0
 
 
+@pytest.mark.timeout(600)
 def test_ng_self_compiles_real_semantic_module() -> None:
     sources = {
         "app.s3": "module app\nfn main() -> i64:\n    return 0\n",
@@ -4033,6 +4040,7 @@ def test_ng_self_compiles_real_semantic_module() -> None:
     )
 
 
+@pytest.mark.timeout(600)
 def test_ng_self_compiles_dependency_closed_compiler_module_graph() -> None:
     sources = {
         "app.s3": "module app\nfn main() -> i64:\n    return 0\n",

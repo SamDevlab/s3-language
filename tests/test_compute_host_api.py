@@ -498,8 +498,17 @@ def test_host_demo_runs_in_minimal_rootfs_without_build_tools(
             if not target.exists():
                 shutil.copy2(dependency.resolve(), target)
 
-    assert not (root / "usr").exists()
+    # Minimal rootfs must contain no tools/compilers/headers; on usrmerge distros
+    # (e.g. Ubuntu 26.04), ldd paths may resolve under /usr/lib* for libc only.
+    assert not (root / "usr" / "bin").exists()
+    assert not (root / "usr" / "include").exists()
     assert not (root / "opt").exists()
+    if (root / "usr").exists():
+        usr_files = [p for p in (root / "usr").rglob("*") if p.is_file()]
+        assert all(
+            p.relative_to(root / "usr").parts[0].startswith("lib") and ".so" in p.name
+            for p in usr_files
+        ), usr_files
     toolkit = create_cellular_toolkit(backend="native")
     try:
         for kernel in KERNELS:
