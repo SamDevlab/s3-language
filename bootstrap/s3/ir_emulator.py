@@ -6,6 +6,7 @@ import math
 from collections.abc import Sequence
 from dataclasses import dataclass
 from fractions import Fraction
+from itertools import repeat
 
 from .ir import (
     BITWISE_INTRINSIC_SIGNATURES,
@@ -284,21 +285,33 @@ def _execute_function(
     cached = _fn_cache.get(fn_key)
     if cached is None:
         reg_indices = tuple(r.index for r in function.registers)
-        register_types = {r.index: r.type for r in function.registers}
+        n_regs = len(reg_indices)
+        contiguous = reg_indices == tuple(range(n_regs))
+        if contiguous:
+            register_types = tuple(r.type for r in function.registers)
+        else:
+            register_types = {r.index: r.type for r in function.registers}
         mem_specs = tuple((obj.index, obj.length, obj.mutable) for obj in function.memory_objects)
         memory_types = {obj.index: obj.element_type for obj in function.memory_objects}
         param_regs = tuple(p.register for p in function.parameters)
         blocks = {block.name: block.instructions for block in function.blocks}
-        cached = (reg_indices, register_types, mem_specs, memory_types, param_regs, blocks)
+        cached = (contiguous, n_regs, reg_indices, register_types, mem_specs, memory_types, param_regs, blocks)
         _fn_cache[fn_key] = cached
     else:
-        reg_indices, register_types, mem_specs, memory_types, param_regs, blocks = cached
+        contiguous, n_regs, reg_indices, register_types, mem_specs, memory_types, param_regs, blocks = cached
 
-    registers = {idx: _Cell(None, False, True) for idx in reg_indices}
-    memory = {
-        m_idx: [_Cell(None, False, m_mut) for _ in range(m_len)]
-        for m_idx, m_len, m_mut in mem_specs
-    }
+    if contiguous:
+        registers = list(map(_Cell, repeat(None, n_regs)))
+    else:
+        registers = {}
+        for r_idx in reg_indices:
+            registers[r_idx] = _Cell(None, False, True)
+    if mem_specs:
+        memory = {}
+        for m_idx, m_len, m_mut in mem_specs:
+            memory[m_idx] = list(map(_Cell, repeat(None, m_len), repeat(False, m_len), repeat(m_mut, m_len)))
+    else:
+        memory = {}
     frame = _Frame(function, registers, memory, register_types, memory_types)
     if len(param_regs) != len(arguments):
         raise ValueError("argument count mismatch")
