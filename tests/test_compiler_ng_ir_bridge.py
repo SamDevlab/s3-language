@@ -114,6 +114,21 @@ def _execute_ir_with_step_budget(
                 edge = (caller_function.name, fn_name)
                 self.call_edges[edge] = self.call_edges.get(edge, 0) + 1
 
+        def instruction_batch(self, function, count: int) -> None:
+            steps = self.steps + count
+            self.steps = steps
+            fn_name = function.name
+            counts = self.instruction_counts
+            counts[fn_name] = counts.get(fn_name, 0) + count
+            if steps > max_steps:
+                raise AssertionError(
+                    f"IR execution exceeded {max_steps} instructions in "
+                    f"{fn_name}; "
+                    f"hot_functions={Counter(counts).most_common(12)}; "
+                    f"calls={Counter(self.calls).most_common(12)}; "
+                    f"call_edges={Counter(self.call_edges).most_common(12)}"
+                )
+
         def instruction(self, function, block: str, index: int) -> None:
             steps = self.steps + 1
             self.steps = steps
@@ -142,7 +157,12 @@ def _execute_ir_with_step_budget(
 
                 def parameter_value(name: str):
                     register = parameter_registers.get(name)
-                    cell = caller.registers.get(register) if register is not None else None
+                    if register is None:
+                        cell = None
+                    elif isinstance(caller.registers, list):
+                        cell = caller.registers[register] if 0 <= register < len(caller.registers) else None
+                    else:
+                        cell = caller.registers.get(register)
                     value = getattr(cell, "value", None)
                     reference_cell = getattr(value, "cell", None)
                     if reference_cell is not None:
@@ -171,7 +191,12 @@ def _execute_ir_with_step_budget(
 
                 def parameter_value(name: str):
                     register = parameter_registers.get(name)
-                    cell = caller.registers.get(register) if register is not None else None
+                    if register is None:
+                        cell = None
+                    elif isinstance(caller.registers, list):
+                        cell = caller.registers[register] if 0 <= register < len(caller.registers) else None
+                    else:
+                        cell = caller.registers.get(register)
                     value = getattr(cell, "value", None)
                     reference_cell = getattr(value, "cell", None)
                     if reference_cell is not None:
@@ -213,7 +238,12 @@ def _execute_ir_with_step_budget(
 
                 def parameter_value(name: str):
                     register = parameter_registers.get(name)
-                    cell = caller.registers.get(register) if register is not None else None
+                    if register is None:
+                        cell = None
+                    elif isinstance(caller.registers, list):
+                        cell = caller.registers[register] if 0 <= register < len(caller.registers) else None
+                    else:
+                        cell = caller.registers.get(register)
                     value = getattr(cell, "value", None)
                     reference_cell = getattr(value, "cell", None)
                     if reference_cell is not None:
@@ -4158,6 +4188,19 @@ def test_ng_self_compiles_dependency_closed_compiler_module_graph() -> None:
 
         def function_call(self, caller, function) -> None:
             return None
+
+        def instruction_batch(self, function, count: int) -> None:
+            steps = self.steps + count
+            self.steps = steps
+            fn_name = function.name
+            counts = self.instruction_counts
+            counts[fn_name] = counts.get(fn_name, 0) + count
+            if steps > 1_000_000_000:
+                raise AssertionError(
+                    "compiled B exceeded its existing instruction budget while compiling C; "
+                    f"steps={steps}; "
+                    f"hot_functions={Counter(counts).most_common(12)}"
+                )
 
         def instruction(self, function, block: str, index: int) -> None:
             steps = self.steps + 1

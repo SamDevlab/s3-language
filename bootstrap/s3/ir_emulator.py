@@ -321,8 +321,10 @@ def _execute_function(
         cell.initialized = True
     block_name = "entry"
     idx = 0
+    seg_start = 0
     block_insns = blocks[block_name]
-    obs_inst = execution_observer.instruction if execution_observer is not None else None
+    obs_batch = getattr(execution_observer, "instruction_batch", None) if execution_observer is not None else None
+    obs_inst = None if obs_batch is not None else (execution_observer.instruction if execution_observer is not None else None)
     OP_CONST = IROpcode.CONST
     OP_MOVE = IROpcode.MOVE
     OP_JUMP = IROpcode.JUMP
@@ -350,7 +352,8 @@ def _execute_function(
     i64_min = I64_MIN
     i64_max = I64_MAX
     if _limit_state is not None and _limit_state[3] is not None:
-        obs_inst = _make_limited_observer(_limit_state, obs_inst)
+        obs_batch = None
+        obs_inst = _make_limited_observer(_limit_state, execution_observer.instruction if execution_observer is not None else None)
     while True:
         if obs_inst is not None:
             obs_inst(function, block_name, idx)
@@ -373,11 +376,17 @@ def _execute_function(
             else:
                 _store_value(registers[res_reg], val, register_types[res_reg])
         elif op is OP_JUMP:
+            if obs_batch is not None:
+                obs_batch(function, idx - seg_start + 1)
+                seg_start = 0
             block_name = instruction.targets[0]
             block_insns = blocks[block_name]
             idx = 0
             continue
         elif op is OP_BRANCH3:
+            if obs_batch is not None:
+                obs_batch(function, idx - seg_start + 1)
+                seg_start = 0
             c0 = registers[instruction.operands[0]]
             if not c0.initialized:
                 raise IRExecutionError(f"uninitialized register r{instruction.operands[0]}")
@@ -394,6 +403,9 @@ def _execute_function(
             idx = 0
             continue
         elif op is OP_CALL:
+            if obs_batch is not None:
+                obs_batch(function, idx - seg_start + 1)
+                seg_start = idx + 1
             arg_list = []
             for reg in instruction.operands:
                 ac = registers[reg]
@@ -509,6 +521,8 @@ def _execute_function(
             else:
                 _store_value(registers[res_reg], res_val, register_types[res_reg])
         elif op is OP_RETURN:
+            if obs_batch is not None:
+                obs_batch(function, idx - seg_start + 1)
             ops = instruction.operands
             if len(ops) == 1:
                 rc = registers[ops[0]]
