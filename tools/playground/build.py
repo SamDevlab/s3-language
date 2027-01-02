@@ -68,6 +68,7 @@ _SLIM_EXCLUDED_FILES = frozenset({
     "bootstrap/s3/generic_verifier.py",
     "bootstrap/s3/ir_serialization.py",
     "bootstrap/s3/module_compilation.py",
+    "bootstrap/s3/module_graph.py",
     "bootstrap/s3/numeric_abi.py",
     "bootstrap/s3/package_dependencies.py",
     "bootstrap/s3/package_signatures.py",

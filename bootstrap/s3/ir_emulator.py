@@ -6,6 +6,7 @@ import math
 from collections.abc import Sequence
 from dataclasses import dataclass
 from fractions import Fraction
+from itertools import repeat
 
 from .ir import (
     BITWISE_INTRINSIC_SIGNATURES,
@@ -128,6 +129,8 @@ def execute_ir(
     host_context: HostExecutionContext | None = None,
     arguments: Sequence[object] = (),
     verify: bool = True,
+    max_frames: int | None = None,
+    max_instructions: int | None = None,
 ) -> object:
     """Execute one IR function, optionally passing numeric slice arguments.
 
@@ -214,6 +217,11 @@ def execute_ir(
         if parameter.reference_mutable:
             mutable_slices.append((argument, cells))
 
+    if max_frames is not None and (isinstance(max_frames, bool) or not isinstance(max_frames, int) or max_frames < 1):
+        raise IRExecutionError("max_frames must be a positive integer")
+    if max_instructions is not None and (isinstance(max_instructions, bool) or not isinstance(max_instructions, int) or max_instructions < 1):
+        raise IRExecutionError("max_instructions must be a positive integer")
+    limit_state = [1, 0, max_frames, max_instructions] if (max_frames is not None or max_instructions is not None) else None
     try:
         return _execute_function(
             functions,
@@ -222,6 +230,7 @@ def execute_ir(
             (),
             static_strings,
             context,
+            _limit_state=limit_state,
         )
     finally:
         for target, cells in mutable_slices:
@@ -241,6 +250,22 @@ def _coerce_host_slice_value(value: object, target: IRType) -> object:
     raise IRExecutionError(f"host slices do not support element type {target.value}")
 
 
+def _make_limited_observer(limit_state: list, prev_obs):
+    lim_inst = limit_state[3]
+
+    def _limited_obs(fn, bname, bidx):
+        step = limit_state[1] + 1
+        if step > lim_inst:
+            raise IRExecutionError(
+                f"instruction limit {lim_inst} exceeded in function '{fn.name}'"
+            )
+        limit_state[1] = step
+        if prev_obs is not None:
+            prev_obs(fn, bname, bidx)
+
+    return _limited_obs
+
+
 def _execute_function(
     functions,
     function,
@@ -250,6 +275,7 @@ def _execute_function(
     host_context,
     execution_observer=None,
     _fn_cache=None,
+    _limit_state=None,
 ):
     if execution_observer is not None:
         execution_observer.function_call(caller, function)
@@ -259,21 +285,33 @@ def _execute_function(
     cached = _fn_cache.get(fn_key)
     if cached is None:
         reg_indices = tuple(r.index for r in function.registers)
-        register_types = {r.index: r.type for r in function.registers}
+        n_regs = len(reg_indices)
+        contiguous = reg_indices == tuple(range(n_regs))
+        if contiguous:
+            register_types = tuple(r.type for r in function.registers)
+        else:
+            register_types = {r.index: r.type for r in function.registers}
         mem_specs = tuple((obj.index, obj.length, obj.mutable) for obj in function.memory_objects)
         memory_types = {obj.index: obj.element_type for obj in function.memory_objects}
         param_regs = tuple(p.register for p in function.parameters)
         blocks = {block.name: block.instructions for block in function.blocks}
-        cached = (reg_indices, register_types, mem_specs, memory_types, param_regs, blocks)
+        cached = (contiguous, n_regs, reg_indices, register_types, mem_specs, memory_types, param_regs, blocks)
         _fn_cache[fn_key] = cached
     else:
-        reg_indices, register_types, mem_specs, memory_types, param_regs, blocks = cached
+        contiguous, n_regs, reg_indices, register_types, mem_specs, memory_types, param_regs, blocks = cached
 
-    registers = {idx: _Cell(None, False, True) for idx in reg_indices}
-    memory = {
-        m_idx: [_Cell(None, False, m_mut) for _ in range(m_len)]
-        for m_idx, m_len, m_mut in mem_specs
-    }
+    if contiguous:
+        registers = list(map(_Cell, repeat(None, n_regs)))
+    else:
+        registers = {}
+        for r_idx in reg_indices:
+            registers[r_idx] = _Cell(None, False, True)
+    if mem_specs:
+        memory = {}
+        for m_idx, m_len, m_mut in mem_specs:
+            memory[m_idx] = list(map(_Cell, repeat(None, m_len), repeat(False, m_len), repeat(m_mut, m_len)))
+    else:
+        memory = {}
     frame = _Frame(function, registers, memory, register_types, memory_types)
     if len(param_regs) != len(arguments):
         raise ValueError("argument count mismatch")
@@ -283,8 +321,10 @@ def _execute_function(
         cell.initialized = True
     block_name = "entry"
     idx = 0
+    seg_start = 0
     block_insns = blocks[block_name]
-    obs_inst = execution_observer.instruction if execution_observer is not None else None
+    obs_batch = getattr(execution_observer, "instruction_batch", None) if execution_observer is not None else None
+    obs_inst = None if obs_batch is not None else (execution_observer.instruction if execution_observer is not None else None)
     OP_CONST = IROpcode.CONST
     OP_MOVE = IROpcode.MOVE
     OP_JUMP = IROpcode.JUMP
@@ -311,6 +351,9 @@ def _execute_function(
     builtin_cache = _BUILTIN_NAME_CACHE
     i64_min = I64_MIN
     i64_max = I64_MAX
+    if _limit_state is not None and _limit_state[3] is not None:
+        obs_batch = None
+        obs_inst = _make_limited_observer(_limit_state, execution_observer.instruction if execution_observer is not None else None)
     while True:
         if obs_inst is not None:
             obs_inst(function, block_name, idx)
@@ -333,11 +376,17 @@ def _execute_function(
             else:
                 _store_value(registers[res_reg], val, register_types[res_reg])
         elif op is OP_JUMP:
+            if obs_batch is not None:
+                obs_batch(function, idx - seg_start + 1)
+                seg_start = 0
             block_name = instruction.targets[0]
             block_insns = blocks[block_name]
             idx = 0
             continue
         elif op is OP_BRANCH3:
+            if obs_batch is not None:
+                obs_batch(function, idx - seg_start + 1)
+                seg_start = 0
             c0 = registers[instruction.operands[0]]
             if not c0.initialized:
                 raise IRExecutionError(f"uninitialized register r{instruction.operands[0]}")
@@ -354,6 +403,9 @@ def _execute_function(
             idx = 0
             continue
         elif op is OP_CALL:
+            if obs_batch is not None:
+                obs_batch(function, idx - seg_start + 1)
+                seg_start = idx + 1
             arg_list = []
             for reg in instruction.operands:
                 ac = registers[reg]
@@ -380,16 +432,40 @@ def _execute_function(
                 frame.block = block_name
                 frame.index = idx
                 callee = functions[callee_name]
-                result = _execute_function(
-                    functions,
-                    callee,
-                    args,
-                    frame,
-                    static_strings,
-                    host_context,
-                    execution_observer,
-                    _fn_cache,
-                )
+                if _limit_state is not None:
+                    next_depth = _limit_state[0] + 1
+                    max_f = _limit_state[2]
+                    if max_f is not None and next_depth > max_f:
+                        raise IRExecutionError(
+                            f"frame limit {max_f} exceeded in function '{callee.name}'"
+                        )
+                    _limit_state[0] = next_depth
+                    try:
+                        result = _execute_function(
+                            functions,
+                            callee,
+                            args,
+                            frame,
+                            static_strings,
+                            host_context,
+                            execution_observer,
+                            _fn_cache,
+                            _limit_state,
+                        )
+                    finally:
+                        _limit_state[0] -= 1
+                else:
+                    result = _execute_function(
+                        functions,
+                        callee,
+                        args,
+                        frame,
+                        static_strings,
+                        host_context,
+                        execution_observer,
+                        _fn_cache,
+                        None,
+                    )
             res_regs = instruction.results
             if res_regs:
                 if len(res_regs) == 1:
@@ -445,6 +521,8 @@ def _execute_function(
             else:
                 _store_value(registers[res_reg], res_val, register_types[res_reg])
         elif op is OP_RETURN:
+            if obs_batch is not None:
+                obs_batch(function, idx - seg_start + 1)
             ops = instruction.operands
             if len(ops) == 1:
                 rc = registers[ops[0]]
@@ -613,14 +691,14 @@ def _execute_function(
                 raise IRExecutionError("aggregate reference is missing its type identity")
             if len(instruction.operands) != len(instruction.aggregate_field_paths):
                 raise IRExecutionError("aggregate reference field layout is inconsistent")
-            fields = tuple(
-                (path, registers[register])
-                for path, register in zip(
-                    instruction.aggregate_field_paths,
-                    instruction.operands,
-                    strict=True,
-                )
-            )
+            fields_list = []
+            for path, register in zip(
+                instruction.aggregate_field_paths,
+                instruction.operands,
+                strict=True,
+            ):
+                fields_list.append((path, registers[register]))
+            fields = tuple(fields_list)
             _write(
                 frame,
                 instruction.result,
@@ -730,7 +808,16 @@ def _execute_function(
             a = _read(frame, instruction.operands[0])
             b = _read(frame, instruction.operands[1])
             c = _read(frame, instruction.operands[2])
-            _write(frame, instruction.result, tuple(_ieee754_fma(a[k], b[k], c[k]) for k in range(4)))
+            _write(
+                frame,
+                instruction.result,
+                (
+                    _ieee754_fma(a[0], b[0], c[0]),
+                    _ieee754_fma(a[1], b[1], c[1]),
+                    _ieee754_fma(a[2], b[2], c[2]),
+                    _ieee754_fma(a[3], b[3], c[3]),
+                ),
+            )
         elif op is IROpcode.VEC_REDUCE_ADD_F64X2:
             vec = _read(frame, instruction.operands[0])
             _write(frame, instruction.result, vec[0] + vec[1])

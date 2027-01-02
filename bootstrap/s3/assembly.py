@@ -259,15 +259,11 @@ class AssemblyInstruction:
                 operands = ", ".join(f"r{register}" for register in self.registers)
         elif self.opcode in {AssemblyOpcode.TAGGLOAD, AssemblyOpcode.TAGGFIELDADDR, AssemblyOpcode.TREFLOAD, AssemblyOpcode.TREFSTORE}:
             operands = ", ".join(f"r{register}" for register in self.registers)
-        elif self.opcode is AssemblyOpcode.TSLEN:
-            operands = f"r{self.registers[0]}, r{self.registers[1]}"
-        elif self.opcode is AssemblyOpcode.TSLOAD:
-            operands = ", ".join(f"r{register}" for register in self.registers)
-        elif self.opcode is AssemblyOpcode.TSSTORE:
+        elif self.opcode in {AssemblyOpcode.TSLEN, AssemblyOpcode.TSLOAD, AssemblyOpcode.TSSTORE, AssemblyOpcode.TSLICE_NO_ALIAS}:
             operands = ", ".join(f"r{register}" for register in self.registers)
         else:
             operands = ", ".join(f"r{register}" for register in self.registers)
-        rendered = f"    {self.opcode.value:<6} {operands}"
+        rendered = f"    {self.opcode.value:<6} {operands}" if operands else f"    {self.opcode.value}"
         if self.source is not None:
             rendered += (
                 f" ; source={self.source.line}:{self.source.column}:"
@@ -376,7 +372,7 @@ class AssemblyProgram:
 
 
 _IDENTIFIER = r"[A-Za-z_][A-Za-z0-9_]*"
-_TYPE = r"trit|tryte|i64|f64|string|bytes|text|reference"
+_TYPE = r"trit|tryte|i64|f64|f64x2|f64x4|string|bytes|text|vector|reference"
 _STATIC_STRING_ID = r"s[0-9]+"
 _FUNCTION_PATTERN = re.compile(rf"^\.function\s+({_IDENTIFIER})\s*->\s*(.+)$")
 _DECLARATION_PATTERN = re.compile(
@@ -586,6 +582,30 @@ def _parse_instruction(
         AssemblyOpcode.TSLEN: 2,
         AssemblyOpcode.TSLOAD: 3,
         AssemblyOpcode.TSSTORE: 3,
+        AssemblyOpcode.TSLICE_NO_ALIAS: 5,
+        AssemblyOpcode.TVEC_CPU_HAS_SSE2: 1,
+        AssemblyOpcode.TVEC_CPU_HAS_AVX2: 1,
+        AssemblyOpcode.TVEC_CPU_HAS_FMA: 1,
+        AssemblyOpcode.TVEC_ZEROUPPER: 0,
+        AssemblyOpcode.TVEC_LOAD_F64X2: 4,
+        AssemblyOpcode.TVEC_STORE_F64X2: 4,
+        AssemblyOpcode.TVEC_SPLAT_F64X2: 2,
+        AssemblyOpcode.TVEC_ADD_F64X2: 3,
+        AssemblyOpcode.TVEC_SUB_F64X2: 3,
+        AssemblyOpcode.TVEC_MUL_F64X2: 3,
+        AssemblyOpcode.TVEC_DIV_F64X2: 3,
+        AssemblyOpcode.TVEC_REDUCE_ADD_F64X2: 2,
+        AssemblyOpcode.TVEC_ORDERED_ADD_F64X2: 3,
+        AssemblyOpcode.TVEC_LOAD_F64X4: 4,
+        AssemblyOpcode.TVEC_STORE_F64X4: 4,
+        AssemblyOpcode.TVEC_SPLAT_F64X4: 2,
+        AssemblyOpcode.TVEC_ADD_F64X4: 3,
+        AssemblyOpcode.TVEC_SUB_F64X4: 3,
+        AssemblyOpcode.TVEC_MUL_F64X4: 3,
+        AssemblyOpcode.TVEC_DIV_F64X4: 3,
+        AssemblyOpcode.TVEC_FMA_F64X4: 4,
+        AssemblyOpcode.TVEC_REDUCE_ADD_F64X4: 2,
+        AssemblyOpcode.TVEC_ORDERED_ADD_F64X4: 3,
     }
     if opcode is AssemblyOpcode.TRET:
         if len(operands) != 1:
@@ -593,17 +613,19 @@ def _parse_instruction(
                 f"{opcode.value} expects 1 operand group, got {len(operands)}",
                 line,
             )
+    elif opcode is AssemblyOpcode.TAGGADDR:
+        if len(operands) < 2:
+            raise AssemblyParseError(
+                f"{opcode.value} expects at least 2 operands, got {len(operands)}",
+                line,
+            )
     elif opcode is not AssemblyOpcode.TCALL:
         expected = fixed_counts[opcode]
         valid_counts = {expected}
-        if opcode in {AssemblyOpcode.TADDR, AssemblyOpcode.TAGGADDR}:
+        if opcode in {AssemblyOpcode.TADDR, AssemblyOpcode.TSLEN}:
             valid_counts.add(3)
-        if opcode is AssemblyOpcode.TAGGADDR:
-            if len(operands) < 2:
-                raise AssemblyParseError(
-                    f"{opcode.value} expects at least 2 operands, got {len(operands)}",
-                    line,
-                )
+        elif opcode in {AssemblyOpcode.TSLOAD, AssemblyOpcode.TSSTORE}:
+            valid_counts.add(4)
         if len(operands) not in valid_counts:
             raise AssemblyParseError(
                 f"{opcode.value} expects {expected} operand(s), got "

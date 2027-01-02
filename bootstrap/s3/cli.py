@@ -742,6 +742,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 source,
                 output,
                 keep_assembly=args.keep_assembly,
+                max_frames=args.max_frames,
                 max_instructions=args.max_instructions,
                 native_policy=args.native_policy,
                 instruction_budget_mode=(

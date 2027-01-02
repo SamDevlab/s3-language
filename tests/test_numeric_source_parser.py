@@ -158,12 +158,12 @@ def test_i64_index_executes_through_ir_assembly_and_native_lowering() -> None:
     assert "jae .L__s3_failure_site_" in native
 
 
-def test_native_backend_rejects_unprintable_f64_entry_result() -> None:
+def test_native_backend_supports_f64_entry_result() -> None:
     program = parse(
         "fn main() -> f64:\n"
         "    return 0.5\n",
         mode=SyntaxMode.V0_6,
     )
     assembly = generate_assembly(lower(program, analyze(program)))
-    with pytest.raises(NativeBackendError, match="cannot return f64"):
-        generate_native_assembly(assembly)
+    native = generate_native_assembly(assembly)
+    assert "__s3_print_f64" in native

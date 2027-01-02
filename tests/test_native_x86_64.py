@@ -265,26 +265,30 @@ fn main() -> tryte {
             mode=SyntaxMode.V0_6,
         ).assembly
     )
+    programs.append(
+        compile_source(
+            "record Pair:\n"
+            "    a: i64\n"
+            "    b: i64\n"
+            "fn read_pair(p: &Pair) -> i64:\n"
+            "    bp: &i64 = &p.b\n"
+            "    return p.a + *bp\n"
+            "fn main() -> i64:\n"
+            "    pair: Pair = Pair(a=10, b=32)\n"
+            "    return read_pair(&pair)\n",
+            mode=SyntaxMode.V0_6,
+        ).assembly
+    )
     seen = {
         instruction.opcode
         for program in programs
         for function in program.functions
         for instruction in function.instructions
     }
-    # This corpus covers ordinary source-emitted Assembly opcodes. Since
-    # the test was originally written, the ISA gained backend-generated
-    # SIMD and no-alias opcodes that are not produced by these particular
-    # input programs. Explicitly inventory those opcodes, rather than
-    # ignoring every newly introduced enum member or weakening coverage
-    # with a dynamic prefix filter. Any future unaccounted opcode FAILS.
-    #
-    # Real native SIMD qualification remains in the dedicated SSE2 and
-    # autovectorization execution suites (run in the local quality gate).
-    native_unqualified = {
-        AssemblyOpcode.TAGGADDR,
-        AssemblyOpcode.TAGGLOAD,
-        AssemblyOpcode.TAGGFIELDADDR,
-    }
+    # This corpus covers ALL ordinary source-emitted Assembly opcodes (including
+    # aggregate references TAGGADDR/TAGGLOAD/TAGGFIELDADDR qualified in Phase 3A).
+    # Backend-generated SIMD and no-alias opcodes are inventoried explicitly.
+    native_unqualified: set[AssemblyOpcode] = set()
     backend_generated_only = {
         AssemblyOpcode.TSLICE_NO_ALIAS,
         AssemblyOpcode.TVEC_ADD_F64X2,

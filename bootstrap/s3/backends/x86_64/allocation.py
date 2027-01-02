@@ -148,15 +148,17 @@ def analyze_allocation(
     reg_types = function.all_register_types
     # Address-taken referents are canonical stack values for the whole
     # function.  The reference scalar itself remains allocatable.
-    address_taken = frozenset(
-        instruction.registers[1]
-        for instruction in function.instructions
+    _addr_taken_regs: set[int] = set()
+    for instruction in function.instructions:
         if (
             instruction.opcode.name == "TADDR"
             and instruction.memory is None
             and len(instruction.registers) == 2
-        )
-    )
+        ):
+            _addr_taken_regs.add(instruction.registers[1])
+        elif instruction.opcode.name == "TAGGADDR":
+            _addr_taken_regs.update(instruction.registers[1:])
+    address_taken = frozenset(_addr_taken_regs)
     # 128-bit/256-bit vector registers (F64X2/F64X4) can live in xmm2..xmm15 (ymm2..ymm15) when not call-crossing, never in GP registers.
     vector_vregs = frozenset(
         reg for reg, reg_type in reg_types.items() if reg_type.value in {"f64x2", "f64x4"}

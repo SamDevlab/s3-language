@@ -48,7 +48,13 @@ from .dynamic import (
 )
 from .host_services import HostExecutionContext
 from .ir import BITWISE_INTRINSIC_SIGNATURES, DYNAMIC_BUILTIN_SIGNATURES, IRType, composite_vector_runtime_signature
-from .ir_emulator import ReferenceValue, _execute_dynamic_builtin
+from .ir_emulator import (
+    AggregateReferenceValue,
+    ReferenceValue,
+    SliceValue,
+    _execute_dynamic_builtin,
+    _ieee754_fma,
+)
 
 
 EmulatorError = AssemblyVerifierError
@@ -70,6 +76,8 @@ AssemblyValue = (
     | DynamicTextMap
     | DynamicSet
     | ReferenceValue
+    | SliceValue
+    | AggregateReferenceValue
     | tuple[object, ...]
 )
 
@@ -91,6 +99,7 @@ class Frame:
     call_instruction: AssemblyInstruction | None = None
     register_types: dict[int, AssemblyType] = field(default_factory=dict)
     memory_definitions: dict[int, AssemblyMemoryObject] = field(default_factory=dict)
+    memory_slice_cells: dict[int, tuple[_AssemblyReferenceCell, ...]] = field(default_factory=dict)
 
 
 @dataclass(slots=True)
@@ -371,6 +380,294 @@ class Emulator(AssemblyVerifier):
                 elif opcode is AssemblyOpcode.TADDR:
                     self._execute_address(frame, instruction)
                     frame.instruction_index += 1
+                elif opcode is AssemblyOpcode.TAGGADDR:
+                    if not instruction.reference_aggregate:
+                        raise self._runtime_error(
+                            frame,
+                            instruction,
+                            "aggregate reference is missing its type identity",
+                            DiagnosticCategory.INTERNAL,
+                            DiagnosticCode.RUNTIME_INVALID_STATE,
+                        )
+                    destination = instruction.registers[0]
+                    field_registers = instruction.registers[1:]
+                    if len(field_registers) != len(instruction.aggregate_field_paths):
+                        raise self._runtime_error(
+                            frame,
+                            instruction,
+                            "aggregate reference field layout is inconsistent",
+                            DiagnosticCategory.INTERNAL,
+                            DiagnosticCode.RUNTIME_INVALID_STATE,
+                        )
+                    fields = tuple(
+                        (
+                            path,
+                            self._register_reference_cell(frame, field_reg, instruction),
+                        )
+                        for path, field_reg in zip(
+                            instruction.aggregate_field_paths,
+                            field_registers,
+                            strict=True,
+                        )
+                    )
+                    self._write(
+                        frame,
+                        destination,
+                        AggregateReferenceValue(
+                            instruction.reference_aggregate,
+                            fields,
+                            instruction.reference_mutable,
+                        ),
+                        instruction,
+                    )
+                    frame.instruction_index += 1
+                elif opcode is AssemblyOpcode.TAGGLOAD:
+                    destination, reference_register = instruction.registers
+                    aggregate = self._read(frame, reference_register, instruction)
+                    if not isinstance(aggregate, AggregateReferenceValue):
+                        raise self._runtime_error(
+                            frame,
+                            instruction,
+                            f"register r{reference_register} does not contain an aggregate reference",
+                            DiagnosticCategory.INTERNAL,
+                            DiagnosticCode.RUNTIME_INVALID_STATE,
+                        )
+                    cell = aggregate.field(instruction.aggregate_field_path)
+                    if not cell.initialized:
+                        raise self._runtime_error(
+                            frame,
+                            instruction,
+                            "uninitialized aggregate field load",
+                            DiagnosticCategory.UNINITIALIZED,
+                            DiagnosticCode.RUNTIME_UNINITIALIZED_REGISTER,
+                        )
+                    self._write(frame, destination, cell.value, instruction)
+                    frame.instruction_index += 1
+                elif opcode is AssemblyOpcode.TAGGFIELDADDR:
+                    destination, reference_register = instruction.registers
+                    aggregate = self._read(frame, reference_register, instruction)
+                    if not isinstance(aggregate, AggregateReferenceValue):
+                        raise self._runtime_error(
+                            frame,
+                            instruction,
+                            f"register r{reference_register} does not contain an aggregate reference",
+                            DiagnosticCategory.INTERNAL,
+                            DiagnosticCode.RUNTIME_INVALID_STATE,
+                        )
+                    cell = aggregate.field(instruction.aggregate_field_path)
+                    self._write(
+                        frame,
+                        destination,
+                        ReferenceValue(cell, 0, instruction.reference_mutable),
+                        instruction,
+                    )
+                    frame.instruction_index += 1
+                elif opcode is AssemblyOpcode.TSLEN:
+                    destination = instruction.registers[0]
+                    slice_val = self._read(frame, instruction.registers[1], instruction)
+                    if not isinstance(slice_val, SliceValue):
+                        raise self._runtime_error(
+                            frame,
+                            instruction,
+                            "invalid slice value",
+                            DiagnosticCategory.INTERNAL,
+                            DiagnosticCode.RUNTIME_INVALID_STATE,
+                        )
+                    self._write(frame, destination, slice_val.length, instruction)
+                    frame.instruction_index += 1
+                elif opcode is AssemblyOpcode.TSLOAD:
+                    destination, ref_reg, _len_reg, idx_reg = instruction.registers
+                    slice_val = self._read(frame, ref_reg, instruction)
+                    index = self._read_int(frame, idx_reg, instruction)
+                    if not isinstance(slice_val, SliceValue) or not (0 <= index < slice_val.length):
+                        raise self._runtime_error(
+                            frame,
+                            instruction,
+                            f"[bounds] slice index {index} is outside [0, {slice_val.length if isinstance(slice_val, SliceValue) else 0})",
+                            DiagnosticCategory.BOUNDS,
+                            DiagnosticCode.RUNTIME_BOUNDS,
+                            index=index,
+                        )
+                    cell = slice_val.cells[slice_val.offset + index]
+                    if not cell.initialized:
+                        raise self._runtime_error(
+                            frame,
+                            instruction,
+                            f"uninitialized slice load at index {index}",
+                            DiagnosticCategory.UNINITIALIZED,
+                            DiagnosticCode.RUNTIME_UNINITIALIZED_MEMORY,
+                            index=index,
+                        )
+                    self._write(frame, destination, cell.value, instruction)
+                    frame.instruction_index += 1
+                elif opcode is AssemblyOpcode.TSSTORE:
+                    ref_reg, _len_reg, idx_reg, src_reg = instruction.registers
+                    slice_val = self._read(frame, ref_reg, instruction)
+                    index = self._read_int(frame, idx_reg, instruction)
+                    if not isinstance(slice_val, SliceValue) or not slice_val.mutable:
+                        raise self._runtime_error(
+                            frame,
+                            instruction,
+                            "immutable slice store",
+                            DiagnosticCategory.IMMUTABLE_WRITE,
+                            DiagnosticCode.RUNTIME_IMMUTABLE_WRITE,
+                        )
+                    if not (0 <= index < slice_val.length):
+                        raise self._runtime_error(
+                            frame,
+                            instruction,
+                            f"[bounds] slice index {index} is outside [0, {slice_val.length})",
+                            DiagnosticCategory.BOUNDS,
+                            DiagnosticCode.RUNTIME_BOUNDS,
+                            index=index,
+                        )
+                    slice_val.cells[slice_val.offset + index].value = self._read(
+                        frame, src_reg, instruction
+                    )
+                    frame.instruction_index += 1
+                elif opcode is AssemblyOpcode.TSLICE_NO_ALIAS:
+                    destination, left_reg, left_len_reg, right_reg, right_len_reg = instruction.registers
+                    left = self._read(frame, left_reg, instruction)
+                    left_len = self._read_int(frame, left_len_reg, instruction)
+                    right = self._read(frame, right_reg, instruction)
+                    right_len = self._read_int(frame, right_len_reg, instruction)
+                    if not isinstance(left, SliceValue) or not isinstance(right, SliceValue):
+                        raise self._runtime_error(
+                            frame,
+                            instruction,
+                            "TSLICE_NO_ALIAS requires slice values",
+                            DiagnosticCategory.INTERNAL,
+                            DiagnosticCode.RUNTIME_INVALID_STATE,
+                        )
+                    if left.cells is not right.cells or left_len <= 0 or right_len <= 0:
+                        self._write(frame, destination, -1, instruction)
+                    else:
+                        disjoint = (left.offset + left_len <= right.offset) or (right.offset + right_len <= left.offset)
+                        self._write(frame, destination, -1 if disjoint else 0, instruction)
+                    frame.instruction_index += 1
+                elif opcode in {
+                    AssemblyOpcode.TVEC_CPU_HAS_SSE2,
+                    AssemblyOpcode.TVEC_CPU_HAS_AVX2,
+                    AssemblyOpcode.TVEC_CPU_HAS_FMA,
+                }:
+                    self._write(frame, instruction.registers[0], -1, instruction)
+                    frame.instruction_index += 1
+                elif opcode is AssemblyOpcode.TVEC_ZEROUPPER:
+                    frame.instruction_index += 1
+                elif opcode in {AssemblyOpcode.TVEC_LOAD_F64X2, AssemblyOpcode.TVEC_LOAD_F64X4}:
+                    lanes = 2 if opcode is AssemblyOpcode.TVEC_LOAD_F64X2 else 4
+                    destination, ref_reg, _len_reg, idx_reg = instruction.registers
+                    slice_val = self._read(frame, ref_reg, instruction)
+                    index = self._read_int(frame, idx_reg, instruction)
+                    if not isinstance(slice_val, SliceValue) or index < 0 or index + lanes - 1 >= slice_val.length:
+                        raise self._runtime_error(
+                            frame,
+                            instruction,
+                            f"[bounds] {opcode.value} index {index} is out of bounds",
+                            DiagnosticCategory.BOUNDS,
+                            DiagnosticCode.RUNTIME_BOUNDS,
+                            index=index,
+                        )
+                    cells = [slice_val.cells[slice_val.offset + index + k] for k in range(lanes)]
+                    if any(not c.initialized for c in cells):
+                        raise self._runtime_error(
+                            frame,
+                            instruction,
+                            f"uninitialized {opcode.value}",
+                            DiagnosticCategory.UNINITIALIZED,
+                            DiagnosticCode.RUNTIME_UNINITIALIZED_MEMORY,
+                        )
+                    self._write(frame, destination, tuple(float(c.value) for c in cells), instruction)
+                    frame.instruction_index += 1
+                elif opcode in {AssemblyOpcode.TVEC_STORE_F64X2, AssemblyOpcode.TVEC_STORE_F64X4}:
+                    lanes = 2 if opcode is AssemblyOpcode.TVEC_STORE_F64X2 else 4
+                    ref_reg, _len_reg, idx_reg, vec_reg = instruction.registers
+                    slice_val = self._read(frame, ref_reg, instruction)
+                    index = self._read_int(frame, idx_reg, instruction)
+                    vec = self._read(frame, vec_reg, instruction)
+                    if not isinstance(slice_val, SliceValue) or not slice_val.mutable:
+                        raise self._runtime_error(
+                            frame,
+                            instruction,
+                            f"immutable {opcode.value}",
+                            DiagnosticCategory.IMMUTABLE_WRITE,
+                            DiagnosticCode.RUNTIME_IMMUTABLE_WRITE,
+                        )
+                    if index < 0 or index + lanes - 1 >= slice_val.length:
+                        raise self._runtime_error(
+                            frame,
+                            instruction,
+                            f"[bounds] {opcode.value} index {index} is out of bounds",
+                            DiagnosticCategory.BOUNDS,
+                            DiagnosticCode.RUNTIME_BOUNDS,
+                            index=index,
+                        )
+                    for k in range(lanes):
+                        slice_val.cells[slice_val.offset + index + k].value = float(vec[k])  # type: ignore[index]
+                    frame.instruction_index += 1
+                elif opcode in {AssemblyOpcode.TVEC_SPLAT_F64X2, AssemblyOpcode.TVEC_SPLAT_F64X4}:
+                    lanes = 2 if opcode is AssemblyOpcode.TVEC_SPLAT_F64X2 else 4
+                    scalar = float(self._read(frame, instruction.registers[1], instruction))  # type: ignore[arg-type]
+                    self._write(frame, instruction.registers[0], (scalar,) * lanes, instruction)
+                    frame.instruction_index += 1
+                elif opcode in {AssemblyOpcode.TVEC_ADD_F64X2, AssemblyOpcode.TVEC_ADD_F64X4}:
+                    a = self._read(frame, instruction.registers[1], instruction)
+                    b = self._read(frame, instruction.registers[2], instruction)
+                    self._write(frame, instruction.registers[0], tuple(x + y for x, y in zip(a, b)), instruction)  # type: ignore[arg-type]
+                    frame.instruction_index += 1
+                elif opcode in {AssemblyOpcode.TVEC_SUB_F64X2, AssemblyOpcode.TVEC_SUB_F64X4}:
+                    a = self._read(frame, instruction.registers[1], instruction)
+                    b = self._read(frame, instruction.registers[2], instruction)
+                    self._write(frame, instruction.registers[0], tuple(x - y for x, y in zip(a, b)), instruction)  # type: ignore[arg-type]
+                    frame.instruction_index += 1
+                elif opcode in {AssemblyOpcode.TVEC_MUL_F64X2, AssemblyOpcode.TVEC_MUL_F64X4}:
+                    a = self._read(frame, instruction.registers[1], instruction)
+                    b = self._read(frame, instruction.registers[2], instruction)
+                    self._write(frame, instruction.registers[0], tuple(x * y for x, y in zip(a, b)), instruction)  # type: ignore[arg-type]
+                    frame.instruction_index += 1
+                elif opcode in {AssemblyOpcode.TVEC_DIV_F64X2, AssemblyOpcode.TVEC_DIV_F64X4}:
+                    a = self._read(frame, instruction.registers[1], instruction)
+                    b = self._read(frame, instruction.registers[2], instruction)
+                    try:
+                        result_vec = tuple(
+                            NumericValue.f64(float(x)).divide(NumericValue.f64(float(y))).value
+                            for x, y in zip(a, b)  # type: ignore[arg-type]
+                        )
+                    except ZeroDivisionError as error:
+                        raise NumericError("division by zero") from error
+                    self._write(frame, instruction.registers[0], result_vec, instruction)
+                    frame.instruction_index += 1
+                elif opcode is AssemblyOpcode.TVEC_FMA_F64X4:
+                    a = self._read(frame, instruction.registers[1], instruction)
+                    b = self._read(frame, instruction.registers[2], instruction)
+                    c = self._read(frame, instruction.registers[3], instruction)
+                    self._write(
+                        frame,
+                        instruction.registers[0],
+                        tuple(_ieee754_fma(a[k], b[k], c[k]) for k in range(4)),  # type: ignore[index]
+                        instruction,
+                    )
+                    frame.instruction_index += 1
+                elif opcode is AssemblyOpcode.TVEC_REDUCE_ADD_F64X2:
+                    vec = self._read(frame, instruction.registers[1], instruction)
+                    self._write(frame, instruction.registers[0], vec[0] + vec[1], instruction)  # type: ignore[index]
+                    frame.instruction_index += 1
+                elif opcode is AssemblyOpcode.TVEC_REDUCE_ADD_F64X4:
+                    vec = self._read(frame, instruction.registers[1], instruction)
+                    self._write(
+                        frame,
+                        instruction.registers[0],
+                        (vec[0] + vec[2]) + (vec[1] + vec[3]),  # type: ignore[index]
+                        instruction,
+                    )
+                    frame.instruction_index += 1
+                elif opcode in {AssemblyOpcode.TVEC_ORDERED_ADD_F64X2, AssemblyOpcode.TVEC_ORDERED_ADD_F64X4}:
+                    acc = float(self._read(frame, instruction.registers[1], instruction))  # type: ignore[arg-type]
+                    vec = self._read(frame, instruction.registers[2], instruction)
+                    for v in vec:  # type: ignore[union-attr]
+                        acc = acc + v
+                    self._write(frame, instruction.registers[0], acc, instruction)
+                    frame.instruction_index += 1
                 elif opcode is AssemblyOpcode.TREFLOAD:
                     destination, reference_register = instruction.registers
                     reference = self._read_reference(
@@ -530,7 +827,7 @@ class Emulator(AssemblyVerifier):
                     if not stack:
                         if capture_memory is not None:
                             capture_memory.append(completed.memory)
-                        return result[0]
+                        return result if len(result) > 1 else result[0]
                     caller = stack[-1]
                     assert completed.call_instruction is not None
                     if (
@@ -610,27 +907,68 @@ class Emulator(AssemblyVerifier):
             diagnostic_code=DiagnosticCode.RUNTIME_INVALID_STATE,
         )
 
+    def _register_reference_cell(
+        self, frame: Frame, source: int, instruction: AssemblyInstruction
+    ) -> _AssemblyReferenceCell:
+        return _AssemblyReferenceCell(
+            read_value=lambda: frame.registers.get(source),
+            write_value=lambda value: self._write(frame, source, value, instruction),
+            is_initialized=lambda: source in frame.registers,
+        )
+
+    def _memory_slice_cells(
+        self,
+        frame: Frame,
+        memory: AssemblyMemoryObject,
+        instruction: AssemblyInstruction,
+    ) -> tuple[_AssemblyReferenceCell, ...]:
+        existing = frame.memory_slice_cells.get(memory.index)
+        if existing is not None:
+            return existing
+        cells = frame.memory[memory.index]
+        wrapped = tuple(
+            _AssemblyReferenceCell(
+                read_value=lambda i=idx: cells[i],
+                write_value=lambda value, i=idx: self._write_memory_reference(
+                    frame, memory, i, value, instruction
+                ),
+                is_initialized=lambda i=idx: cells[i] is not None,
+            )
+            for idx in range(memory.length)
+        )
+        frame.memory_slice_cells[memory.index] = wrapped
+        return wrapped
+
     def _execute_address(
         self, frame: Frame, instruction: AssemblyInstruction
     ) -> None:
-        if instruction.reference_is_slice:
-            raise self._runtime_error(
-                frame,
-                instruction,
-                "slice references are not supported by the Assembly emulator",
-                DiagnosticCategory.INTERNAL,
-                DiagnosticCode.RUNTIME_INVALID_STATE,
-            )
         destination = instruction.registers[0]
+        if instruction.reference_is_slice:
+            if instruction.memory is None:
+                raise self._runtime_error(
+                    frame,
+                    instruction,
+                    "slice address requires a backing memory object",
+                    DiagnosticCategory.INTERNAL,
+                    DiagnosticCode.RUNTIME_INVALID_STATE,
+                )
+            memory = self._memory_definition(frame, instruction.memory, instruction)
+            wrapped_cells = self._memory_slice_cells(frame, memory, instruction)
+            self._write(
+                frame,
+                destination,
+                SliceValue(
+                    wrapped_cells,
+                    0,
+                    memory.length,
+                    instruction.reference_mutable,
+                ),
+                instruction,
+            )
+            return
         if instruction.memory is None:
             source = instruction.registers[1]
-            cell = _AssemblyReferenceCell(
-                read_value=lambda: frame.registers.get(source),
-                write_value=lambda value: self._write(
-                    frame, source, value, instruction
-                ),
-                is_initialized=lambda: source in frame.registers,
-            )
+            cell = self._register_reference_cell(frame, source, instruction)
         else:
             memory = self._memory_definition(frame, instruction.memory, instruction)
             index = (
@@ -939,8 +1277,21 @@ class Emulator(AssemblyVerifier):
             if not isinstance(value, (DynamicVector, DynamicCompositeVector, DynamicMap, DynamicTextMap, DynamicSet)):
                 raise cls._runtime_error(frame, instruction, f"{subject} expects a dynamic collection value", DiagnosticCategory.INTERNAL, DiagnosticCode.RUNTIME_INVALID_STATE, notes=notes)
         elif type_name is AssemblyType.REFERENCE:
-            if not isinstance(value, ReferenceValue):
+            if not isinstance(value, (ReferenceValue, SliceValue, AggregateReferenceValue)):
                 raise cls._runtime_error(frame, instruction, f"{subject} expects a reference", DiagnosticCategory.INTERNAL, DiagnosticCode.RUNTIME_INVALID_STATE, notes=notes)
+        elif type_name in {AssemblyType.F64X2, AssemblyType.F64X4}:
+            expected_len = 2 if type_name is AssemblyType.F64X2 else 4
+            if not isinstance(value, tuple) or len(value) != expected_len:
+                raise cls._runtime_error(frame, instruction, f"{subject} expects a {type_name.value} value", DiagnosticCategory.INTERNAL, DiagnosticCode.RUNTIME_INVALID_STATE, notes=notes)
+            try:
+                for lane in value:
+                    validate_f64(lane)
+            except (NumericError, TypeError, ValueError) as error:
+                raise cls._runtime_error(
+                    frame, instruction, str(error), DiagnosticCategory.OVERFLOW,
+                    DiagnosticCode.RUNTIME_OVERFLOW,
+                    notes=notes,
+                ) from error
         elif type_name is AssemblyType.I64:
             try:
                 validate_i64(value)
