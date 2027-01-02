@@ -59,6 +59,7 @@ _VEC_DIV_OPS = frozenset((IROpcode.VEC_DIV_F64X2, IROpcode.VEC_DIV_F64X4))
 _VEC_ORDERED_ADD_OPS = frozenset((IROpcode.VEC_ORDERED_ADD_F64X2, IROpcode.VEC_ORDERED_ADD_F64X4))
 _F64_VEC_TYPES = frozenset((IRType.F64X2, IRType.F64X4))
 _BUILTIN_NAME_CACHE: dict[str, bool] = {}
+_COMPOSITE_VEC_SPEC_CACHE: dict[str, tuple[str, tuple[str, ...], str, int]] = {}
 
 
 class IRExecutionError(RuntimeError):
@@ -353,7 +354,13 @@ def _execute_function(
             idx = 0
             continue
         elif op is OP_CALL:
-            args = tuple(_read(frame, reg) for reg in instruction.operands)
+            arg_list = []
+            for reg in instruction.operands:
+                ac = registers[reg]
+                if not ac.initialized:
+                    raise IRExecutionError(f"uninitialized register r{reg}")
+                arg_list.append(ac.value)
+            args = tuple(arg_list)
             callee_name = instruction.callee or ""
             is_builtin = builtin_cache.get(callee_name)
             if is_builtin is None:
@@ -365,14 +372,14 @@ def _execute_function(
                 builtin_cache[callee_name] = is_builtin
             if is_builtin:
                 result = _execute_dynamic_builtin(
-                    instruction.callee,
+                    callee_name,
                     args,
                     runtime=host_context.resources,
                 )
             else:
                 frame.block = block_name
                 frame.index = idx
-                callee = functions[instruction.callee]
+                callee = functions[callee_name]
                 result = _execute_function(
                     functions,
                     callee,
@@ -383,12 +390,27 @@ def _execute_function(
                     execution_observer,
                     _fn_cache,
                 )
-            if instruction.results:
-                values = result if isinstance(result, tuple) and len(instruction.results) > 1 else (result,)
-                if len(values) != len(instruction.results):
-                    raise IRExecutionError("call result width does not match returned value width")
-                for register, value in zip(instruction.results, values, strict=True):
-                    _store_value(registers[register], value, register_types[register])
+            res_regs = instruction.results
+            if res_regs:
+                if len(res_regs) == 1:
+                    r0 = res_regs[0]
+                    if register_types[r0] is TYPE_I64 and type(result) is int and i64_min <= result <= i64_max:
+                        dst = registers[r0]
+                        dst.value = result
+                        dst.initialized = True
+                    else:
+                        _store_value(registers[r0], result, register_types[r0])
+                else:
+                    values = result if isinstance(result, tuple) else (result,)
+                    if len(values) != len(res_regs):
+                        raise IRExecutionError("call result width does not match returned value width")
+                    for register, value in zip(res_regs, values, strict=True):
+                        if register_types[register] is TYPE_I64 and type(value) is int and i64_min <= value <= i64_max:
+                            dst = registers[register]
+                            dst.value = value
+                            dst.initialized = True
+                        else:
+                            _store_value(registers[register], value, register_types[register])
         elif op is OP_RELATE:
             ops = instruction.operands
             c0 = registers[ops[0]]
@@ -423,8 +445,20 @@ def _execute_function(
             else:
                 _store_value(registers[res_reg], res_val, register_types[res_reg])
         elif op is OP_RETURN:
-            values = tuple(_read(frame, register) for register in instruction.operands)
-            result = values if len(values) > 1 else values[0]
+            ops = instruction.operands
+            if len(ops) == 1:
+                rc = registers[ops[0]]
+                if not rc.initialized:
+                    raise IRExecutionError(f"uninitialized register r{ops[0]}")
+                result = rc.value
+            else:
+                vals = []
+                for register in ops:
+                    rc = registers[register]
+                    if not rc.initialized:
+                        raise IRExecutionError(f"uninitialized register r{register}")
+                    vals.append(rc.value)
+                result = tuple(vals)
             if execution_observer is not None:
                 execution_observer.function_return(caller, function, result)
             return result
@@ -786,7 +820,7 @@ def _store_value(cell, value, value_type):
             validate_f64(value)
         except (TypeError, ValueError) as error:
             raise IRExecutionError(f"invalid f64 value: {value!r}") from error
-    elif value_type in {IRType.F64X2, IRType.F64X4}:
+    elif value_type in _F64_VEC_TYPES:
         expected_len = 2 if value_type is IRType.F64X2 else 4
         if not isinstance(value, tuple) or len(value) != expected_len:
             raise IRExecutionError(f"invalid {value_type.value} value: {value!r}")
@@ -821,6 +855,20 @@ def _execute_dynamic_builtin(
     *,
     runtime: SourceResourceRuntime,
 ) -> object:
+    if name.startswith("__s3_composite_vector__"):
+        return _execute_composite_vector_builtin(name, args)
+    if name == "bytes_get":
+        return _reference_owner(args[0]).get(args[1])
+    if name == "bytes_len":
+        return _reference_owner(args[0]).length
+    if name == "bytes_set":
+        _reference_owner(args[0]).set(args[1], args[2])
+        return 0
+    if name == "bytes_push":
+        _reference_owner(args[0]).push(args[1])
+        return 0
+    if name.startswith("i64_vector_"):
+        return _execute_vector_builtin(name, args, "i64", i64_vector_new)
     resource_context = runtime
     if name == "i64_and":
         return _as_signed_i64(int(args[0]) & int(args[1]))
@@ -958,38 +1006,48 @@ def _execute_dynamic_builtin(
 
 
 def _execute_composite_vector_builtin(name: str, args: tuple[object, ...]) -> object:
-    prefix = "__s3_composite_vector__"
-    if composite_vector_runtime_signature(name) is None:
-        raise IRExecutionError("malformed composite vector builtin")
-    parts = name[len(prefix) :].split("__")
-    if len(parts) != 3:
-        raise IRExecutionError("malformed composite vector builtin")
-    encoded_type, encoded_cells, operation = parts
-    element_types = tuple(encoded_cells.split("-")) if encoded_cells != "empty" else ()
+    spec = _COMPOSITE_VEC_SPEC_CACHE.get(name)
+    if spec is None:
+        prefix = "__s3_composite_vector__"
+        if composite_vector_runtime_signature(name) is None:
+            raise IRExecutionError("malformed composite vector builtin")
+        parts = name[len(prefix) :].split("__")
+        if len(parts) != 3:
+            raise IRExecutionError("malformed composite vector builtin")
+        encoded_type, encoded_cells, operation = parts
+        element_types = tuple(encoded_cells.split("-")) if encoded_cells != "empty" else ()
+        spec = (encoded_type, element_types, operation, len(element_types))
+        _COMPOSITE_VEC_SPEC_CACHE[name] = spec
+    encoded_type, element_types, operation, width = spec
+    if operation == "get":
+        owner = _reference_owner(args[0])
+        if not isinstance(owner, DynamicCompositeVector):
+            raise IRExecutionError("invalid composite vector reference")
+        value = owner.get(args[1])
+        return value[0] if width == 1 else value
+    if operation == "len":
+        owner = _reference_owner(args[0])
+        if not isinstance(owner, DynamicCompositeVector):
+            raise IRExecutionError("invalid composite vector reference")
+        return owner.length
     if operation == "new":
         return DynamicCompositeVector(encoded_type, element_types, args[0])
     owner = _reference_owner(args[0])
     if not isinstance(owner, DynamicCompositeVector):
         raise IRExecutionError("invalid composite vector reference")
-    if operation == "len":
-        return owner.length
     if operation == "capacity":
         return owner.capacity
     if operation == "reserve":
         owner.reserve(args[1])
         return 0
-    width = len(element_types)
     if operation == "push":
-        owner.push(tuple(args[1 : 1 + width]))
+        owner.push(args[1 : 1 + width])
         return 0
     if operation == "pop":
         value = owner.pop()
         return value[0] if width == 1 else value
-    if operation == "get":
-        value = owner.get(args[1])
-        return value[0] if width == 1 else value
     if operation == "set":
-        owner.set(args[1], tuple(args[2 : 2 + width]))
+        owner.set(args[1], args[2 : 2 + width])
         return 0
     if operation == "clone":
         return owner.clone()

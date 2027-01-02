@@ -56,7 +56,11 @@ jobs:
           - python-version: "3.13"
             group_name: unit-a-m
             group_filter: 'not (renderer or adapter or fixture_output or benchmark or lehmer or prime)'
-            test_paths: 'tests/test_[a-m]*.py'
+            test_paths: '--ignore=tests/test_compiler_ng_ir_bridge.py tests/test_[a-m]*.py'
+          - python-version: "3.13"
+            group_name: compiler-ng-bridge
+            group_filter: 'not (renderer or adapter or fixture_output or benchmark or lehmer or prime)'
+            test_paths: 'tests/test_compiler_ng_ir_bridge.py'
           - python-version: "3.13"
             group_name: unit-n-z
             group_filter: 'not (renderer or adapter or fixture_output or benchmark or lehmer or prime)'
@@ -138,8 +142,25 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.11", "3.12"]
-        shard: ["a-m", "n-z"]
+        include:
+          - python-version: "3.11"
+            shard: "a-m"
+            test_paths: "--ignore=tests/test_compiler_ng_ir_bridge.py tests/test_[a-m]*.py"
+          - python-version: "3.11"
+            shard: "ng-bridge"
+            test_paths: "tests/test_compiler_ng_ir_bridge.py"
+          - python-version: "3.11"
+            shard: "n-z"
+            test_paths: "tests/test_[n-z]*.py"
+          - python-version: "3.12"
+            shard: "a-m"
+            test_paths: "--ignore=tests/test_compiler_ng_ir_bridge.py tests/test_[a-m]*.py"
+          - python-version: "3.12"
+            shard: "ng-bridge"
+            test_paths: "tests/test_compiler_ng_ir_bridge.py"
+          - python-version: "3.12"
+            shard: "n-z"
+            test_paths: "tests/test_[n-z]*.py"
 
     steps:
       - name: Check out repository
@@ -162,7 +183,7 @@ jobs:
         run: python tools/golden_inspect.py check
 
       - name: Run tests
-        run: python -m pytest -n auto --dist worksteal -o addopts= -v --tb=short --timeout=180 -k "not (renderer or adapter or fixture_output or benchmark or lehmer or prime)" tests/test_[${{ matrix.shard }}]*.py
+        run: python -m pytest -n auto --dist worksteal -o addopts= -v --tb=short --timeout=180 -k "not (renderer or adapter or fixture_output or benchmark or lehmer or prime)" ${{ matrix.test_paths }}
 
   native-x86-64:
     runs-on: ubuntu-latest

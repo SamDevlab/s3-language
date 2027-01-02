@@ -476,6 +476,8 @@ class DynamicBytes:
         self._storage.extend(b"\x00" * (capacity - self.capacity))
 
     def get(self, index: int) -> int:
+        if not self._moved and type(index) is int and 0 <= index < self._length:
+            return self._storage[index]
         self._require_live()
         if isinstance(index, bool) or not isinstance(index, int) or not 0 <= index < self._length:
             raise BufferBoundsError("byte index is outside [0, length)")
@@ -723,6 +725,8 @@ class DynamicVector:
         return self._storage[self._length]
 
     def get(self, index: int) -> int | float:
+        if not self._moved and type(index) is int and 0 <= index < self._length:
+            return self._storage[index]
         self._require_live()
         _validate_vector_index(index, self._length)
         return self._storage[index]
@@ -928,6 +932,8 @@ class DynamicCompositeVector:
         return value
 
     def get(self, index: int) -> tuple[object, ...]:
+        if not self._moved and type(index) is int and 0 <= index < self._length:
+            return self._storage[index]
         self._require_live()
         _validate_vector_index(index, self._length)
         return self._storage[index]

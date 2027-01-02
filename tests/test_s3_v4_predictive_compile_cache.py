@@ -411,8 +411,9 @@ def test_bitmask_dominator_verifier_preserves_negative_checks() -> None:
 
 
 def test_cold_and_warm_predictive_compilation_latency_under_budget() -> None:
-    clear_all_predictive_caches()
+    clear_all_predictive_caches(include_disk=True)
     cache = get_default_lowering_cache()
+    before = cache.stats()
     t0 = time.perf_counter()
     c_cold = pipeline.compile_source(_REC_SRC, optimization="O1", predictive_exact=True)
     cold_s = time.perf_counter() - t0
@@ -420,8 +421,8 @@ def test_cold_and_warm_predictive_compilation_latency_under_budget() -> None:
     assert "fib_mod" in c_cold.predictive_lowered_functions
     assert cold_s < 1.5, f"cold predictive compile regressed: {cold_s:.3f}s"
     cold_stats = cache.stats()
-    assert cold_stats["misses"] >= 2
-    assert cold_stats["hits"] == 0
+    assert cold_stats["misses"] - before["misses"] >= 2
+    assert cold_stats["hits"] == before["hits"]
 
     # Take the minimum of 3 warm runs so single-sample CPU preemption under
     # parallel pytest (-n auto) does not flake while still enforcing warm < cold.
@@ -434,6 +435,6 @@ def test_cold_and_warm_predictive_compilation_latency_under_budget() -> None:
     assert c_warm is not None
     assert c_warm.predictive_lowered_functions == c_cold.predictive_lowered_functions
     warm_stats = cache.stats()
-    assert warm_stats["hits"] >= 6, f"expected warm predictive cache hits, got {warm_stats}"
+    assert warm_stats["hits"] - cold_stats["hits"] >= 6, f"expected warm predictive cache hits, got {warm_stats}"
     assert min(warm_times) < cold_s, f"warm={warm_times} not faster than cold={cold_s:.4f}s"
 

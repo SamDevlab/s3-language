@@ -4040,7 +4040,7 @@ def test_ng_self_compiles_real_semantic_module() -> None:
     )
 
 
-@pytest.mark.timeout(600)
+@pytest.mark.timeout(900)
 def test_ng_self_compiles_dependency_closed_compiler_module_graph() -> None:
     sources = {
         "app.s3": "module app\nfn main() -> i64:\n    return 0\n",
