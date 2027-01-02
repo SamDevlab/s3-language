@@ -4154,19 +4154,23 @@ def test_ng_self_compiles_dependency_closed_compiler_module_graph() -> None:
     class BootstrapObserver:
         def __init__(self) -> None:
             self.steps = 0
-            self.instruction_counts: Counter[str] = Counter()
+            self.instruction_counts: dict[str, int] = {}
 
         def function_call(self, caller, function) -> None:
             return None
 
         def instruction(self, function, block: str, index: int) -> None:
-            self.steps += 1
-            self.instruction_counts[function.name] += 1
-            assert self.steps <= 1_000_000_000, (
-                "compiled B exceeded its existing instruction budget while compiling C; "
-                f"steps={self.steps}; "
-                f"hot_functions={self.instruction_counts.most_common(12)}"
-            )
+            steps = self.steps + 1
+            self.steps = steps
+            fn_name = function.name
+            counts = self.instruction_counts
+            counts[fn_name] = counts.get(fn_name, 0) + 1
+            if steps > 1_000_000_000:
+                raise AssertionError(
+                    "compiled B exceeded its existing instruction budget while compiling C; "
+                    f"steps={steps}; "
+                    f"hot_functions={Counter(counts).most_common(12)}"
+                )
 
         def function_return(self, caller, function, result) -> None:
             return None
@@ -4189,7 +4193,7 @@ def test_ng_self_compiles_dependency_closed_compiler_module_graph() -> None:
     assert b_status == 0, (
         f"compiled B could not compile the dependency-closed graph; status={b_status}; "
         f"steps={bootstrap_observer.steps}; "
-        f"hot_functions={bootstrap_observer.instruction_counts.most_common(12)}"
+        f"hot_functions={Counter(bootstrap_observer.instruction_counts).most_common(12)}"
     )
     c_source_value = source_cell.value
     c_event_value = events_cell.value
@@ -4212,7 +4216,7 @@ def test_ng_self_compiles_dependency_closed_compiler_module_graph() -> None:
         f"modules={len(sources)} "
         f"functions={len(c_ir.functions)} "
         f"steps={bootstrap_observer.steps} "
-        f"hot_functions={bootstrap_observer.instruction_counts.most_common(12)}"
+        f"hot_functions={Counter(bootstrap_observer.instruction_counts).most_common(12)}"
     )
 
 

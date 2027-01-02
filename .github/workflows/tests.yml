@@ -55,24 +55,29 @@ jobs:
         include:
           - python-version: "3.13"
             group_name: unit-a-m
-            group_filter: 'not (renderer or adapter or fixture_output or benchmark or lehmer or prime)'
-            test_paths: '--ignore=tests/test_compiler_ng_ir_bridge.py tests/test_[a-m]*.py'
+            group_filter: 'not (renderer or adapter or fixture_output or benchmark or lehmer or prime or test_ng_self_compiles_real_parser_module_with_field_assignment or test_ng_self_compiles_real_semantic_module or test_ng_self_compiles_dependency_closed_compiler_module_graph)'
+            test_paths: 'tests/test_[a-m]*.py'
+            workers: 'auto'
           - python-version: "3.13"
-            group_name: compiler-ng-bridge
-            group_filter: 'not (renderer or adapter or fixture_output or benchmark or lehmer or prime)'
+            group_name: selfhost-bootstrap
+            group_filter: 'test_ng_self_compiles_real_parser_module_with_field_assignment or test_ng_self_compiles_real_semantic_module or test_ng_self_compiles_dependency_closed_compiler_module_graph'
             test_paths: 'tests/test_compiler_ng_ir_bridge.py'
+            workers: '2'
           - python-version: "3.13"
             group_name: unit-n-z
             group_filter: 'not (renderer or adapter or fixture_output or benchmark or lehmer or prime)'
             test_paths: 'tests/test_[n-z]*.py'
+            workers: 'auto'
           - python-version: "3.13"
             group_name: renderer
             group_filter: 'renderer or adapter or fixture_output'
             test_paths: 'tests'
+            workers: 'auto'
           - python-version: "3.13"
             group_name: benchmark
             group_filter: 'benchmark or lehmer or prime'
             test_paths: 'tests'
+            workers: 'auto'
 
     steps:
       - name: Check out repository
@@ -95,7 +100,7 @@ jobs:
         run: python tools/golden_inspect.py check
 
       - name: Run tests
-        run: python -m pytest -n auto --dist worksteal -o addopts= -v --tb=short --timeout=180 -k "${{ matrix.group_filter }}" ${{ matrix.test_paths }}
+        run: python -m pytest -n ${{ matrix.workers }} --dist worksteal -o addopts= -v --tb=short --timeout=180 -k "${{ matrix.group_filter }}" ${{ matrix.test_paths }}
 
   coverage:
     runs-on: ubuntu-latest
@@ -145,22 +150,34 @@ jobs:
         include:
           - python-version: "3.11"
             shard: "a-m"
-            test_paths: "--ignore=tests/test_compiler_ng_ir_bridge.py tests/test_[a-m]*.py"
+            group_filter: 'not (renderer or adapter or fixture_output or benchmark or lehmer or prime or test_ng_self_compiles_real_parser_module_with_field_assignment or test_ng_self_compiles_real_semantic_module or test_ng_self_compiles_dependency_closed_compiler_module_graph)'
+            test_paths: "tests/test_[a-m]*.py"
+            workers: "auto"
           - python-version: "3.11"
-            shard: "ng-bridge"
+            shard: "selfhost-bootstrap"
+            group_filter: 'test_ng_self_compiles_real_parser_module_with_field_assignment or test_ng_self_compiles_real_semantic_module or test_ng_self_compiles_dependency_closed_compiler_module_graph'
             test_paths: "tests/test_compiler_ng_ir_bridge.py"
+            workers: "2"
           - python-version: "3.11"
             shard: "n-z"
+            group_filter: 'not (renderer or adapter or fixture_output or benchmark or lehmer or prime)'
             test_paths: "tests/test_[n-z]*.py"
+            workers: "auto"
           - python-version: "3.12"
             shard: "a-m"
-            test_paths: "--ignore=tests/test_compiler_ng_ir_bridge.py tests/test_[a-m]*.py"
+            group_filter: 'not (renderer or adapter or fixture_output or benchmark or lehmer or prime or test_ng_self_compiles_real_parser_module_with_field_assignment or test_ng_self_compiles_real_semantic_module or test_ng_self_compiles_dependency_closed_compiler_module_graph)'
+            test_paths: "tests/test_[a-m]*.py"
+            workers: "auto"
           - python-version: "3.12"
-            shard: "ng-bridge"
+            shard: "selfhost-bootstrap"
+            group_filter: 'test_ng_self_compiles_real_parser_module_with_field_assignment or test_ng_self_compiles_real_semantic_module or test_ng_self_compiles_dependency_closed_compiler_module_graph'
             test_paths: "tests/test_compiler_ng_ir_bridge.py"
+            workers: "2"
           - python-version: "3.12"
             shard: "n-z"
+            group_filter: 'not (renderer or adapter or fixture_output or benchmark or lehmer or prime)'
             test_paths: "tests/test_[n-z]*.py"
+            workers: "auto"
 
     steps:
       - name: Check out repository
@@ -183,7 +200,7 @@ jobs:
         run: python tools/golden_inspect.py check
 
       - name: Run tests
-        run: python -m pytest -n auto --dist worksteal -o addopts= -v --tb=short --timeout=180 -k "not (renderer or adapter or fixture_output or benchmark or lehmer or prime)" ${{ matrix.test_paths }}
+        run: python -m pytest -n ${{ matrix.workers }} --dist worksteal -o addopts= -v --tb=short --timeout=180 -k "${{ matrix.group_filter }}" ${{ matrix.test_paths }}
 
   native-x86-64:
     runs-on: ubuntu-latest
