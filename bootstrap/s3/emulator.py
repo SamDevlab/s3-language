@@ -37,15 +37,23 @@ from .numeric import (
     checked_i64_div, checked_i64_neg, checked_i64_to_tryte,
     validate_f64, validate_i64,
 )
-from .dynamic import (
-    DynamicBytes,
-    DynamicCompositeVector,
-    DynamicMap,
-    DynamicSet,
-    DynamicText,
-    DynamicTextMap,
-    DynamicVector,
-)
+try:
+    from .dynamic import (
+        DynamicBytes,
+        DynamicCompositeVector,
+        DynamicMap,
+        DynamicSet,
+        DynamicText,
+        DynamicTextMap,
+        DynamicVector,
+    )
+except ImportError:
+    class _MissingDynamic:
+        pass
+
+    DynamicBytes = DynamicCompositeVector = DynamicMap = DynamicSet = (
+        DynamicText
+    ) = DynamicTextMap = DynamicVector = _MissingDynamic  # type: ignore[misc,assignment]
 from .host_services import HostExecutionContext
 from .ir import BITWISE_INTRINSIC_SIGNATURES, DYNAMIC_BUILTIN_SIGNATURES, IRType, composite_vector_runtime_signature
 from .ir_emulator import (

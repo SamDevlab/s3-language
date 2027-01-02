@@ -7,10 +7,12 @@ from enum import Enum
 import os
 from pathlib import Path
 import subprocess
-from typing import Sequence
-from typing import Callable, Protocol
+from typing import Callable, Protocol, Sequence
 
-from .dynamic import DynamicValue
+try:
+    from .dynamic import DynamicValue
+except ImportError:
+    DynamicValue = object  # type: ignore[misc,assignment]
 
 
 class HostServiceError(RuntimeError):

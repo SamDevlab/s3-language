@@ -1,0 +1,473 @@
+{
+  "schema": "s3-ir-emulator-phase3b-evidence-v1",
+  "workload": "Stage-2 compiled-B self-compilation: compiled 7-module compiler_ng executing ng_emit_source_set on app+character_classes+lexer+types via ir_emulator._execute_function with BootstrapObserver",
+  "methodology": {
+    "samples": 3,
+    "warmups": 0,
+    "same_machine": true,
+    "commits_compared": {
+      "main": "9cdf8b7204cef4eead8382c5a794bdee1079c802",
+      "pr9_before": "d4ec3413027fadfde734992aa3fe2be9d637c46d",
+      "pr9_after": "47e78660fb69123d3d52fe094fc2c0b35b9a4bbf"
+    },
+    "exact_step_count": 19733884,
+    "exact_output_sha256": "b5cf29001e2412d0814a96da6eb3f1e690a2e823c12c8b291b621eb53ae2c92b"
+  },
+  "cpu": {
+    "os": "Windows-11-10.0.26300-SP0",
+    "machine": "AMD64",
+    "processor": "AMD64 Family 23 Model 24 Stepping 1, AuthenticAMD",
+    "logical_cpus": 8,
+    "model": "AMD Ryzen 5 3400G with Radeon Vega Graphics",
+    "flags_present": {
+      "sse2": true,
+      "sse4_2": true,
+      "avx": true,
+      "avx2": true,
+      "avx512f": false
+    }
+  },
+  "local_stage2_by_python": {
+    "3.11": {
+      "main_9cdf8b7": {
+        "python_version": "3.11.9",
+        "compile_b_s": 16.8456,
+        "stage2_steps": 19733884,
+        "output_sha256": "b5cf29001e2412d0814a96da6eb3f1e690a2e823c12c8b291b621eb53ae2c92b",
+        "samples_s": [
+          41.5028,
+          41.6031,
+          40.6782
+        ],
+        "median_s": 41.5028,
+        "min_s": 40.6782,
+        "max_s": 41.6031,
+        "steps_per_sec": 475482.8,
+        "profile_stage2_top15": [],
+        "commit": "9cdf8b7204cef4eead8382c5a794bdee1079c802"
+      },
+      "pr9_before_d4ec341": {
+        "python_version": "3.11.9",
+        "compile_b_s": 14.4326,
+        "stage2_steps": 19733884,
+        "output_sha256": "b5cf29001e2412d0814a96da6eb3f1e690a2e823c12c8b291b621eb53ae2c92b",
+        "samples_s": [
+          40.6181,
+          35.9454,
+          36.6057
+        ],
+        "median_s": 36.6057,
+        "min_s": 35.9454,
+        "max_s": 40.6181,
+        "steps_per_sec": 539093.0,
+        "profile_stage2_top15": [],
+        "commit": "d4ec3413027fadfde734992aa3fe2be9d637c46d"
+      },
+      "pr9_after_opt": {
+        "python_version": "3.11.9",
+        "compile_b_s": 11.9816,
+        "stage2_steps": 19733884,
+        "output_sha256": "b5cf29001e2412d0814a96da6eb3f1e690a2e823c12c8b291b621eb53ae2c92b",
+        "samples_s": [
+          10.835,
+          10.8324,
+          11.1318
+        ],
+        "median_s": 10.835,
+        "min_s": 10.8324,
+        "max_s": 11.1318,
+        "steps_per_sec": 1821301.5,
+        "profile_stage2_top15": [],
+        "commit": "47e78660fb69123d3d52fe094fc2c0b35b9a4bbf"
+      },
+      "speedup_after_vs_main": 3.83,
+      "speedup_after_vs_pr9_before": 3.378,
+      "pr9_before_vs_main_ratio": 0.882
+    },
+    "3.12": {
+      "main_9cdf8b7": {
+        "python_version": "3.12.10",
+        "compile_b_s": 11.6532,
+        "stage2_steps": 19733884,
+        "output_sha256": "b5cf29001e2412d0814a96da6eb3f1e690a2e823c12c8b291b621eb53ae2c92b",
+        "samples_s": [
+          39.6498,
+          36.1583,
+          36.4319
+        ],
+        "median_s": 36.4319,
+        "min_s": 36.1583,
+        "max_s": 39.6498,
+        "steps_per_sec": 541665.4,
+        "profile_stage2_top15": [
+          {
+            "function": "bootstrap/s3/ir_emulator.py:269(_execute_function)",
+            "ncalls": 215454,
+            "tottime_s": 35.7877,
+            "cumtime_s": 86.3885
+          },
+          {
+            "function": "bootstrap/s3/ir_emulator.py:884(_store_value)",
+            "ncalls": 6961125,
+            "tottime_s": 7.8644,
+            "cumtime_s": 18.4367
+          },
+          {
+            "function": "~:0(<built-in method builtins.isinstance>)",
+            "ncalls": 27094862,
+            "tottime_s": 4.4691,
+            "cumtime_s": 4.4691
+          },
+          {
+            "function": "enum.py:1266(__hash__)",
+            "ncalls": 10934291,
+            "tottime_s": 3.8115,
+            "cumtime_s": 5.9301
+          },
+          {
+            "function": "bootstrap/s3/ir_emulator.py:873(_checked_memory_cell)",
+            "ncalls": 4642343,
+            "tottime_s": 3.7048,
+            "cumtime_s": 6.0621
+          },
+          {
+            "function": "bench_ir_emulator_phase3b.py:165(instruction_batch)",
+            "ncalls": 5050135,
+            "tottime_s": 3.1605,
+            "cumtime_s": 4.4518
+          },
+          {
+            "function": "bootstrap/s3/numeric.py:23(validate_i64)",
+            "ncalls": 4342552,
+            "tottime_s": 2.7268,
+            "cumtime_s": 4.1216
+          },
+          {
+            "function": "~:0(<built-in method builtins.hash>)",
+            "ncalls": 10934291,
+            "tottime_s": 2.1186,
+            "cumtime_s": 2.1186
+          },
+          {
+            "function": "~:0(<method 'get' of 'dict' objects>)",
+            "ncalls": 7065170,
+            "tottime_s": 1.9259,
+            "cumtime_s": 1.9259
+          },
+          {
+            "function": "bootstrap/s3/ternary.py:90(validate)",
+            "ncalls": 3086188,
+            "tottime_s": 1.8657,
+            "cumtime_s": 4.851
+          },
+          {
+            "function": "bootstrap/s3/ir_emulator.py:858(_read)",
+            "ncalls": 8965072,
+            "tottime_s": 1.7979,
+            "cumtime_s": 1.7979
+          },
+          {
+            "function": "bootstrap/s3/ternary.py:64(validate_trit)",
+            "ncalls": 2588389,
+            "tottime_s": 1.6093,
+            "cumtime_s": 2.4979
+          },
+          {
+            "function": "bootstrap/s3/ir_emulator.py:939(_execute_dynamic_builtin)",
+            "ncalls": 1103375,
+            "tottime_s": 1.5617,
+            "cumtime_s": 7.5611
+          },
+          {
+            "function": "~:0(<built-in method builtins.len>)",
+            "ncalls": 8407835,
+            "tottime_s": 1.5118,
+            "cumtime_s": 1.5118
+          },
+          {
+            "function": "~:0(<method 'append' of 'list' objects>)",
+            "ncalls": 3625429,
+            "tottime_s": 0.9132,
+            "cumtime_s": 0.9132
+          }
+        ],
+        "commit": "9cdf8b7204cef4eead8382c5a794bdee1079c802"
+      },
+      "pr9_before_d4ec341": {
+        "python_version": "3.12.10",
+        "compile_b_s": 11.4777,
+        "stage2_steps": 19733884,
+        "output_sha256": "b5cf29001e2412d0814a96da6eb3f1e690a2e823c12c8b291b621eb53ae2c92b",
+        "samples_s": [
+          33.0776,
+          31.9614,
+          32.3438
+        ],
+        "median_s": 32.3438,
+        "min_s": 31.9614,
+        "max_s": 33.0776,
+        "steps_per_sec": 610128.5,
+        "profile_stage2_top15": [
+          {
+            "function": "bootstrap/s3/ir_emulator.py:287(_execute_function)",
+            "ncalls": 215454,
+            "tottime_s": 33.586,
+            "cumtime_s": 81.9592
+          },
+          {
+            "function": "bootstrap/s3/ir_emulator.py:902(_store_value)",
+            "ncalls": 6961125,
+            "tottime_s": 7.4787,
+            "cumtime_s": 17.642
+          },
+          {
+            "function": "<string>:2(__init__)",
+            "ncalls": 17608885,
+            "tottime_s": 5.0244,
+            "cumtime_s": 5.0244
+          },
+          {
+            "function": "~:0(<built-in method builtins.isinstance>)",
+            "ncalls": 27094862,
+            "tottime_s": 4.3144,
+            "cumtime_s": 4.3144
+          },
+          {
+            "function": "enum.py:1266(__hash__)",
+            "ncalls": 10934291,
+            "tottime_s": 3.634,
+            "cumtime_s": 5.6373
+          },
+          {
+            "function": "bootstrap/s3/ir_emulator.py:891(_checked_memory_cell)",
+            "ncalls": 4642343,
+            "tottime_s": 3.5771,
+            "cumtime_s": 5.8587
+          },
+          {
+            "function": "bench_ir_emulator_phase3b.py:165(instruction_batch)",
+            "ncalls": 5050135,
+            "tottime_s": 2.9692,
+            "cumtime_s": 4.1663
+          },
+          {
+            "function": "bootstrap/s3/numeric.py:23(validate_i64)",
+            "ncalls": 4342552,
+            "tottime_s": 2.6336,
+            "cumtime_s": 3.976
+          },
+          {
+            "function": "~:0(<built-in method builtins.hash>)",
+            "ncalls": 10934291,
+            "tottime_s": 2.0033,
+            "cumtime_s": 2.0033
+          },
+          {
+            "function": "~:0(<method 'get' of 'dict' objects>)",
+            "ncalls": 7065170,
+            "tottime_s": 1.7931,
+            "cumtime_s": 1.7931
+          },
+          {
+            "function": "bootstrap/s3/ternary.py:90(validate)",
+            "ncalls": 3086188,
+            "tottime_s": 1.7858,
+            "cumtime_s": 4.6775
+          },
+          {
+            "function": "bootstrap/s3/ir_emulator.py:876(_read)",
+            "ncalls": 8965072,
+            "tottime_s": 1.7427,
+            "cumtime_s": 1.7427
+          },
+          {
+            "function": "bootstrap/s3/ternary.py:64(validate_trit)",
+            "ncalls": 2588389,
+            "tottime_s": 1.567,
+            "cumtime_s": 2.4227
+          },
+          {
+            "function": "bootstrap/s3/ir_emulator.py:957(_execute_dynamic_builtin)",
+            "ncalls": 1103375,
+            "tottime_s": 1.4771,
+            "cumtime_s": 7.1729
+          },
+          {
+            "function": "~:0(<built-in method builtins.len>)",
+            "ncalls": 8407835,
+            "tottime_s": 1.4428,
+            "cumtime_s": 1.4428
+          }
+        ],
+        "commit": "d4ec3413027fadfde734992aa3fe2be9d637c46d"
+      },
+      "pr9_after_opt": {
+        "python_version": "3.12.10",
+        "compile_b_s": 10.6151,
+        "stage2_steps": 19733884,
+        "output_sha256": "b5cf29001e2412d0814a96da6eb3f1e690a2e823c12c8b291b621eb53ae2c92b",
+        "samples_s": [
+          11.306,
+          12.2844,
+          13.1797
+        ],
+        "median_s": 12.2844,
+        "min_s": 11.306,
+        "max_s": 13.1797,
+        "steps_per_sec": 1606414.9,
+        "profile_stage2_top15": [
+          {
+            "function": "bootstrap/s3/ir_emulator.py:634(_execute_function)",
+            "ncalls": 215454,
+            "tottime_s": 16.1069,
+            "cumtime_s": 19.9316
+          },
+          {
+            "function": "bootstrap/s3/ir_emulator.py:1945(_validate_value)",
+            "ncalls": 1360648,
+            "tottime_s": 0.7896,
+            "cumtime_s": 0.827
+          },
+          {
+            "function": "~:0(<method 'append' of 'list' objects>)",
+            "ncalls": 1676595,
+            "tottime_s": 0.3703,
+            "cumtime_s": 0.3703
+          },
+          {
+            "function": "~:0(<built-in method builtins.len>)",
+            "ncalls": 1735177,
+            "tottime_s": 0.3008,
+            "cumtime_s": 0.3008
+          },
+          {
+            "function": "labs/selfhost/bench_ir_emulator_phase3b.py:165(instruction_batch)",
+            "ncalls": 431315,
+            "tottime_s": 0.29,
+            "cumtime_s": 0.4101
+          },
+          {
+            "function": "~:0(<built-in method builtins.isinstance>)",
+            "ncalls": 1349303,
+            "tottime_s": 0.2505,
+            "cumtime_s": 0.2505
+          },
+          {
+            "function": "bootstrap/s3/dynamic.py:840(_validate_element)",
+            "ncalls": 42988,
+            "tottime_s": 0.228,
+            "cumtime_s": 0.4933
+          },
+          {
+            "function": "~:0(<method 'get' of 'dict' objects>)",
+            "ncalls": 716548,
+            "tottime_s": 0.2237,
+            "cumtime_s": 0.2237
+          },
+          {
+            "function": "bootstrap/s3/numeric.py:23(validate_i64)",
+            "ncalls": 321207,
+            "tottime_s": 0.1833,
+            "cumtime_s": 0.2925
+          },
+          {
+            "function": "bootstrap/s3/ir_emulator.py:95(_compile_flat_function)",
+            "ncalls": 257,
+            "tottime_s": 0.1182,
+            "cumtime_s": 0.1558
+          },
+          {
+            "function": "bootstrap/s3/ir_emulator.py:2176(_execute_composite_vector_builtin)",
+            "ncalls": 43876,
+            "tottime_s": 0.1076,
+            "cumtime_s": 0.8791
+          },
+          {
+            "function": "bootstrap/s3/ir_emulator.py:2020(_execute_dynamic_builtin)",
+            "ncalls": 62656,
+            "tottime_s": 0.0879,
+            "cumtime_s": 1.251
+          },
+          {
+            "function": "bootstrap/s3/dynamic.py:630(__init__)",
+            "ncalls": 2821,
+            "tottime_s": 0.0694,
+            "cumtime_s": 0.0852
+          },
+          {
+            "function": "bootstrap/s3/dynamic.py:790(__init__)",
+            "ncalls": 892,
+            "tottime_s": 0.0633,
+            "cumtime_s": 0.0763
+          },
+          {
+            "function": "labs/selfhost/bench_ir_emulator_phase3b.py:178(run_once)",
+            "ncalls": 1,
+            "tottime_s": 0.0556,
+            "cumtime_s": 20.0255
+          }
+        ],
+        "commit": "47e78660fb69123d3d52fe094fc2c0b35b9a4bbf"
+      },
+      "speedup_after_vs_main": 2.966,
+      "speedup_after_vs_pr9_before": 2.633,
+      "pr9_before_vs_main_ratio": 0.888
+    },
+    "3.13": {
+      "main_9cdf8b7": {
+        "python_version": "3.13.15",
+        "compile_b_s": 11.5925,
+        "stage2_steps": 19733884,
+        "output_sha256": "b5cf29001e2412d0814a96da6eb3f1e690a2e823c12c8b291b621eb53ae2c92b",
+        "samples_s": [
+          31.4284,
+          31.6062,
+          31.276
+        ],
+        "median_s": 31.4284,
+        "min_s": 31.276,
+        "max_s": 31.6062,
+        "steps_per_sec": 627899.5,
+        "profile_stage2_top15": [],
+        "commit": "9cdf8b7204cef4eead8382c5a794bdee1079c802"
+      },
+      "pr9_before_d4ec341": {
+        "python_version": "3.13.15",
+        "compile_b_s": 11.7365,
+        "stage2_steps": 19733884,
+        "output_sha256": "b5cf29001e2412d0814a96da6eb3f1e690a2e823c12c8b291b621eb53ae2c92b",
+        "samples_s": [
+          31.0484,
+          31.2414,
+          31.4979
+        ],
+        "median_s": 31.2414,
+        "min_s": 31.0484,
+        "max_s": 31.4979,
+        "steps_per_sec": 631658.0,
+        "profile_stage2_top15": [],
+        "commit": "d4ec3413027fadfde734992aa3fe2be9d637c46d"
+      },
+      "pr9_after_opt": {
+        "python_version": "3.13.15",
+        "compile_b_s": 10.7937,
+        "stage2_steps": 19733884,
+        "output_sha256": "b5cf29001e2412d0814a96da6eb3f1e690a2e823c12c8b291b621eb53ae2c92b",
+        "samples_s": [
+          11.5612,
+          12.0215,
+          11.6073
+        ],
+        "median_s": 11.6073,
+        "min_s": 11.5612,
+        "max_s": 12.0215,
+        "steps_per_sec": 1700130.8,
+        "profile_stage2_top15": [],
+        "commit": "47e78660fb69123d3d52fe094fc2c0b35b9a4bbf"
+      },
+      "speedup_after_vs_main": 2.708,
+      "speedup_after_vs_pr9_before": 2.692,
+      "pr9_before_vs_main_ratio": 0.994
+    }
+  }
+}
