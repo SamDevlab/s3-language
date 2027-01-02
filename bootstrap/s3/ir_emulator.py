@@ -249,6 +249,22 @@ def _coerce_host_slice_value(value: object, target: IRType) -> object:
     raise IRExecutionError(f"host slices do not support element type {target.value}")
 
 
+def _make_limited_observer(limit_state: list, prev_obs):
+    lim_inst = limit_state[3]
+
+    def _limited_obs(fn, bname, bidx):
+        step = limit_state[1] + 1
+        if step > lim_inst:
+            raise IRExecutionError(
+                f"instruction limit {lim_inst} exceeded in function '{fn.name}'"
+            )
+        limit_state[1] = step
+        if prev_obs is not None:
+            prev_obs(fn, bname, bidx)
+
+    return _limited_obs
+
+
 def _execute_function(
     functions,
     function,
@@ -321,20 +337,7 @@ def _execute_function(
     i64_min = I64_MIN
     i64_max = I64_MAX
     if _limit_state is not None and _limit_state[3] is not None:
-        _lim_inst = _limit_state[3]
-        _prev_obs = obs_inst
-
-        def _limited_obs(fn, bname, bidx):
-            step = _limit_state[1] + 1
-            if step > _lim_inst:
-                raise IRExecutionError(
-                    f"instruction limit {_lim_inst} exceeded in function '{fn.name}'"
-                )
-            _limit_state[1] = step
-            if _prev_obs is not None:
-                _prev_obs(fn, bname, bidx)
-
-        obs_inst = _limited_obs
+        obs_inst = _make_limited_observer(_limit_state, obs_inst)
     while True:
         if obs_inst is not None:
             obs_inst(function, block_name, idx)
@@ -661,14 +664,14 @@ def _execute_function(
                 raise IRExecutionError("aggregate reference is missing its type identity")
             if len(instruction.operands) != len(instruction.aggregate_field_paths):
                 raise IRExecutionError("aggregate reference field layout is inconsistent")
-            fields = tuple(
-                (path, registers[register])
-                for path, register in zip(
-                    instruction.aggregate_field_paths,
-                    instruction.operands,
-                    strict=True,
-                )
-            )
+            fields_list = []
+            for path, register in zip(
+                instruction.aggregate_field_paths,
+                instruction.operands,
+                strict=True,
+            ):
+                fields_list.append((path, registers[register]))
+            fields = tuple(fields_list)
             _write(
                 frame,
                 instruction.result,
@@ -778,7 +781,16 @@ def _execute_function(
             a = _read(frame, instruction.operands[0])
             b = _read(frame, instruction.operands[1])
             c = _read(frame, instruction.operands[2])
-            _write(frame, instruction.result, tuple(_ieee754_fma(a[k], b[k], c[k]) for k in range(4)))
+            _write(
+                frame,
+                instruction.result,
+                (
+                    _ieee754_fma(a[0], b[0], c[0]),
+                    _ieee754_fma(a[1], b[1], c[1]),
+                    _ieee754_fma(a[2], b[2], c[2]),
+                    _ieee754_fma(a[3], b[3], c[3]),
+                ),
+            )
         elif op is IROpcode.VEC_REDUCE_ADD_F64X2:
             vec = _read(frame, instruction.operands[0])
             _write(frame, instruction.result, vec[0] + vec[1])
