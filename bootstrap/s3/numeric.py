@@ -64,6 +64,28 @@ def checked_f64_trunc_i64(value: float | int) -> int:
     return truncated
 
 
+def f64_abs(value: float | int) -> float:
+    return math.fabs(validate_f64(value))
+
+
+def f64_min(lhs: float | int, rhs: float | int) -> float:
+    a, b = validate_f64(lhs), validate_f64(rhs)
+    if math.isnan(a) or math.isnan(b):
+        return float("nan")
+    return a if a < b else b
+
+
+def f64_max(lhs: float | int, rhs: float | int) -> float:
+    a, b = validate_f64(lhs), validate_f64(rhs)
+    if math.isnan(a) or math.isnan(b):
+        return float("nan")
+    return a if a > b else b
+
+
+def f64_copysign(mag: float | int, sgn: float | int) -> float:
+    return math.copysign(validate_f64(mag), validate_f64(sgn))
+
+
 def checked_i64_add(left: int, right: int) -> int:
     return validate_i64(validate_i64(left) + validate_i64(right))
 

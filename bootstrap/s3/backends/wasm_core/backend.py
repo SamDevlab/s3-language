@@ -546,11 +546,69 @@ class _Code:
         self.simd(0x21)
         self.op(lane)
 
+    def f64x2_replace_lane(self, lane: int) -> None:
+        self.simd(0x22)
+        self.op(lane)
+
+    def i8x16_shuffle(self, lanes16: bytes) -> None:
+        if len(lanes16) != 16:
+            raise WasmCoreError("i8x16.shuffle requires 16 lane bytes")
+        self.simd(0x0D)
+        self.data.extend(lanes16)
+
+    def v128_store64_lane(self, align: int, offset: int, lane: int) -> None:
+        self.simd(0x5B)
+        self.u32(align)
+        self.u32(offset)
+        self.op(lane)
+
+    def v128_or(self) -> None:
+        self.simd(0x50)
+
+    def i32x4_eq(self) -> None:
+        self.simd(0x37)
+
+    def f64x2_eq(self) -> None:
+        self.simd(0x47)
+
+    def i16x8_narrow_i32x4_s(self) -> None:
+        self.simd(0x85)
+
+    def i32x4_bitmask(self) -> None:
+        self.simd(0xA4)
+
+    def i32x4_shr_s(self) -> None:
+        self.simd(0xAC)
+
+    def i64x2_bitmask(self) -> None:
+        self.simd(0xC4)
+
+    def f64x2_abs(self) -> None:
+        self.simd(0xEC)
+
     def f64x2_add(self) -> None:
         self.simd(0xF0)
 
     def f64x2_mul(self) -> None:
         self.simd(0xF2)
+
+    def f64x2_min(self) -> None:
+        self.simd(0xF4)
+
+    def f64x2_max(self) -> None:
+        self.simd(0xF5)
+
+    def f64x2_pmin(self) -> None:
+        self.simd(0xF6)
+
+    def f64x2_pmax(self) -> None:
+        self.simd(0xF7)
+
+    def i32x4_trunc_sat_f64x2_s_zero(self) -> None:
+        self.simd(0xFC)
+
+    def f64x2_convert_low_i32x4_s(self) -> None:
+        self.simd(0xFE)
 
     def i16x8_eq(self) -> None:
         self.simd(0x2D)
@@ -2487,6 +2545,25 @@ class _FunctionEmitter:
             elif callee == "f64_trunc_i64":
                 self._read_f64(args[0])
                 self.code.op(0xB0)  # i64.trunc_f64_s (checked; traps on NaN/Inf/overflow)
+            elif callee == "f64_abs":
+                self._read_f64(args[0])
+                self.code.op(0x99)  # f64.abs
+                self.code.op(0xBD)  # i64.reinterpret_f64
+            elif callee == "f64_min":
+                self._read_f64(args[0])
+                self._read_f64(args[1])
+                self.code.op(0xA4)  # f64.min
+                self.code.op(0xBD)  # i64.reinterpret_f64
+            elif callee == "f64_max":
+                self._read_f64(args[0])
+                self._read_f64(args[1])
+                self.code.op(0xA5)  # f64.max
+                self.code.op(0xBD)  # i64.reinterpret_f64
+            elif callee == "f64_copysign":
+                self._read_f64(args[0])
+                self._read_f64(args[1])
+                self.code.op(0xA6)  # f64.copysign
+                self.code.op(0xBD)  # i64.reinterpret_f64
             elif callee in {"i64_shl", "i64_shr"}:
                 # S3 defines shift < 0 or shift >= 64 -> 0; select(0, val <<|>> shift, shift >=_u 64).
                 self.code.op(0x42)
@@ -2932,6 +3009,28 @@ class _FunctionEmitter:
                     if bitnet_mv_spec is None and fast_spec is None and bitnet_spec is None and f64_dot_spec is None and self.ctx.enable_simd
                     else None
                 )
+                v170_match: tuple[object, dict[str, object]] | None = None
+                if (
+                    bitnet_mv_spec is None
+                    and fast_spec is None
+                    and bitnet_spec is None
+                    and f64_dot_spec is None
+                    and f64_axpy_spec is None
+                    and self.ctx.enable_simd
+                ):
+                    from . import simd_v170 as _sv170
+                    for _mfn, _efn in (
+                        (_sv170.match_wasm_f64_matvec, _sv170.emit_wasm_f64_matvec),
+                        (_sv170.match_wasm_f64_absmax, _sv170.emit_wasm_f64_absmax),
+                        (_sv170.match_wasm_f64_quant_tryte, _sv170.emit_wasm_f64_quant_tryte),
+                        (_sv170.match_wasm_f64_scale_mul, _sv170.emit_wasm_f64_scale_mul),
+                        (_sv170.match_wasm_i64_scale_linear, _sv170.emit_wasm_i64_scale_linear),
+                        (_sv170.match_wasm_i64_relu2_gate, _sv170.emit_wasm_i64_relu2_gate),
+                    ):
+                        _mspec = _mfn(self, child, plan)
+                        if _mspec is not None:
+                            v170_match = (_efn, _mspec)
+                            break
                 if bitnet_mv_spec is not None:
                     self.code.block(
                         "block",
@@ -2990,6 +3089,20 @@ class _FunctionEmitter:
                         exit_lbl,
                         lambda c=child, hl=hdr_lbl, el=exit_lbl, fas=f64_axpy_spec: (
                             self._emit_fast_wasm_f64_axpy_loop(fas, el),
+                            self.code.block(
+                                "loop",
+                                hl,
+                                lambda: self._emit_structured_region(c.header, None, c, plan),
+                            ),
+                        ),
+                    )
+                elif v170_match is not None:
+                    _efn, _mspec = v170_match
+                    self.code.block(
+                        "block",
+                        exit_lbl,
+                        lambda c=child, hl=hdr_lbl, el=exit_lbl, efn=_efn, ms=_mspec: (
+                            efn(self, ms, el),
                             self.code.block(
                                 "loop",
                                 hl,

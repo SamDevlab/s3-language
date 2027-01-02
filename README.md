@@ -8,9 +8,9 @@
 
 **S3 é uma linguagem experimental de sistemas baseada em ternário balanceado (`{-1, 0, +1}`)**, criada para explorar semântica explícita, aritmética *checked*, verificação forte do pipeline, geração nativa **Linux x86-64 / AVX2** e compilação **WebAssembly SIMD (`v128`)** no navegador.
 
-> **Release atual: S3 v1.6.0** — disponível no PyPI (`pip install s3-bootstrap && s3 demo-bitnet`), com [**Mini-LLM BitNet b1.58 gerando código S3 ao vivo no navegador (`31,2 KB .wasm`, até `11.843 tok/s`, sem servidor)**](https://samdevlab.github.io/s3-playground/bitnet.html) e [**Playground S3 (WASM SIMD `v128`)**](https://samdevlab.github.io/s3-playground/). O compilador de referência é escrito em Python; binários nativos ELF/`.so` e módulos `.wasm` gerados pelo S3 não dependem de Python para executar.
+> **Release atual: S3 v1.7.0 ("Hardware Limit Edition")** — disponível no PyPI (`pip install s3-bootstrap && s3 demo-bitnet`), com [**Mini-LLM BitNet b1.58 gerando código S3 ao vivo no navegador (`33,4 KB .wasm`, 0 dispatchers, `9,76×` NumPy / `9,14×` JS, sem servidor)**](https://samdevlab.github.io/s3-playground/bitnet.html), **AVX2 `vpmaddubsw` até `25,0 Gtrits/s`**, **FMA3 `vfmadd231pd`** e [**Playground S3 (WASM SIMD `v128`)**](https://samdevlab.github.io/s3-playground/). O compilador de referência é escrito em Python; binários nativos ELF/`.so` e módulos `.wasm` gerados pelo S3 não dependem de Python para executar.
 
-> Comece pelo [tutorial do primeiro programa](docs/tutorial/primeiro-programa.md) (10 minutos), pelos [docs e benchmarks ao vivo](https://samdevlab.github.io/s3-playground/docs.html) ou pelos relatórios completos em [RELATORIO_V160.md](labs/ternary_inference/RELATORIO_V160.md) e [RELATORIO_V150.md](labs/ternary_inference/RELATORIO_V150.md).
+> Comece pelo [tutorial do primeiro programa](docs/tutorial/primeiro-programa.md) (10 minutos), pelos [docs e benchmarks ao vivo](https://samdevlab.github.io/s3-playground/docs.html) ou pelos relatórios completos em [RELATORIO_V170.md](labs/ternary_inference/RELATORIO_V170.md) e [RELATORIO_V160.md](labs/ternary_inference/RELATORIO_V160.md).
 
 ## In 60 seconds (English)
 
@@ -39,18 +39,19 @@ fn main() -> tryte:
     return soma(dobro(10), 1)
 ```
 
-Try the [**live BitNet b1.58 Mini-LLM in your browser**](https://samdevlab.github.io/s3-playground/bitnet.html) (a complete causal Transformer compiled from pure S3 into a **`31.2 KB` `.wasm`** binary with `80 KB` of real 2-bit packed weights, generating S3 code client-side with zero server!) or open the [**S3 Playground**](https://samdevlab.github.io/s3-playground/), [10-minute tutorial](docs/tutorial/first-program.md), and [v1.6.0 Causal Transformer LM report](labs/ternary_inference/RELATORIO_V160.md).
+Try the [**live BitNet b1.58 Mini-LLM in your browser**](https://samdevlab.github.io/s3-playground/bitnet.html) (a complete causal Transformer compiled from pure S3 into a **`33.4 KB` `.wasm`** binary with **0 dispatchers** and `80 KB` of real 2-bit packed weights, generating S3 code client-side with zero server!) or open the [**S3 Playground**](https://samdevlab.github.io/s3-playground/), [10-minute tutorial](docs/tutorial/first-program.md), and [v1.7.0 Hardware Limit report](labs/ternary_inference/RELATORIO_V170.md).
 
-### Highlights in `v1.6.0` (measured, exact / 1-ULP parity)
+### Highlights in `v1.7.0` (measured, exact / 1-ULP parity)
 
-Measured across paired 21-sample campaigns on AMD Ryzen 5 3400G Linux x86-64 / Node `v24.21.0` / NumPy 2.5.5 / GCC 13.3, with exact integer parity, `<= 2.35e-14` LM logit parity, `0.0` FFN parity vs NumPy, and all runtime traps & exact fuel preserved ([RELATORIO_V160.md](labs/ternary_inference/RELATORIO_V160.md), [RELATORIO_V150.md](labs/ternary_inference/RELATORIO_V150.md)):
+Measured across paired 21-sample campaigns on AMD Ryzen 5 3400G Linux x86-64 (`OPENBLAS_NUM_THREADS=1`) / Node `v24.21.0` / NumPy 2.5.5 / GCC 13.3, with exact integer parity, `<= 2.31e-14` LM logit parity, `<= 8.88e-16` FFN parity vs NumPy, and all runtime traps & exact fuel preserved ([RELATORIO_V170.md](labs/ternary_inference/RELATORIO_V170.md), [RELATORIO_V160.md](labs/ternary_inference/RELATORIO_V160.md)):
 
 | Workload / Target | Small (`2L d128` / `d512` / `1024²`) | Large (`4L d256` / `d1024` / `2048²`) | Reference comparison |
 |---|---|---|---|
-| **Causal BitNet b1.58 LM — WASM SIMD `v128`** (`31.2 KB .wasm`) | **`0.084 ms` (`11,843 tok/s`)** | **`0.438 ms` (`2,282 tok/s`)** | **5.78×–8.75×** vs JS 2-bit; **7.05×–7.54×** vs NumPy (**5.0×** vs `v1.5.0`) |
-| **Causal BitNet b1.58 LM — x86-64 AVX2** (`105 KB .so`) | **`0.123 ms` (`8,141 tok/s`)*** | **`0.441 ms` (`2,268 tok/s`)*** | **5.18×–7.01×** vs NumPy; **3.98×–8.70×** vs JS (`16.3K`/`3.2K tok/s` direct C-ABI) |
-| **BitNet FFN Block (`d512→1024` / `d1024→2048`, 6.3M trits)** | **`0.196 ms` (`5,112 tok/s`)** | **`0.587 ms` (`1,704 tok/s`)** | **12.05×** vs JS 2-bit; **16.08×** vs GCC `-O3`; **5.50×** vs NumPy (`0.0` err) |
-| **WASM SIMD `v128` `trit×tryte` & 2-bit** (`9.1 KB .wasm`) | **`0.095`** / **`0.098 ms`** | **`0.347`** / **`0.434 ms`** | **86.2×–109.7×** vs JS `BigInt`; **49.3×** vs scalar WASM (2-bit `256 KB`) |
+| **Causal BitNet b1.58 LM — x86-64 AVX2/FMA3** (`118.8 KB .so`) | **`0.169 ms` (`5,920 tok/s`)*** | **`0.551 ms` (`1,815 tok/s`)*** | **6.58×–7.68×** vs NumPy; **6.16×–14.33×** vs JS (`11.7K`/`2.3K tok/s` direct C-ABI) |
+| **Causal BitNet b1.58 LM — WASM SIMD `v128`** (`33.4 KB .wasm`, 0 disp.) | **`0.114 ms` (`8,780 tok/s`)** | **`0.642 ms` (`1,557 tok/s`)** | **9.14×–12.29×** vs JS 2-bit; **6.59×–9.76×** vs NumPy (fused QKV/Gate+Up) |
+| **BitNet FFN Block — x86-64 AVX2/FMA3** (`52.7 KB .so`, 6.3M trits) | **`0.275 ms` (`3,631 tok/s`)*** | **`0.586 ms` (`1,707 tok/s`)*** | **15.27×** vs GCC `-O3`; **6.46×** vs NumPy; **24.55×** vs JS (`6.55K`/`1.88K` C-ABI) |
+| **Raw BitNet 2-bit MatVec — AVX2 `vpmaddubsw`** (direct C-ABI) | **`0.085`** / **`0.053 ms`** (`|x|<=127`) | **`0.311`** / **`0.168 ms`** (`|x|<=127`) | **12.4–25.0 Gtrits/s** single-core (0 repacking; **3.8×–7.0×** vs `v1.3.0`) |
+| **WASM SIMD `v128` `trit×tryte` & 2-bit** (`9.1 KB .wasm`) | **`0.173`** / **`0.167 ms`** | **`0.607`** / **`0.843 ms`** | **88.5×–91.8×** vs JS `BigInt`; **44.8×** vs scalar WASM (2-bit `256 KB`) |
 
 *Scope note:* these numbers apply to the measured kernels with explicit opt-in optimization flags (`--instruction-budget-mode loop-hybrid --selective-hp` for native, `--allow-packed-slices --wasm-simd` for WebAssembly SIMD). S3 remains an experimental language, not a general-purpose production replacement for C/Rust.
 
@@ -75,8 +76,8 @@ flowchart LR
 ## Estado estável
 
 ```text
-GitHub release          v1.6.0
-Python distribution     s3-bootstrap 1.6.0
+GitHub release          v1.7.0
+Python distribution     s3-bootstrap 1.7.0
 PyPI                    https://pypi.org/project/s3-bootstrap/
 Live Playground         https://samdevlab.github.io/s3-playground/
 Live BitNet Mini-LLM    https://samdevlab.github.io/s3-playground/bitnet.html

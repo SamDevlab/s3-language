@@ -45,6 +45,20 @@ from .ternary_simd import (
     match_rotated_f64_dot_loop,
     render_ternary_simd_rodata,
 )
+from .vector_kernels_v170 import (
+    emit_f64_absmax_kernel,
+    emit_f64_matvec_kernel,
+    emit_f64_quant_tryte_kernel,
+    emit_f64_scale_mul_kernel,
+    emit_i64_relu2_gate_kernel,
+    emit_i64_scale_linear_kernel,
+    match_f64_matvec_loop,
+    match_rotated_f64_absmax_loop,
+    match_rotated_f64_quant_tryte_loop,
+    match_rotated_f64_scale_mul_loop,
+    match_rotated_i64_relu2_gate_loop,
+    match_rotated_i64_scale_linear_loop,
+)
 from .allocation import AllocationPlan, analyze_allocation
 from .liveness import analyze_liveness, instruction_use_def
 from .residence import analyze_cross_block_residence
@@ -1140,6 +1154,26 @@ class X8664Emitter:
                                             scalar_fallback_mangled=body_mangled,
                                         )
                                     )
+                                else:
+                                    for _matcher, _emitter in (
+                                        (match_rotated_f64_absmax_loop, emit_f64_absmax_kernel),
+                                        (match_rotated_f64_quant_tryte_loop, emit_f64_quant_tryte_kernel),
+                                        (match_rotated_f64_scale_mul_loop, emit_f64_scale_mul_kernel),
+                                        (match_rotated_i64_scale_linear_loop, emit_i64_scale_linear_kernel),
+                                        (match_rotated_i64_relu2_gate_loop, emit_i64_relu2_gate_kernel),
+                                    ):
+                                        _v170_spec = _matcher(self, function, cmp_ins, body_blk)
+                                        if _v170_spec is not None:
+                                            lines.extend(
+                                                _emitter(
+                                                    self,
+                                                    layout,
+                                                    _v170_spec,
+                                                    exit_mangled=mangle_block(function.name, exit_lbl),
+                                                    scalar_fallback_mangled=body_mangled,
+                                                )
+                                            )
+                                            break
                 deferred_cold.append(f"{slow_cond_lbl}:")
                 if w_c <= 0x7FFFFFFF:
                     deferred_cold.append(f"    add r15, {w_c}")
@@ -1506,6 +1540,27 @@ class X8664Emitter:
                         )
                         bitnet2b_header_emitted = True
 
+                    else:
+                        f64_mv_spec = match_f64_matvec_loop(
+                            self,
+                            function,
+                            block,
+                            block_by_label,
+                            by_block,
+                        )
+                        if f64_mv_spec is not None:
+                            cond_mangled = mangle_block(function.name, block.label)
+                            lines.append(f"{cond_mangled}:")
+                            lines.extend(
+                                emit_f64_matvec_kernel(
+                                    self,
+                                    layout,
+                                    f64_mv_spec,
+                                    exit_mangled=mangle_block(function.name, f64_mv_spec.exit_label),
+                                )
+                            )
+                            bitnet2b_header_emitted = True
+
             if block.label in rotated_multiblock_headers:
                 body_lbl, w_c = rotated_multiblock_headers[block.label]
                 cmp_ins, br_ins = block.instructions
@@ -1714,7 +1769,11 @@ class X8664Emitter:
             is_latch = blk.label == latch_blk.label
             ins_limit = len(blk.instructions) - 1 if is_latch else len(blk.instructions)
             for ins in blk.instructions[:ins_limit]:
-                if ins.opcode is AssemblyOpcode.TCALL:
+                if (
+                    ins.opcode is AssemblyOpcode.TCALL
+                    and ins.callee not in BITWISE_INTRINSIC_SIGNATURES
+                    and ins.callee != "sqrt"
+                ):
                     return None
                 _uses, defs = instruction_use_def(ins)
                 if bound_reg in defs:
@@ -4753,6 +4812,42 @@ class X8664Emitter:
                 )
             )
             lines.extend(self._write_register(layout, dest, "rax"))
+            return lines
+        if callee == "f64_abs":
+            lines.extend(self._read_register(layout, args[0], "xmm0"))
+            lines.extend(
+                (
+                    "    movq rax, xmm0",
+                    "    movabs r10, 9223372036854775807",
+                    "    and rax, r10",
+                    "    movq xmm0, rax",
+                )
+            )
+            lines.extend(self._write_register(layout, dest, "xmm0"))
+            return lines
+        if callee == "f64_copysign":
+            lines.extend(self._read_register(layout, args[0], "xmm0"))
+            lines.extend(self._read_register(layout, args[1], "xmm1"))
+            lines.extend(
+                (
+                    "    movq rax, xmm0",
+                    "    movq r11, xmm1",
+                    "    movabs r10, 9223372036854775807",
+                    "    and rax, r10",
+                    "    not r10",
+                    "    and r11, r10",
+                    "    or rax, r11",
+                    "    movq xmm0, rax",
+                )
+            )
+            lines.extend(self._write_register(layout, dest, "xmm0"))
+            return lines
+        if callee in ("f64_min", "f64_max"):
+            sse_op = "minsd" if callee == "f64_min" else "maxsd"
+            lines.extend(self._read_register(layout, args[0], "xmm0"))
+            lines.extend(self._read_register(layout, args[1], "xmm1"))
+            lines.append(f"    {sse_op} xmm0, xmm1")
+            lines.extend(self._write_register(layout, dest, "xmm0"))
             return lines
         if callee == "i64_not":
             lines.extend(self._read_register(layout, args[0], "rax"))
