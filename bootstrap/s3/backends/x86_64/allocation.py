@@ -164,12 +164,13 @@ def analyze_allocation(
 
     # 2. Build interference graph (fast bitmask accumulation when liveness is not precomputed)
     tcall_op = AssemblyOpcode.TCALL
+    inline_callees = set(BITWISE_INTRINSIC_SIGNATURES) | {"sqrt"}
     if liveness is None:
         adj_mask, call_survivors = analyze_interference_masks(
             function,
             raw_vregs,
             ignore_proven_slice_lengths=ignore_proven_slice_lengths,
-            bitwise_callees=BITWISE_INTRINSIC_SIGNATURES,
+            bitwise_callees=inline_callees,
         )
         if ignored_registers:
             call_survivors = {
@@ -222,7 +223,7 @@ def analyze_allocation(
                     for r in la:
                         interferences[r].update(ins_defs)
 
-                if inst_liveness.instruction.opcode is tcall_op and inst_liveness.instruction.callee not in BITWISE_INTRINSIC_SIGNATURES:
+                if inst_liveness.instruction.opcode is tcall_op and inst_liveness.instruction.callee not in inline_callees:
                     call_survivors[id(inst_liveness.instruction)] = (lb & la) - ins_defs
 
         for r, nbrs in interferences.items():

@@ -33,10 +33,16 @@ from ...ir import (
 from .runtime import extract_runtime_symbol_references, render_runtime
 from .ternary_simd import (
     emit_bitnet2b_kernel,
+    emit_bitnet2b_matvec_kernel,
     emit_dot_kernel,
+    emit_f64_axpy_kernel,
+    emit_f64_dot_kernel,
+    match_bitnet2b_matvec_loop,
     match_bitnet2b_nested_loop,
     match_hoisted_ternary_match_loop,
     match_rotated_dot_loop,
+    match_rotated_f64_axpy_loop,
+    match_rotated_f64_dot_loop,
     render_ternary_simd_rodata,
 )
 from .allocation import AllocationPlan, analyze_allocation
@@ -1110,6 +1116,30 @@ class X8664Emitter:
                                     slow_budget_mangled=slow_loop_lbl,
                                 )
                             )
+                        else:
+                            f64_dot_spec = match_rotated_f64_dot_loop(self, function, cmp_ins, body_blk)
+                            if f64_dot_spec is not None:
+                                lines.extend(
+                                    emit_f64_dot_kernel(
+                                        self,
+                                        layout,
+                                        f64_dot_spec,
+                                        exit_mangled=mangle_block(function.name, exit_lbl),
+                                        scalar_fallback_mangled=body_mangled,
+                                    )
+                                )
+                            else:
+                                f64_axpy_spec = match_rotated_f64_axpy_loop(self, function, cmp_ins, body_blk)
+                                if f64_axpy_spec is not None:
+                                    lines.extend(
+                                        emit_f64_axpy_kernel(
+                                            self,
+                                            layout,
+                                            f64_axpy_spec,
+                                            exit_mangled=mangle_block(function.name, exit_lbl),
+                                            scalar_fallback_mangled=body_mangled,
+                                        )
+                                    )
                 deferred_cold.append(f"{slow_cond_lbl}:")
                 if w_c <= 0x7FFFFFFF:
                     deferred_cold.append(f"    add r15, {w_c}")
@@ -1435,26 +1465,46 @@ class X8664Emitter:
 
             bitnet2b_header_emitted = False
             if self._compact_codegen and block.label in nat_loops_by_hdr:
-                bn2b_spec = match_bitnet2b_nested_loop(
+                bn2b_mv_spec = match_bitnet2b_matvec_loop(
                     self,
                     function,
                     block,
                     block_by_label,
                     by_block,
                 )
-                if bn2b_spec is not None:
+                if bn2b_mv_spec is not None:
                     cond_mangled = mangle_block(function.name, block.label)
                     lines.append(f"{cond_mangled}:")
                     lines.extend(
-                        emit_bitnet2b_kernel(
+                        emit_bitnet2b_matvec_kernel(
                             self,
                             layout,
-                            bn2b_spec,
-                            exit_mangled=mangle_block(function.name, bn2b_spec.exit_label),
-                            scalar_header_mangled=cond_mangled,
+                            bn2b_mv_spec,
+                            exit_mangled=mangle_block(function.name, bn2b_mv_spec.exit_label),
                         )
                     )
                     bitnet2b_header_emitted = True
+                else:
+                    bn2b_spec = match_bitnet2b_nested_loop(
+                        self,
+                        function,
+                        block,
+                        block_by_label,
+                        by_block,
+                    )
+                    if bn2b_spec is not None:
+                        cond_mangled = mangle_block(function.name, block.label)
+                        lines.append(f"{cond_mangled}:")
+                        lines.extend(
+                            emit_bitnet2b_kernel(
+                                self,
+                                layout,
+                                bn2b_spec,
+                                exit_mangled=mangle_block(function.name, bn2b_spec.exit_label),
+                                scalar_header_mangled=cond_mangled,
+                            )
+                        )
+                        bitnet2b_header_emitted = True
 
             if block.label in rotated_multiblock_headers:
                 body_lbl, w_c = rotated_multiblock_headers[block.label]
@@ -4578,6 +4628,23 @@ class X8664Emitter:
         """Lower an internal dynamic-buffer call using the logical descriptor ABI."""
 
         assert instruction.callee is not None
+        if instruction.callee == "sqrt":
+            if len(instruction.result_registers) != 1:
+                raise NativeBackendError("sqrt requires one destination register")
+            dest = instruction.result_registers[0]
+            src = instruction.argument_registers[0]
+            plan = self.current_plan if (self._physical_residence_active and self.current_plan) else None
+            phys_dst = plan.physical_register(dest) if plan else None
+            target_xmm = phys_dst if (phys_dst is not None and phys_dst.startswith("xmm")) else "xmm0"
+            lines = [
+                *self._read_register(layout, src, target_xmm),
+                f"    sqrtsd {target_xmm}, {target_xmm}",
+            ]
+            if target_xmm == "xmm0":
+                lines.extend(self._write_register(layout, dest, "xmm0"))
+            elif dest in self._initialization_tracking_registers:
+                lines.append(f"    mov byte ptr {_address(layout.register(dest).initialized)}, 1")
+            return lines
         if instruction.callee in BITWISE_INTRINSIC_SIGNATURES:
             return self._emit_bitwise_intrinsic(layout, instruction)
         vector_len_shifts = {
@@ -4667,6 +4734,26 @@ class X8664Emitter:
         args = instruction.argument_registers
         lines: list[str] = []
 
+        if callee == "f64_trunc_i64":
+            overflow = self._overflow_failure(AssemblyType.I64, "rax")
+            ok_lbl = f".L__s3_f64_trunc_ok_{self._budget_segment_counter}"
+            self._budget_segment_counter += 1
+            lines.extend(self._read_register(layout, args[0], "xmm0"))
+            lines.extend(
+                (
+                    "    cvttsd2si rax, xmm0",
+                    "    movabs r10, -9223372036854775808",
+                    "    cmp rax, r10",
+                    f"    jne {ok_lbl}",
+                    "    movq r11, xmm0",
+                    "    movabs r10, -4332462841530417152",
+                    "    cmp r11, r10",
+                    f"    jne {overflow}",
+                    f"{ok_lbl}:",
+                )
+            )
+            lines.extend(self._write_register(layout, dest, "rax"))
+            return lines
         if callee == "i64_not":
             lines.extend(self._read_register(layout, args[0], "rax"))
             lines.append("    not rax")

@@ -69,6 +69,51 @@ class Bitnet2bKernelSpec:
     cond_budget_weight: int
 
 
+@dataclass(frozen=True, slots=True)
+class Bitnet2bMatvecSpec:
+    inner: Bitnet2bKernelSpec
+    r_mem: int | None
+    r_reg: int | None
+    rows_reg: int
+    w_off_reg: int | None
+    y_ref_reg: int
+    y_len_reg: int
+    y_off_reg: int | None
+    exit_label: str
+    fixed_row_budget_weight: int
+    exit_cond_budget_weight: int
+
+
+@dataclass(frozen=True, slots=True)
+class F64DotKernelSpec:
+    iv_reg: int
+    bound_reg: int
+    acc_reg: int
+    a_ref_reg: int
+    a_len_reg: int
+    a_base_reg: int | None
+    b_ref_reg: int
+    b_len_reg: int
+    b_base_reg: int | None
+    a_bounds_proven: bool
+    b_bounds_proven: bool
+
+
+@dataclass(frozen=True, slots=True)
+class F64AxpyKernelSpec:
+    iv_reg: int
+    bound_reg: int
+    c_reg: int
+    o_ref_reg: int
+    o_len_reg: int
+    o_base_reg: int | None
+    v_ref_reg: int
+    v_len_reg: int
+    v_base_reg: int | None
+    o_bounds_proven: bool
+    v_bounds_proven: bool
+
+
 def _reg_location_operand(
     emitter,
     layout: FrameLayout,
@@ -1345,6 +1390,1332 @@ def emit_bitnet2b_kernel(
     return lines
 
 
+def _mem_slot_addr(offset: int) -> str:
+    if offset < 0:
+        return f"[rbp - {-offset}]"
+    if offset > 0:
+        return f"[rbp + {offset}]"
+    return "[rbp]"
+
+
+def match_bitnet2b_matvec_loop(
+    emitter,
+    function: AssemblyFunction,
+    header_blk: AssemblyBlock,
+    block_by_label: dict[str, AssemblyBlock],
+    by_block: dict[str, list],
+) -> Bitnet2bMatvecSpec | None:
+    """Match 2D BitNet 2-bit MatVec outer r-loop wrapping match_bitnet2b_nested_loop:
+      while r < rows:
+          acc = 0
+          wbase = [w_off +] r * words_per_row
+          k = 0
+          while k < words_per_row: ... (32 trits/word)
+          y_acc[[y_off +] r] = acc
+          r = r + 1
+    """
+    if (
+        not emitter._compact_codegen
+        or not emitter._budget_register_enabled
+        or not emitter._physical_residence_active
+        or emitter.current_plan is None
+        or emitter.recoverable_error_handler is not None
+    ):
+        return None
+
+    # 1. Inspect r_header: either [TCONST 0, TLOAD r_val (mem), TREL, TBR3] or [TREL, TBR3]
+    h_ins = header_blk.instructions
+    r_mem: int | None = None
+    r_reg: int | None = None
+    if len(h_ins) == 4:
+        c0, ld, cmp_ins, br_ins = h_ins
+        if (
+            c0.opcode is not AssemblyOpcode.TCONST
+            or c0.immediate != 0
+            or ld.opcode is not AssemblyOpcode.TLOAD
+            or ld.memory is None
+            or ld.registers[1] != c0.registers[0]
+            or cmp_ins.opcode is not AssemblyOpcode.TREL
+            or cmp_ins.immediate != 2
+            or len(cmp_ins.registers) != 3
+            or cmp_ins.registers[1] != ld.registers[0]
+            or br_ins.opcode is not AssemblyOpcode.TBR3
+            or br_ins.registers[0] != cmp_ins.registers[0]
+            or len(br_ins.labels) != 3
+        ):
+            return None
+        r_mem = ld.memory
+        rows_reg = cmp_ins.registers[2]
+    elif len(h_ins) == 2:
+        cmp_ins, br_ins = h_ins
+        if (
+            cmp_ins.opcode is not AssemblyOpcode.TREL
+            or cmp_ins.immediate != 2
+            or len(cmp_ins.registers) != 3
+            or br_ins.opcode is not AssemblyOpcode.TBR3
+            or br_ins.registers[0] != cmp_ins.registers[0]
+            or len(br_ins.labels) != 3
+        ):
+            return None
+        r_reg = cmp_ins.registers[1]
+        rows_reg = cmp_ins.registers[2]
+        if r_reg in emitter._initialization_tracking_registers:
+            return None
+    else:
+        return None
+
+    if function.type_of(rows_reg) is not AssemblyType.I64:
+        return None
+    if rows_reg in emitter._initialization_tracking_registers:
+        return None
+
+    r_body_lbl, r_exit0_lbl, r_exit1_lbl = br_ins.labels
+    r_body = block_by_label.get(r_body_lbl)
+    r_exit0 = block_by_label.get(r_exit0_lbl)
+    r_exit1 = block_by_label.get(r_exit1_lbl)
+    if r_body is None or r_exit0 is None or r_exit1 is None:
+        return None
+    if (
+        len(r_exit0.instructions) != 1
+        or r_exit0.instructions[0].opcode is not AssemblyOpcode.TJMP
+        or len(r_exit1.instructions) != 1
+        or r_exit1.instructions[0].opcode is not AssemblyOpcode.TJMP
+        or r_exit0.instructions[0].labels[0] != r_exit1.instructions[0].labels[0]
+    ):
+        return None
+    r_exit_merge_lbl = r_exit0.instructions[0].labels[0]
+
+    # 2. Match inner k-loop header at end of r_body (walking through any pure HP-03 guard chain)
+    if not r_body.instructions or r_body.instructions[-1].opcode is not AssemblyOpcode.TJMP:
+        return None
+    k_hdr_lbl = r_body.instructions[-1].labels[0]
+    guard_chain_w = 0
+    guard_seen: set[str] = set()
+    while k_hdr_lbl.startswith("__hp03_guard_") and k_hdr_lbl not in guard_seen:
+        guard_seen.add(k_hdr_lbl)
+        gblk = block_by_label.get(k_hdr_lbl)
+        if gblk is None or not gblk.instructions or gblk.instructions[-1].opcode is not AssemblyOpcode.TBR3:
+            return None
+        # Ensure guard block only contains pure side-effect-free guard ops
+        for gins in gblk.instructions[:-1]:
+            if gins.opcode not in {AssemblyOpcode.TCONST, AssemblyOpcode.TNDIFF, AssemblyOpcode.TADD, AssemblyOpcode.TREL}:
+                return None
+        guard_chain_w += sum(s.logical_weight for s in by_block.get(k_hdr_lbl, ()))
+        k_hdr_lbl = gblk.instructions[-1].labels[0]
+    k_hdr = block_by_label.get(k_hdr_lbl)
+    if k_hdr is None:
+        return None
+    inner = match_bitnet2b_nested_loop(emitter, function, k_hdr, block_by_label, by_block)
+    if inner is None or inner.w_base_reg is None:
+        return None
+
+    # 3. Verify r_body sets acc = 0, k = 0, wbase = [w_off +] r * bound_reg
+    w_off_reg: int | None = None
+    const_zero_regs: set[int] = set()
+    r_val_regs: set[int] = {r_reg} if r_reg is not None else set()
+    rw_regs: set[int] = set()
+    saw_acc_zero = False
+    saw_k_zero = False
+    saw_wbase = False
+    body_written: set[int] = set()
+    for ins in r_body.instructions[:-1]:
+        op = ins.opcode
+        if op is AssemblyOpcode.TCONST and ins.immediate == 0:
+            dst = ins.registers[0]
+            body_written.add(dst)
+            if dst == inner.acc_reg:
+                saw_acc_zero = True
+            elif dst == inner.k_reg:
+                saw_k_zero = True
+            else:
+                const_zero_regs.add(dst)
+        elif op is AssemblyOpcode.TLOAD and r_mem is not None and ins.memory == r_mem and ins.registers[1] in const_zero_regs:
+            r_val_regs.add(ins.registers[0])
+            body_written.add(ins.registers[0])
+        elif op is AssemblyOpcode.TMUL and len(ins.registers) == 3:
+            dst, a, b = ins.registers
+            if (a in r_val_regs and b == inner.bound_reg) or (b in r_val_regs and a == inner.bound_reg):
+                rw_regs.add(dst)
+                body_written.add(dst)
+                if dst == inner.w_base_reg:
+                    saw_wbase = True
+            else:
+                return None
+        elif op is AssemblyOpcode.TADD and len(ins.registers) == 3 and ins.registers[0] == inner.w_base_reg:
+            dst, a, b = ins.registers
+            if a in rw_regs:
+                w_off_reg = b
+            elif b in rw_regs:
+                w_off_reg = a
+            else:
+                return None
+            if function.type_of(w_off_reg) is not AssemblyType.I64 or w_off_reg in emitter._initialization_tracking_registers:
+                return None
+            body_written.add(dst)
+            saw_wbase = True
+        else:
+            return None
+    if not (saw_acc_zero and saw_k_zero and saw_wbase):
+        return None
+
+    # 4. Follow inner k-loop exit bridges to r_latch
+    k_exit0 = block_by_label.get(inner.exit_label)
+    if k_exit0 is None or len(k_exit0.instructions) != 1 or k_exit0.instructions[0].opcode is not AssemblyOpcode.TJMP:
+        return None
+    r_latch_lbl = k_exit0.instructions[0].labels[0]
+    r_latch = block_by_label.get(r_latch_lbl)
+    if r_latch is None or not r_latch.instructions or r_latch.instructions[-1].opcode is not AssemblyOpcode.TJMP:
+        return None
+    if r_latch.instructions[-1].labels[0] != header_blk.label:
+        return None
+
+    # 5. Verify r_latch stores y_acc[[y_off +] r] = acc and increments r = r + 1
+    l_const0: set[int] = set()
+    l_const1: set[int] = set()
+    l_rvals: set[int] = {r_reg} if r_reg is not None else set()
+    y_idx_regs: dict[int, int | None] = {}
+    y_ref_reg: int | None = None
+    y_len_reg: int | None = None
+    y_off_reg: int | None = None
+    r_next_regs: set[int] = set()
+    saw_store = False
+    saw_r_inc = False
+    for ins in r_latch.instructions[:-1]:
+        op = ins.opcode
+        if op is AssemblyOpcode.TCONST:
+            if ins.immediate == 0:
+                l_const0.add(ins.registers[0])
+            elif ins.immediate == 1:
+                l_const1.add(ins.registers[0])
+            else:
+                return None
+        elif op is AssemblyOpcode.TLOAD and r_mem is not None and ins.memory == r_mem and ins.registers[1] in l_const0:
+            l_rvals.add(ins.registers[0])
+        elif op is AssemblyOpcode.TADD and len(ins.registers) == 3:
+            dst, a, b = ins.registers
+            if (a in l_rvals and b in l_const1) or (b in l_rvals and a in l_const1):
+                if r_reg is not None and dst == r_reg:
+                    saw_r_inc = True
+                else:
+                    r_next_regs.add(dst)
+            elif a in l_rvals:
+                y_idx_regs[dst] = b
+            elif b in l_rvals:
+                y_idx_regs[dst] = a
+            else:
+                return None
+        elif op is AssemblyOpcode.TSSTORE and len(ins.registers) == 4 and not saw_store:
+            s_ref, s_len, s_idx, s_val = ins.registers
+            if s_val != inner.acc_reg:
+                return None
+            if function.type_of(s_ref) is not AssemblyType.REFERENCE or function.type_of(s_len) is not AssemblyType.I64:
+                return None
+            if ins.reference_target is not AssemblyType.I64:
+                return None
+            if s_ref in emitter._initialization_tracking_registers or s_len in emitter._initialization_tracking_registers:
+                return None
+            if s_idx in l_rvals:
+                y_off_reg = None
+            elif s_idx in y_idx_regs:
+                y_off_reg = y_idx_regs[s_idx]
+                if y_off_reg is not None and (
+                    function.type_of(y_off_reg) is not AssemblyType.I64
+                    or y_off_reg in emitter._initialization_tracking_registers
+                ):
+                    return None
+            else:
+                return None
+            y_ref_reg = s_ref
+            y_len_reg = s_len
+            saw_store = True
+        elif op is AssemblyOpcode.TSTORE and r_mem is not None and ins.memory == r_mem:
+            if ins.registers[0] in l_const0 and ins.registers[1] in r_next_regs:
+                saw_r_inc = True
+            else:
+                return None
+        else:
+            return None
+
+    if not (saw_store and saw_r_inc and y_ref_reg is not None and y_len_reg is not None):
+        return None
+    # Prevent aliasing y_acc with w_packed or x_q if same register (distinct slices expected)
+    if y_ref_reg == inner.w_ref_reg or y_ref_reg == inner.x_ref_reg:
+        return None
+
+    # 6. Verify none of the inner loop registers are read after the r-loop exits (BFS from r_exit_merge)
+    protected_regs = {inner.acc_reg, inner.k_reg, inner.w_base_reg} | body_written
+    if r_reg is not None:
+        protected_regs.discard(r_reg)
+    seen_post: set[str] = set()
+    stack_post = [r_exit_merge_lbl]
+    while stack_post:
+        lbl = stack_post.pop()
+        if lbl in seen_post:
+            continue
+        seen_post.add(lbl)
+        blk = block_by_label.get(lbl)
+        if blk is None:
+            continue
+        for ins in blk.instructions:
+            for reg in ins.registers:
+                if reg in protected_regs:
+                    return None
+            for tgt in ins.labels:
+                if tgt not in seen_post:
+                    stack_post.append(tgt)
+
+    # 7. Exact logical instruction budget weights
+    r_cond_w = sum(s.logical_weight for s in by_block.get(header_blk.label, ()))
+    r_body_w = sum(s.logical_weight for s in by_block.get(r_body_lbl, ()))
+    k_exit_bridge_w = sum(s.logical_weight for s in by_block.get(inner.exit_label, ()))
+    r_latch_w = sum(s.logical_weight for s in by_block.get(r_latch_lbl, ()))
+    r_exit_bridge_w = sum(s.logical_weight for s in by_block.get(r_exit0_lbl, ()))
+    fixed_row_w = r_cond_w + r_body_w + guard_chain_w + inner.cond_budget_weight + k_exit_bridge_w + r_latch_w
+    exit_cond_w = r_cond_w + r_exit_bridge_w
+
+    return Bitnet2bMatvecSpec(
+        inner=inner,
+        r_mem=r_mem,
+        r_reg=r_reg,
+        rows_reg=rows_reg,
+        w_off_reg=w_off_reg,
+        y_ref_reg=y_ref_reg,
+        y_len_reg=y_len_reg,
+        y_off_reg=y_off_reg,
+        exit_label=r_exit_merge_lbl,
+        fixed_row_budget_weight=fixed_row_w,
+        exit_cond_budget_weight=exit_cond_w,
+    )
+
+
+def emit_bitnet2b_matvec_kernel(
+    emitter,
+    layout: FrameLayout,
+    spec: Bitnet2bMatvecSpec,
+    *,
+    exit_mangled: str,
+) -> list[str]:
+    """Emit 2D 4-row register-blocked AVX2 MatVec kernel for 2-bit packed BitNet (32 trits/i64).
+
+    Hoists CPUID, slice bounds, exact fuel, constant loads, vzeroupper, and sum(x) out of the
+    row loop; eliminates vpand + vpsubw via mul[16384,4096,1024,256] >> 14 + (-sum_x); processes
+    4 rows per x load with parallel 4-row vphaddd reduction and 1-row tail.
+    """
+    seq = getattr(emitter, "_ternary_simd_seq", 0)
+    emitter._ternary_simd_seq = seq + 1
+    p = f".L__s3_bn2b2d_{seq}"
+    emitter._ternary_simd_rodata_flags.add("bitnet2b")
+    emitter._ternary_simd_rodata_flags.add("bitnet2b_2d")
+
+    inner = spec.inner
+    live_xmms = _live_xmms_to_preserve(emitter, 15)
+    xmm_bytes = 16 * len(live_xmms)
+
+    lbl_gfail = f"{p}_gfail"
+    lbl_sumx = f"{p}_sumx"
+    lbl_row4 = f"{p}_row4"
+    lbl_k4 = f"{p}_k4"
+    lbl_tail_chk = f"{p}_tail_chk"
+    lbl_row1 = f"{p}_row1"
+    lbl_k1 = f"{p}_k1"
+    lbl_done = f"{p}_done"
+
+    lines: list[str] = []
+    lines.extend(_emit_push_gprs())
+    if xmm_bytes > 0:
+        lines.append(f"    sub rsp, {xmm_bytes}")
+        for idx, xr in enumerate(live_xmms):
+            off = idx * 16
+            lines.append(f"    vmovdqu xmmword ptr [rsp + {off}], {xr}" if off else f"    vmovdqu xmmword ptr [rsp], {xr}")
+    lines.extend(_emit_avx2_cached_check(emitter, p, lbl_gfail))
+
+    op_rows = _reg_location_operand(emitter, layout, spec.rows_reg, xmm_save_bytes=xmm_bytes)
+    op_W = _reg_location_operand(emitter, layout, inner.bound_reg, xmm_save_bytes=xmm_bytes)
+    op_wref = _reg_location_operand(emitter, layout, inner.w_ref_reg, xmm_save_bytes=xmm_bytes)
+    op_wlen = _reg_location_operand(emitter, layout, inner.w_len_reg, xmm_save_bytes=xmm_bytes)
+    op_xref = _reg_location_operand(emitter, layout, inner.x_ref_reg, xmm_save_bytes=xmm_bytes)
+    op_xlen = _reg_location_operand(emitter, layout, inner.x_len_reg, xmm_save_bytes=xmm_bytes)
+    op_yref = _reg_location_operand(emitter, layout, spec.y_ref_reg, xmm_save_bytes=xmm_bytes)
+    op_ylen = _reg_location_operand(emitter, layout, spec.y_len_reg, xmm_save_bytes=xmm_bytes)
+
+    # 1. Load r (from memory slot or register), require 0 <= r < rows and 1 <= W <= 32768
+    if spec.r_mem is not None:
+        mslot = layout.memory(spec.r_mem)
+        need_mem_init_chk = (
+            spec.r_mem not in getattr(emitter, "_entry_fully_initialized_memories", ())
+            and spec.r_mem not in getattr(emitter, "_unobserved_init_memories", ())
+        )
+        if need_mem_init_chk:
+            lines.extend((
+                f"    cmp byte ptr {_mem_slot_addr(mslot.initialized.offset)}, 0",
+                f"    je {lbl_gfail}",
+            ))
+        lines.append(f"    mov rdx, qword ptr {_mem_slot_addr(mslot.data.offset)}")
+    else:
+        assert spec.r_reg is not None
+        op_r = _reg_location_operand(emitter, layout, spec.r_reg, xmm_save_bytes=xmm_bytes)
+        lines.append(f"    mov rdx, {op_r}")
+
+    lines.extend((
+        "    test rdx, rdx",
+        f"    js {lbl_gfail}",              # r < 0
+        f"    mov rbx, {op_rows}",          # rbx = rows
+        "    cmp rbx, rdx",
+        f"    jle {lbl_gfail}",             # rows <= r
+        f"    mov rcx, {op_W}",             # rcx = W (words_per_row)
+        "    test rcx, rcx",
+        f"    jle {lbl_gfail}",             # W <= 0
+        "    cmp rcx, 32768",               # W <= 32768 -> guaranteed overflow-free i32 + vphaddd
+        f"    ja {lbl_gfail}",
+        # x bounds: 32 * W <= x_len
+        "    mov r10, rcx",
+        "    shl r10, 5",
+        f"    cmp r10, {op_xlen}",
+        f"    jg {lbl_gfail}",
+    ))
+
+    # w bounds: w_off >= 0 and w_off + rows * W <= w_len
+    lines.extend((
+        "    mov r8, rbx",
+        "    imul r8, rcx",                 # r8 = rows * W
+        f"    jo {lbl_gfail}",
+    ))
+    if spec.w_off_reg is not None:
+        op_woff = _reg_location_operand(emitter, layout, spec.w_off_reg, xmm_save_bytes=xmm_bytes)
+        lines.extend((
+            f"    mov r9, {op_woff}",       # r9 = w_off
+            "    test r9, r9",
+            f"    js {lbl_gfail}",
+            "    mov r10, r9",
+            "    add r10, r8",              # r10 = w_off + rows * W
+            f"    jo {lbl_gfail}",
+            f"    cmp r10, {op_wlen}",
+            f"    jg {lbl_gfail}",
+        ))
+    else:
+        lines.extend((
+            "    xor r9d, r9d",             # w_off = 0
+            f"    cmp r8, {op_wlen}",
+            f"    jg {lbl_gfail}",
+        ))
+
+    # y bounds: y_off >= 0 and y_off + rows <= y_len
+    if spec.y_off_reg is not None:
+        op_yoff = _reg_location_operand(emitter, layout, spec.y_off_reg, xmm_save_bytes=xmm_bytes)
+        lines.extend((
+            f"    mov r10, {op_yoff}",      # r10 = y_off
+            "    test r10, r10",
+            f"    js {lbl_gfail}",
+            "    mov r11, r10",
+            "    add r11, rbx",             # y_off + rows
+            f"    jo {lbl_gfail}",
+            f"    cmp r11, {op_ylen}",
+            f"    jg {lbl_gfail}",
+        ))
+    else:
+        lines.extend((
+            "    xor r10d, r10d",           # y_off = 0
+            f"    cmp rbx, {op_ylen}",
+            f"    jg {lbl_gfail}",
+        ))
+
+    # Exact budget check: n_rows = rows - r; total = n_rows * (W * word_w + fixed_row_w) + exit_cond_w
+    lines.extend((
+        "    sub rbx, rdx",                 # rbx = n_rows = rows - r (> 0)
+        f"    imul r11, rcx, {inner.word_budget_weight}",
+        f"    jo {lbl_gfail}",
+        f"    add r11, {spec.fixed_row_budget_weight}",
+        f"    jo {lbl_gfail}",
+        "    imul r11, rbx",
+        f"    jo {lbl_gfail}",
+        f"    add r11, {spec.exit_cond_budget_weight}",
+        f"    jo {lbl_gfail}",
+        "    cmp r15, r11",
+        f"    jl {lbl_gfail}",
+        # Check no overlap between y_acc and w_packed/x_q? Checked via non-aliasing below:
+        # Compute start pointers BEFORE touching r15 or r12..r14:
+        # rdi = &w_packed[w_off + r * W]
+        "    mov rax, rdx",
+        "    imul rax, rcx",                # r * W
+        "    add rax, r9",                  # w_off + r * W
+        "    shl rax, 3",
+        f"    mov rdi, {op_wref}",
+        "    add rdi, rax",
+        # rsi = &x_q[0]
+        f"    mov rsi, {op_xref}",
+        # rdx_y = &y_acc[y_off + r]
+        "    add r10, rdx",                 # y_off + r
+        "    shl r10, 3",
+        f"    mov rdx, {op_yref}",
+        "    add rdx, r10",
+        # Guard against runtime aliasing y_acc == w_packed or y_acc == x_q (conservative overlap check)
+        "    mov r8, rbx",
+        "    shl r8, 3",                    # y_bytes = n_rows * 8
+        "    lea r9, [rdx + r8]",           # y_end
+        "    mov r10, rcx",
+        "    shl r10, 6",                   # x_bytes = W * 64
+        "    lea r10, [rsi + r10]",         # x_end
+        "    cmp rdx, r10",
+        f"    jae {p}_no_xy_ov",
+        "    cmp rsi, r9",
+        f"    jb {lbl_gfail}",
+        f"{p}_no_xy_ov:",
+        "    mov r10, rbx",
+        "    imul r10, rcx",
+        "    shl r10, 3",                   # w_bytes = n_rows * W * 8
+        "    lea r10, [rdi + r10]",         # w_end
+        "    cmp rdx, r10",
+        f"    jae {p}_no_wy_ov",
+        "    cmp rdi, r9",
+        f"    jb {lbl_gfail}",
+        f"{p}_no_wy_ov:",
+        # All guards passed! Deduct exact budget and spill callee-saved r12..r14 for fast inner loop
+        "    sub r15, r11",
+        "    push r12",
+        "    push r13",
+        "    push r14",
+        "    mov r12, rsi",                 # r12 = x_base
+        "    mov r13, rdx",                 # r13 = y_ptr
+        "    mov r8, rcx",
+        "    shl r8, 3",                    # r8 = row_stride_bytes = W * 8
+        # 2. Precompute sum_x = sum(x_q[0..32*W-1]) ONCE into r14
+        "    vmovdqa ymm6, ymmword ptr [rip + __s3_bn2b_ones]",
+        "    vpxor ymm7, ymm7, ymm7",
+        "    mov rsi, r12",
+        "    mov rax, rcx",
+        "    .p2align 4, 0x90",
+        f"{lbl_sumx}:",
+        "    vpmaddwd ymm0, ymm6, ymmword ptr [rsi]",
+        "    vpmaddwd ymm1, ymm6, ymmword ptr [rsi + 32]",
+        "    vpaddd ymm7, ymm7, ymm0",
+        "    vpaddd ymm7, ymm7, ymm1",
+        "    add rsi, 64",
+        "    dec rax",
+        f"    jnz {lbl_sumx}",
+        "    vextracti128 xmm0, ymm7, 1",
+        "    vpaddd xmm7, xmm7, xmm0",
+        "    vpshufd xmm0, xmm7, 0x4E",
+        "    vpaddd xmm7, xmm7, xmm0",
+        "    vpshufd xmm0, xmm7, 0xB1",
+        "    vpaddd xmm7, xmm7, xmm0",
+        "    vmovd eax, xmm7",
+        "    movsxd r14, eax",              # r14 = sum_x (exact signed i64)
+        "    vmovq xmm13, r14",
+        "    vpbroadcastq ymm13, xmm13",    # ymm13 = [sum_x, sum_x, sum_x, sum_x]
+        # Load unpack constants ONCE for entire matrix (mul14 >> 14: ZERO vpand, ZERO vpsubw!)
+        "    vmovdqa xmm4, xmmword ptr [rip + __s3_bn2b_shuf]",
+        "    vmovdqa ymm5, ymmword ptr [rip + __s3_bn2b_mul14]",
+        # 3. 4-row register-blocked loop
+        "    cmp rbx, 4",
+        f"    jb {lbl_tail_chk}",
+        "    .p2align 5, 0x90",
+        f"{lbl_row4}:",
+        "    lea r9, [rdi + r8]",           # row r+1
+        "    lea r10, [r9 + r8]",           # row r+2
+        "    lea r11, [r10 + r8]",          # row r+3
+        "    vpxor ymm8, ymm8, ymm8",
+        "    vpxor ymm9, ymm9, ymm9",
+        "    vpxor ymm10, ymm10, ymm10",
+        "    vpxor ymm11, ymm11, ymm11",
+        "    mov rsi, r12",
+        "    xor edx, edx",
+        "    mov rax, rcx",
+        "    .p2align 5, 0x90",
+        f"{lbl_k4}:",
+        "    vmovdqu ymm14, ymmword ptr [rsi]",
+        "    vmovdqu ymm15, ymmword ptr [rsi + 32]",
+        # Low 16 trits across 4 rows (interleaved for ILP, zero vpand/vpsubw)
+        "    vmovd xmm0, dword ptr [rdi + rdx]",
+        "    vmovd xmm1, dword ptr [r9 + rdx]",
+        "    vmovd xmm2, dword ptr [r10 + rdx]",
+        "    vmovd xmm3, dword ptr [r11 + rdx]",
+        "    vpshufb xmm0, xmm0, xmm4",
+        "    vpshufb xmm1, xmm1, xmm4",
+        "    vpshufb xmm2, xmm2, xmm4",
+        "    vpshufb xmm3, xmm3, xmm4",
+        "    vpmovzxbw ymm0, xmm0",
+        "    vpmovzxbw ymm1, xmm1",
+        "    vpmovzxbw ymm2, xmm2",
+        "    vpmovzxbw ymm3, xmm3",
+        "    vpmullw ymm0, ymm0, ymm5",
+        "    vpmullw ymm1, ymm1, ymm5",
+        "    vpmullw ymm2, ymm2, ymm5",
+        "    vpmullw ymm3, ymm3, ymm5",
+        "    vpsrlw ymm0, ymm0, 14",
+        "    vpsrlw ymm1, ymm1, 14",
+        "    vpsrlw ymm2, ymm2, 14",
+        "    vpsrlw ymm3, ymm3, 14",
+        "    vpmaddwd ymm0, ymm0, ymm14",
+        "    vpmaddwd ymm1, ymm1, ymm14",
+        "    vpmaddwd ymm2, ymm2, ymm14",
+        "    vpmaddwd ymm3, ymm3, ymm14",
+        "    vpaddd ymm8, ymm8, ymm0",
+        "    vpaddd ymm9, ymm9, ymm1",
+        "    vpaddd ymm10, ymm10, ymm2",
+        "    vpaddd ymm11, ymm11, ymm3",
+        # High 16 trits across 4 rows
+        "    vmovd xmm0, dword ptr [rdi + rdx + 4]",
+        "    vmovd xmm1, dword ptr [r9 + rdx + 4]",
+        "    vmovd xmm2, dword ptr [r10 + rdx + 4]",
+        "    vmovd xmm3, dword ptr [r11 + rdx + 4]",
+        "    vpshufb xmm0, xmm0, xmm4",
+        "    vpshufb xmm1, xmm1, xmm4",
+        "    vpshufb xmm2, xmm2, xmm4",
+        "    vpshufb xmm3, xmm3, xmm4",
+        "    vpmovzxbw ymm0, xmm0",
+        "    vpmovzxbw ymm1, xmm1",
+        "    vpmovzxbw ymm2, xmm2",
+        "    vpmovzxbw ymm3, xmm3",
+        "    vpmullw ymm0, ymm0, ymm5",
+        "    vpmullw ymm1, ymm1, ymm5",
+        "    vpmullw ymm2, ymm2, ymm5",
+        "    vpmullw ymm3, ymm3, ymm5",
+        "    vpsrlw ymm0, ymm0, 14",
+        "    vpsrlw ymm1, ymm1, 14",
+        "    vpsrlw ymm2, ymm2, 14",
+        "    vpsrlw ymm3, ymm3, 14",
+        "    vpmaddwd ymm0, ymm0, ymm15",
+        "    vpmaddwd ymm1, ymm1, ymm15",
+        "    vpmaddwd ymm2, ymm2, ymm15",
+        "    vpmaddwd ymm3, ymm3, ymm15",
+        "    vpaddd ymm8, ymm8, ymm0",
+        "    vpaddd ymm9, ymm9, ymm1",
+        "    vpaddd ymm10, ymm10, ymm2",
+        "    vpaddd ymm11, ymm11, ymm3",
+        "    add rdx, 8",
+        "    add rsi, 64",
+        "    dec rax",
+        f"    jnz {lbl_k4}",
+        # Parallel 4-row horizontal i32 -> i64 reduction - sum_x -> single 32B store!
+        "    vphaddd ymm8, ymm8, ymm9",
+        "    vphaddd ymm10, ymm10, ymm11",
+        "    vphaddd ymm8, ymm8, ymm10",
+        "    vextracti128 xmm9, ymm8, 1",
+        "    vpaddd xmm8, xmm8, xmm9",
+        "    vpmovsxdq ymm8, xmm8",
+        "    vpsubq ymm8, ymm8, ymm13",
+        "    vmovdqu ymmword ptr [r13], ymm8",
+        "    lea rdi, [r11 + r8]",
+        "    add r13, 32",
+        "    sub rbx, 4",
+        "    cmp rbx, 4",
+        f"    jae {lbl_row4}",
+        # 4. 1-row tail loop for remaining 0..3 rows
+        f"{lbl_tail_chk}:",
+        "    test rbx, rbx",
+        f"    jz {lbl_done}",
+        f"{lbl_row1}:",
+        "    vpxor ymm8, ymm8, ymm8",
+        "    vpxor ymm9, ymm9, ymm9",
+        "    mov rsi, r12",
+        "    xor edx, edx",
+        "    mov rax, rcx",
+        f"{lbl_k1}:",
+        "    vmovd xmm0, dword ptr [rdi + rdx]",
+        "    vpshufb xmm0, xmm0, xmm4",
+        "    vpmovzxbw ymm0, xmm0",
+        "    vpmullw ymm0, ymm0, ymm5",
+        "    vpsrlw ymm0, ymm0, 14",
+        "    vpmaddwd ymm0, ymm0, ymmword ptr [rsi]",
+        "    vpaddd ymm8, ymm8, ymm0",
+        "    vmovd xmm1, dword ptr [rdi + rdx + 4]",
+        "    vpshufb xmm1, xmm1, xmm4",
+        "    vpmovzxbw ymm1, xmm1",
+        "    vpmullw ymm1, ymm1, ymm5",
+        "    vpsrlw ymm1, ymm1, 14",
+        "    vpmaddwd ymm1, ymm1, ymmword ptr [rsi + 32]",
+        "    vpaddd ymm9, ymm9, ymm1",
+        "    add rdx, 8",
+        "    add rsi, 64",
+        "    dec rax",
+        f"    jnz {lbl_k1}",
+        "    vpaddd ymm8, ymm8, ymm9",
+        "    vextracti128 xmm9, ymm8, 1",
+        "    vpaddd xmm8, xmm8, xmm9",
+        "    vpshufd xmm9, xmm8, 0x4E",
+        "    vpaddd xmm8, xmm8, xmm9",
+        "    vpshufd xmm9, xmm8, 0xB1",
+        "    vpaddd xmm8, xmm8, xmm9",
+        "    vmovd eax, xmm8",
+        "    movsxd rax, eax",
+        "    sub rax, r14",
+        "    mov qword ptr [r13], rax",
+        "    add rdi, r8",
+        "    add r13, 8",
+        "    dec rbx",
+        f"    jnz {lbl_row1}",
+        f"{lbl_done}:",
+        "    vzeroupper",
+        "    pop r14",
+        "    pop r13",
+        "    pop r12",
+        f"    mov rax, {op_rows}",
+    ))
+
+    # Commit r = rows, restore XMMs & GPRs, jump to merged exit
+    if spec.r_mem is not None:
+        mslot = layout.memory(spec.r_mem)
+        lines.append(f"    mov qword ptr {_mem_slot_addr(mslot.data.offset)}, rax")
+        if (
+            spec.r_mem not in getattr(emitter, "_entry_fully_initialized_memories", ())
+            and spec.r_mem not in getattr(emitter, "_unobserved_init_memories", ())
+        ):
+            lines.append(f"    mov byte ptr {_mem_slot_addr(mslot.initialized.offset)}, 1")
+    else:
+        assert spec.r_reg is not None
+        st_r = _store_to_reg_location(emitter, layout, spec.r_reg, "rax", xmm_save_bytes=xmm_bytes)
+        if st_r:
+            lines.append(st_r)
+    if xmm_bytes > 0:
+        for idx, xr in enumerate(live_xmms):
+            off = idx * 16
+            lines.append(f"    vmovdqu {xr}, xmmword ptr [rsp + {off}]" if off else f"    vmovdqu {xr}, xmmword ptr [rsp]")
+        lines.append(f"    add rsp, {xmm_bytes}")
+    lines.extend(_emit_pop_gprs())
+    lines.append(f"    jmp {exit_mangled}")
+
+    # Guard fail: untouched state & budget -> fall through to scalar header
+    lines.append(f"{lbl_gfail}:")
+    if xmm_bytes > 0:
+        for idx, xr in enumerate(live_xmms):
+            off = idx * 16
+            lines.append(f"    vmovdqu {xr}, xmmword ptr [rsp + {off}]" if off else f"    vmovdqu {xr}, xmmword ptr [rsp]")
+        lines.append(f"    add rsp, {xmm_bytes}")
+    lines.extend(_emit_pop_gprs())
+    return lines
+
+
+def _emit_load_f64_reg(
+    emitter,
+    layout: FrameLayout,
+    reg: int,
+    target_xmm: str,
+    live_xmms: list[str],
+) -> str:
+    plan = emitter.current_plan
+    phys = plan.physical_register(reg) if (emitter._physical_residence_active and plan is not None) else None
+    if phys is not None and phys.startswith("xmm"):
+        if phys in live_xmms:
+            off = live_xmms.index(phys) * 16
+            return f"    vmovsd {target_xmm}, qword ptr [rsp + {off}]" if off else f"    vmovsd {target_xmm}, qword ptr [rsp]"
+        return f"    vmovapd {target_xmm}, {phys}"
+    slot = layout.register(reg)
+    return f"    vmovsd {target_xmm}, qword ptr {_mem_slot_addr(slot.value.offset)}"
+
+
+def _emit_store_f64_reg(
+    emitter,
+    layout: FrameLayout,
+    reg: int,
+    src_xmm: str,
+    live_xmms: list[str],
+) -> str:
+    plan = emitter.current_plan
+    phys = plan.physical_register(reg) if (emitter._physical_residence_active and plan is not None) else None
+    if phys is not None and phys.startswith("xmm"):
+        if phys in live_xmms:
+            off = live_xmms.index(phys) * 16
+            return f"    vmovsd qword ptr [rsp + {off}], {src_xmm}" if off else f"    vmovsd qword ptr [rsp], {src_xmm}"
+        return f"    vmovapd {phys}, {src_xmm}"
+    slot = layout.register(reg)
+    return f"    vmovsd qword ptr {_mem_slot_addr(slot.value.offset)}, {src_xmm}"
+
+
+def match_rotated_f64_dot_loop(
+    emitter,
+    function: AssemblyFunction,
+    cmp_ins: AssemblyInstruction,
+    body_blk: AssemblyBlock,
+) -> F64DotKernelSpec | None:
+    """Match a 1-block rotated inner loop computing acc += a[[ba+]i] * b[[bb+]i] in f64 (incl. v*v)."""
+    if (
+        not emitter._compact_codegen
+        or not emitter._budget_register_enabled
+        or not emitter._physical_residence_active
+        or emitter.current_plan is None
+        or emitter.recoverable_error_handler is not None
+    ):
+        return None
+    if cmp_ins.opcode is not AssemblyOpcode.TREL or cmp_ins.immediate != 2 or len(cmp_ins.registers) != 3:
+        return None
+    iv_reg, bound_reg = cmp_ins.registers[1], cmp_ins.registers[2]
+    if function.type_of(iv_reg) is not AssemblyType.I64 or function.type_of(bound_reg) is not AssemblyType.I64:
+        return None
+    if iv_reg in emitter._initialization_tracking_registers or bound_reg in emitter._initialization_tracking_registers:
+        return None
+
+    insns = body_blk.instructions[:-1]
+    if len(insns) < 5 or len(insns) > 14:
+        return None
+
+    defs: dict[int, AssemblyInstruction] = {}
+    def_counts: dict[int, int] = {}
+    written: set[int] = set()
+    for ins in insns:
+        if ins.opcode in {AssemblyOpcode.TCALL, AssemblyOpcode.TSTORE, AssemblyOpcode.TSSTORE, AssemblyOpcode.TREFSTORE}:
+            return None
+        if ins.registers:
+            r0 = ins.registers[0]
+            def_counts[r0] = def_counts.get(r0, 0) + 1
+            defs[r0] = ins
+            written.add(r0)
+
+    acc_ins: AssemblyInstruction | None = None
+    iv_ins: AssemblyInstruction | None = None
+    for ins in insns:
+        if ins.opcode is AssemblyOpcode.TADD and len(ins.registers) == 3:
+            dst, lhs, rhs = ins.registers
+            if dst == iv_reg:
+                if iv_ins is not None:
+                    return None
+                iv_ins = ins
+            elif dst == lhs or dst == rhs:
+                if acc_ins is not None:
+                    return None
+                acc_ins = ins
+
+    if acc_ins is None or iv_ins is None:
+        return None
+    acc_reg = acc_ins.registers[0]
+    if acc_reg == iv_reg or function.type_of(acc_reg) is not AssemblyType.F64:
+        return None
+    if acc_reg in emitter._initialization_tracking_registers:
+        return None
+
+    # Verify iv_ins is iv = iv + 1
+    iv_other = iv_ins.registers[2] if iv_ins.registers[1] == iv_reg else (iv_ins.registers[1] if iv_ins.registers[2] == iv_reg else -1)
+    c1_ins = defs.get(iv_other)
+    if c1_ins is None or c1_ins.opcode is not AssemblyOpcode.TCONST or c1_ins.immediate != 1:
+        return None
+
+    prod_reg = acc_ins.registers[2] if acc_ins.registers[1] == acc_reg else acc_ins.registers[1]
+    if def_counts.get(prod_reg) != 1:
+        return None
+    mul_ins = defs.get(prod_reg)
+    if mul_ins is None or mul_ins.opcode is not AssemblyOpcode.TMUL or len(mul_ins.registers) != 3:
+        return None
+
+    op_a, op_b = mul_ins.registers[1], mul_ins.registers[2]
+    load_a = defs.get(op_a)
+    load_b = defs.get(op_b)
+    if (
+        load_a is None
+        or load_b is None
+        or load_a.opcode is not AssemblyOpcode.TSLOAD
+        or load_b.opcode is not AssemblyOpcode.TSLOAD
+        or load_a.reference_target is not AssemblyType.F64
+        or load_b.reference_target is not AssemblyType.F64
+    ):
+        return None
+
+    allowed_ids = {id(acc_ins), id(iv_ins), id(c1_ins), id(mul_ins), id(load_a), id(load_b)}
+    for ld in (load_a, load_b):
+        idx_r = ld.registers[3]
+        if idx_r != iv_reg and idx_r in defs and defs[idx_r].opcode is AssemblyOpcode.TADD:
+            allowed_ids.add(id(defs[idx_r]))
+    for ins in insns:
+        if id(ins) not in allowed_ids:
+            return None
+
+    _, a_ref, a_len, a_idx = load_a.registers
+    _, b_ref, b_len, b_idx = load_b.registers
+    ok_a, a_base = _match_affine_idx(a_idx, iv_reg, defs, written, function)
+    ok_b, b_base = _match_affine_idx(b_idx, iv_reg, defs, written, function)
+    if not (ok_a and ok_b):
+        return None
+    for req in (a_ref, a_len, b_ref, b_len):
+        if req in written or req in emitter._initialization_tracking_registers:
+            return None
+    for opt in (a_base, b_base):
+        if opt is not None and (opt in written or opt in emitter._initialization_tracking_registers):
+            return None
+
+    return F64DotKernelSpec(
+        iv_reg=iv_reg,
+        bound_reg=bound_reg,
+        acc_reg=acc_reg,
+        a_ref_reg=a_ref,
+        a_len_reg=a_len,
+        a_base_reg=a_base,
+        b_ref_reg=b_ref,
+        b_len_reg=b_len,
+        b_base_reg=b_base,
+        a_bounds_proven=bool(load_a.bounds_proven),
+        b_bounds_proven=bool(load_b.bounds_proven),
+    )
+
+
+def emit_f64_dot_kernel(
+    emitter,
+    layout: FrameLayout,
+    spec: F64DotKernelSpec,
+    *,
+    exit_mangled: str,
+    scalar_fallback_mangled: str,
+) -> list[str]:
+    """Emit AVX2 f64x4 (8-wide unrolled) dot-product kernel for rotated single-block f64 loops."""
+    seq = getattr(emitter, "_ternary_simd_seq", 0)
+    emitter._ternary_simd_seq = seq + 1
+    p = f".L__s3_f64dot_{seq}"
+
+    live_xmms = _live_xmms_to_preserve(emitter, 4)
+    xmm_bytes = 16 * len(live_xmms)
+
+    lbl_gfail = f"{p}_gfail"
+    lbl_v8 = f"{p}_v8"
+    lbl_v4_chk = f"{p}_v4_chk"
+    lbl_red = f"{p}_red"
+    lbl_tail = f"{p}_tail"
+    lbl_done = f"{p}_done"
+
+    lines: list[str] = []
+    lines.extend(_emit_push_gprs())
+    if xmm_bytes > 0:
+        lines.append(f"    sub rsp, {xmm_bytes}")
+        for idx, xr in enumerate(live_xmms):
+            off = idx * 16
+            lines.append(f"    vmovdqu xmmword ptr [rsp + {off}], {xr}" if off else f"    vmovdqu xmmword ptr [rsp], {xr}")
+    lines.extend(_emit_avx2_cached_check(emitter, p, lbl_gfail))
+
+    op_iv = _reg_location_operand(emitter, layout, spec.iv_reg, xmm_save_bytes=xmm_bytes)
+    op_bnd = _reg_location_operand(emitter, layout, spec.bound_reg, xmm_save_bytes=xmm_bytes)
+    op_aref = _reg_location_operand(emitter, layout, spec.a_ref_reg, xmm_save_bytes=xmm_bytes)
+    op_alen = _reg_location_operand(emitter, layout, spec.a_len_reg, xmm_save_bytes=xmm_bytes)
+    op_bref = _reg_location_operand(emitter, layout, spec.b_ref_reg, xmm_save_bytes=xmm_bytes)
+    op_blen = _reg_location_operand(emitter, layout, spec.b_len_reg, xmm_save_bytes=xmm_bytes)
+
+    lines.extend((
+        f"    mov rdx, {op_iv}",
+        "    test rdx, rdx",
+        f"    js {lbl_gfail}",
+        f"    mov rcx, {op_bnd}",
+        "    cmp rcx, rdx",
+        f"    jle {lbl_gfail}",
+    ))
+    # Bounds & start pointer for slice a -> rdi
+    if spec.a_base_reg is not None:
+        op_ab = _reg_location_operand(emitter, layout, spec.a_base_reg, xmm_save_bytes=xmm_bytes)
+        lines.append(f"    mov r8, {op_ab}")
+        if not spec.a_bounds_proven:
+            lines.extend((
+                "    test r8, r8",
+                f"    js {lbl_gfail}",
+                f"    mov r10, {op_alen}",
+                "    cmp r8, r10",
+                f"    jg {lbl_gfail}",
+                "    sub r10, r8",
+                "    cmp rcx, r10",
+                f"    jg {lbl_gfail}",
+            ))
+        lines.extend(("    add r8, rdx", f"    jo {lbl_gfail}"))
+    else:
+        if not spec.a_bounds_proven:
+            lines.extend((f"    cmp rcx, {op_alen}", f"    jg {lbl_gfail}"))
+        lines.append("    mov r8, rdx")
+
+    # Bounds & start pointer for slice b -> rsi
+    if spec.b_base_reg is not None:
+        op_bb = _reg_location_operand(emitter, layout, spec.b_base_reg, xmm_save_bytes=xmm_bytes)
+        lines.append(f"    mov r9, {op_bb}")
+        if not spec.b_bounds_proven:
+            lines.extend((
+                "    test r9, r9",
+                f"    js {lbl_gfail}",
+                f"    mov r10, {op_blen}",
+                "    cmp r9, r10",
+                f"    jg {lbl_gfail}",
+                "    sub r10, r9",
+                "    cmp rcx, r10",
+                f"    jg {lbl_gfail}",
+            ))
+        lines.extend(("    add r9, rdx", f"    jo {lbl_gfail}"))
+    else:
+        if not spec.b_bounds_proven:
+            lines.extend((f"    cmp rcx, {op_blen}", f"    jg {lbl_gfail}"))
+        lines.append("    mov r9, rdx")
+
+    lines.extend((
+        "    mov rbx, rcx",                # save bound in rbx
+        "    sub rcx, rdx",                # n = bound - iv (> 0)
+        f"    jo {lbl_gfail}",
+        f"    mov rdi, {op_aref}",
+        "    shl r8, 3",
+        "    add rdi, r8",
+        f"    mov rsi, {op_bref}",
+        "    shl r9, 3",
+        "    add rsi, r9",
+        _emit_load_f64_reg(emitter, layout, spec.acc_reg, "xmm4", live_xmms),
+        "    vxorpd ymm0, ymm0, ymm0",
+        "    vxorpd ymm1, ymm1, ymm1",
+        "    cmp rcx, 8",
+        f"    jb {lbl_v4_chk}",
+        "    .p2align 4, 0x90",
+        f"{lbl_v8}:",
+        "    vmovupd ymm2, ymmword ptr [rdi]",
+        "    vmulpd ymm2, ymm2, ymmword ptr [rsi]",
+        "    vaddpd ymm0, ymm0, ymm2",
+        "    vmovupd ymm3, ymmword ptr [rdi + 32]",
+        "    vmulpd ymm3, ymm3, ymmword ptr [rsi + 32]",
+        "    vaddpd ymm1, ymm1, ymm3",
+        "    add rdi, 64",
+        "    add rsi, 64",
+        "    sub rcx, 8",
+        "    cmp rcx, 8",
+        f"    jae {lbl_v8}",
+        f"{lbl_v4_chk}:",
+        "    cmp rcx, 4",
+        f"    jb {lbl_red}",
+        "    vmovupd ymm2, ymmword ptr [rdi]",
+        "    vmulpd ymm2, ymm2, ymmword ptr [rsi]",
+        "    vaddpd ymm0, ymm0, ymm2",
+        "    add rdi, 32",
+        "    add rsi, 32",
+        "    sub rcx, 4",
+        f"{lbl_red}:",
+        "    vaddpd ymm0, ymm0, ymm1",
+        "    vextractf128 xmm1, ymm0, 1",
+        "    vaddpd xmm0, xmm0, xmm1",
+        "    vunpckhpd xmm1, xmm0, xmm0",
+        "    vaddsd xmm0, xmm0, xmm1",
+        "    vaddsd xmm0, xmm0, xmm4",
+        "    test rcx, rcx",
+        f"    jz {lbl_done}",
+        f"{lbl_tail}:",
+        "    vmovsd xmm2, qword ptr [rdi]",
+        "    vmulsd xmm2, xmm2, qword ptr [rsi]",
+        "    vaddsd xmm0, xmm0, xmm2",
+        "    add rdi, 8",
+        "    add rsi, 8",
+        "    dec rcx",
+        f"    jnz {lbl_tail}",
+        f"{lbl_done}:",
+        _emit_store_f64_reg(emitter, layout, spec.acc_reg, "xmm0", live_xmms),
+        "    vzeroupper",
+    ))
+
+    st_iv = _store_to_reg_location(emitter, layout, spec.iv_reg, "rbx", xmm_save_bytes=xmm_bytes)
+    if st_iv:
+        lines.append(st_iv)
+    if xmm_bytes > 0:
+        for idx, xr in enumerate(live_xmms):
+            off = idx * 16
+            lines.append(f"    vmovdqu {xr}, xmmword ptr [rsp + {off}]" if off else f"    vmovdqu {xr}, xmmword ptr [rsp]")
+        lines.append(f"    add rsp, {xmm_bytes}")
+    lines.extend(_emit_pop_gprs())
+    lines.append(f"    jmp {exit_mangled}")
+
+    lines.append(f"{lbl_gfail}:")
+    if xmm_bytes > 0:
+        for idx, xr in enumerate(live_xmms):
+            off = idx * 16
+            lines.append(f"    vmovdqu {xr}, xmmword ptr [rsp + {off}]" if off else f"    vmovdqu {xr}, xmmword ptr [rsp]")
+        lines.append(f"    add rsp, {xmm_bytes}")
+    lines.extend(_emit_pop_gprs())
+    lines.append(f"    jmp {scalar_fallback_mangled}")
+    return lines
+
+
+def match_rotated_f64_axpy_loop(
+    emitter,
+    function: AssemblyFunction,
+    cmp_ins: AssemblyInstruction,
+    body_blk: AssemblyBlock,
+) -> F64AxpyKernelSpec | None:
+    """Match a 1-block rotated inner loop computing out[[bo+]i] = out[[bo+]i] + c * v[[bv+]i] in f64."""
+    if (
+        not emitter._compact_codegen
+        or not emitter._budget_register_enabled
+        or not emitter._physical_residence_active
+        or emitter.current_plan is None
+        or emitter.recoverable_error_handler is not None
+    ):
+        return None
+    if cmp_ins.opcode is not AssemblyOpcode.TREL or cmp_ins.immediate != 2 or len(cmp_ins.registers) != 3:
+        return None
+    iv_reg, bound_reg = cmp_ins.registers[1], cmp_ins.registers[2]
+    if function.type_of(iv_reg) is not AssemblyType.I64 or function.type_of(bound_reg) is not AssemblyType.I64:
+        return None
+    if iv_reg in emitter._initialization_tracking_registers or bound_reg in emitter._initialization_tracking_registers:
+        return None
+
+    insns = body_blk.instructions[:-1]
+    if len(insns) < 6 or len(insns) > 16:
+        return None
+
+    defs: dict[int, AssemblyInstruction] = {}
+    written: set[int] = set()
+    stores: list[AssemblyInstruction] = []
+    for ins in insns:
+        if ins.opcode in {AssemblyOpcode.TCALL, AssemblyOpcode.TSTORE, AssemblyOpcode.TREFSTORE}:
+            return None
+        if ins.opcode is AssemblyOpcode.TSSTORE:
+            stores.append(ins)
+            continue
+        if ins.registers:
+            defs[ins.registers[0]] = ins
+            written.add(ins.registers[0])
+
+    if len(stores) != 1:
+        return None
+    st_ins = stores[0]
+    if st_ins.reference_target is not AssemblyType.F64 or len(st_ins.registers) != 4:
+        return None
+    o_ref, o_len, o_idx_st, st_val = st_ins.registers
+
+    # Find iv = iv + 1
+    iv_ins = defs.get(iv_reg)
+    if iv_ins is None or iv_ins.opcode is not AssemblyOpcode.TADD or len(iv_ins.registers) != 3:
+        return None
+    iv_other = iv_ins.registers[2] if iv_ins.registers[1] == iv_reg else (iv_ins.registers[1] if iv_ins.registers[2] == iv_reg else -1)
+    c1_ins = defs.get(iv_other)
+    if c1_ins is None or c1_ins.opcode is not AssemblyOpcode.TCONST or c1_ins.immediate != 1:
+        return None
+
+    # st_val = TADD(o_val, prod) where o_val = TSLOAD(o_ref, o_len, o_idx_ld) and prod = TMUL(c_reg, v_val)
+    add_ins = defs.get(st_val)
+    if add_ins is None or add_ins.opcode is not AssemblyOpcode.TADD or len(add_ins.registers) != 3:
+        return None
+    a1, a2 = add_ins.registers[1], add_ins.registers[2]
+    d1, d2 = defs.get(a1), defs.get(a2)
+    if d1 is not None and d1.opcode is AssemblyOpcode.TSLOAD and d2 is not None and d2.opcode is AssemblyOpcode.TMUL:
+        o_load, mul_ins = d1, d2
+    elif d2 is not None and d2.opcode is AssemblyOpcode.TSLOAD and d1 is not None and d1.opcode is AssemblyOpcode.TMUL:
+        o_load, mul_ins = d2, d1
+    else:
+        return None
+    if o_load.reference_target is not AssemblyType.F64 or o_load.registers[1] != o_ref or o_load.registers[2] != o_len:
+        return None
+
+    ok_o1, o_base1 = _match_affine_idx(o_idx_st, iv_reg, defs, written, function)
+    ok_o2, o_base2 = _match_affine_idx(o_load.registers[3], iv_reg, defs, written, function)
+    if not (ok_o1 and ok_o2 and o_base1 == o_base2):
+        return None
+
+    m1, m2 = mul_ins.registers[1], mul_ins.registers[2]
+    dm1, dm2 = defs.get(m1), defs.get(m2)
+    if dm1 is not None and dm1.opcode is AssemblyOpcode.TSLOAD and m2 not in written:
+        v_load, c_reg = dm1, m2
+    elif dm2 is not None and dm2.opcode is AssemblyOpcode.TSLOAD and m1 not in written:
+        v_load, c_reg = dm2, m1
+    else:
+        return None
+    if v_load.reference_target is not AssemblyType.F64 or function.type_of(c_reg) is not AssemblyType.F64:
+        return None
+    if c_reg in emitter._initialization_tracking_registers:
+        return None
+
+    _, v_ref, v_len, v_idx = v_load.registers
+    ok_v, v_base = _match_affine_idx(v_idx, iv_reg, defs, written, function)
+    if not ok_v:
+        return None
+
+    allowed_ids = {id(st_ins), id(iv_ins), id(c1_ins), id(add_ins), id(o_load), id(mul_ins), id(v_load)}
+    for idx_r in (o_idx_st, o_load.registers[3], v_idx):
+        if idx_r != iv_reg and idx_r in defs and defs[idx_r].opcode is AssemblyOpcode.TADD:
+            allowed_ids.add(id(defs[idx_r]))
+    for ins in insns:
+        if id(ins) not in allowed_ids:
+            return None
+
+    for req in (o_ref, o_len, v_ref, v_len):
+        if req in written or req in emitter._initialization_tracking_registers:
+            return None
+    for opt in (o_base1, v_base):
+        if opt is not None and (opt in written or opt in emitter._initialization_tracking_registers):
+            return None
+
+    return F64AxpyKernelSpec(
+        iv_reg=iv_reg,
+        bound_reg=bound_reg,
+        c_reg=c_reg,
+        o_ref_reg=o_ref,
+        o_len_reg=o_len,
+        o_base_reg=o_base1,
+        v_ref_reg=v_ref,
+        v_len_reg=v_len,
+        v_base_reg=v_base,
+        o_bounds_proven=bool(o_load.bounds_proven and st_ins.bounds_proven),
+        v_bounds_proven=bool(v_load.bounds_proven),
+    )
+
+
+def emit_f64_axpy_kernel(
+    emitter,
+    layout: FrameLayout,
+    spec: F64AxpyKernelSpec,
+    *,
+    exit_mangled: str,
+    scalar_fallback_mangled: str,
+) -> list[str]:
+    """Emit AVX2 f64x4 (8-wide unrolled) AXPY kernel for rotated single-block f64 loops."""
+    seq = getattr(emitter, "_ternary_simd_seq", 0)
+    emitter._ternary_simd_seq = seq + 1
+    p = f".L__s3_f64axpy_{seq}"
+
+    live_xmms = _live_xmms_to_preserve(emitter, 4)
+    xmm_bytes = 16 * len(live_xmms)
+
+    lbl_gfail = f"{p}_gfail"
+    lbl_no_ov = f"{p}_no_ov"
+    lbl_v8 = f"{p}_v8"
+    lbl_v4_chk = f"{p}_v4_chk"
+    lbl_tail_chk = f"{p}_tail_chk"
+    lbl_tail = f"{p}_tail"
+    lbl_done = f"{p}_done"
+
+    lines: list[str] = []
+    lines.extend(_emit_push_gprs())
+    if xmm_bytes > 0:
+        lines.append(f"    sub rsp, {xmm_bytes}")
+        for idx, xr in enumerate(live_xmms):
+            off = idx * 16
+            lines.append(f"    vmovdqu xmmword ptr [rsp + {off}], {xr}" if off else f"    vmovdqu xmmword ptr [rsp], {xr}")
+    lines.extend(_emit_avx2_cached_check(emitter, p, lbl_gfail))
+
+    op_iv = _reg_location_operand(emitter, layout, spec.iv_reg, xmm_save_bytes=xmm_bytes)
+    op_bnd = _reg_location_operand(emitter, layout, spec.bound_reg, xmm_save_bytes=xmm_bytes)
+    op_oref = _reg_location_operand(emitter, layout, spec.o_ref_reg, xmm_save_bytes=xmm_bytes)
+    op_olen = _reg_location_operand(emitter, layout, spec.o_len_reg, xmm_save_bytes=xmm_bytes)
+    op_vref = _reg_location_operand(emitter, layout, spec.v_ref_reg, xmm_save_bytes=xmm_bytes)
+    op_vlen = _reg_location_operand(emitter, layout, spec.v_len_reg, xmm_save_bytes=xmm_bytes)
+
+    lines.extend((
+        f"    mov rdx, {op_iv}",
+        "    test rdx, rdx",
+        f"    js {lbl_gfail}",
+        f"    mov rcx, {op_bnd}",
+        "    cmp rcx, rdx",
+        f"    jle {lbl_gfail}",
+    ))
+    if spec.o_base_reg is not None:
+        op_ob = _reg_location_operand(emitter, layout, spec.o_base_reg, xmm_save_bytes=xmm_bytes)
+        lines.append(f"    mov r8, {op_ob}")
+        if not spec.o_bounds_proven:
+            lines.extend((
+                "    test r8, r8",
+                f"    js {lbl_gfail}",
+                f"    mov r10, {op_olen}",
+                "    cmp r8, r10",
+                f"    jg {lbl_gfail}",
+                "    sub r10, r8",
+                "    cmp rcx, r10",
+                f"    jg {lbl_gfail}",
+            ))
+        lines.extend(("    add r8, rdx", f"    jo {lbl_gfail}"))
+    else:
+        if not spec.o_bounds_proven:
+            lines.extend((f"    cmp rcx, {op_olen}", f"    jg {lbl_gfail}"))
+        lines.append("    mov r8, rdx")
+
+    if spec.v_base_reg is not None:
+        op_vb = _reg_location_operand(emitter, layout, spec.v_base_reg, xmm_save_bytes=xmm_bytes)
+        lines.append(f"    mov r9, {op_vb}")
+        if not spec.v_bounds_proven:
+            lines.extend((
+                "    test r9, r9",
+                f"    js {lbl_gfail}",
+                f"    mov r10, {op_vlen}",
+                "    cmp r9, r10",
+                f"    jg {lbl_gfail}",
+                "    sub r10, r9",
+                "    cmp rcx, r10",
+                f"    jg {lbl_gfail}",
+            ))
+        lines.extend(("    add r9, rdx", f"    jo {lbl_gfail}"))
+    else:
+        if not spec.v_bounds_proven:
+            lines.extend((f"    cmp rcx, {op_vlen}", f"    jg {lbl_gfail}"))
+        lines.append("    mov r9, rdx")
+
+    lines.extend((
+        "    mov rbx, rcx",                # save bound in rbx
+        "    sub rcx, rdx",                # n = bound - iv (> 0)
+        f"    jo {lbl_gfail}",
+        f"    mov rdi, {op_oref}",
+        "    shl r8, 3",
+        "    add rdi, r8",                 # out ptr
+        f"    mov rsi, {op_vref}",
+        "    shl r9, 3",
+        "    add rsi, r9",                 # v ptr
+        # Aliasing check: allow exact same ptr or disjoint ranges
+        "    cmp rdi, rsi",
+        f"    je {lbl_no_ov}",
+        "    mov r10, rcx",
+        "    shl r10, 3",
+        "    lea r11, [rdi + r10]",        # o_end
+        "    lea r10, [rsi + r10]",        # v_end
+        "    cmp rdi, r10",
+        f"    jae {lbl_no_ov}",
+        "    cmp rsi, r11",
+        f"    jb {lbl_gfail}",
+        f"{lbl_no_ov}:",
+        _emit_load_f64_reg(emitter, layout, spec.c_reg, "xmm4", live_xmms),
+        "    vbroadcastsd ymm4, xmm4",
+        "    cmp rcx, 8",
+        f"    jb {lbl_v4_chk}",
+        "    .p2align 4, 0x90",
+        f"{lbl_v8}:",
+        "    vmovupd ymm0, ymmword ptr [rsi]",
+        "    vmulpd ymm0, ymm0, ymm4",
+        "    vaddpd ymm0, ymm0, ymmword ptr [rdi]",
+        "    vmovupd ymmword ptr [rdi], ymm0",
+        "    vmovupd ymm1, ymmword ptr [rsi + 32]",
+        "    vmulpd ymm1, ymm1, ymm4",
+        "    vaddpd ymm1, ymm1, ymmword ptr [rdi + 32]",
+        "    vmovupd ymmword ptr [rdi + 32], ymm1",
+        "    add rdi, 64",
+        "    add rsi, 64",
+        "    sub rcx, 8",
+        "    cmp rcx, 8",
+        f"    jae {lbl_v8}",
+        f"{lbl_v4_chk}:",
+        "    cmp rcx, 4",
+        f"    jb {lbl_tail_chk}",
+        "    vmovupd ymm0, ymmword ptr [rsi]",
+        "    vmulpd ymm0, ymm0, ymm4",
+        "    vaddpd ymm0, ymm0, ymmword ptr [rdi]",
+        "    vmovupd ymmword ptr [rdi], ymm0",
+        "    add rdi, 32",
+        "    add rsi, 32",
+        "    sub rcx, 4",
+        f"{lbl_tail_chk}:",
+        "    test rcx, rcx",
+        f"    jz {lbl_done}",
+        f"{lbl_tail}:",
+        "    vmovsd xmm0, qword ptr [rsi]",
+        "    vmulsd xmm0, xmm0, xmm4",
+        "    vaddsd xmm0, xmm0, qword ptr [rdi]",
+        "    vmovsd qword ptr [rdi], xmm0",
+        "    add rdi, 8",
+        "    add rsi, 8",
+        "    dec rcx",
+        f"    jnz {lbl_tail}",
+        f"{lbl_done}:",
+        "    vzeroupper",
+    ))
+
+    st_iv = _store_to_reg_location(emitter, layout, spec.iv_reg, "rbx", xmm_save_bytes=xmm_bytes)
+    if st_iv:
+        lines.append(st_iv)
+    if xmm_bytes > 0:
+        for idx, xr in enumerate(live_xmms):
+            off = idx * 16
+            lines.append(f"    vmovdqu {xr}, xmmword ptr [rsp + {off}]" if off else f"    vmovdqu {xr}, xmmword ptr [rsp]")
+        lines.append(f"    add rsp, {xmm_bytes}")
+    lines.extend(_emit_pop_gprs())
+    lines.append(f"    jmp {exit_mangled}")
+
+    lines.append(f"{lbl_gfail}:")
+    if xmm_bytes > 0:
+        for idx, xr in enumerate(live_xmms):
+            off = idx * 16
+            lines.append(f"    vmovdqu {xr}, xmmword ptr [rsp + {off}]" if off else f"    vmovdqu {xr}, xmmword ptr [rsp]")
+        lines.append(f"    add rsp, {xmm_bytes}")
+    lines.extend(_emit_pop_gprs())
+    lines.append(f"    jmp {scalar_fallback_mangled}")
+    return lines
+
+
 def render_ternary_simd_rodata(flags: set[str]) -> list[str]:
     """Emit aligned .rodata constant vectors only when actually referenced."""
     if not flags:
@@ -1373,6 +2744,12 @@ def render_ternary_simd_rodata(flags: set[str]) -> list[str]:
             ".p2align 5",
             "__s3_bn2b_ones:",
             "    .word 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1",
+        ))
+    if "bitnet2b_2d" in flags:
+        lines.extend((
+            ".p2align 5",
+            "__s3_bn2b_mul14:",
+            "    .word 16384, 4096, 1024, 256, 16384, 4096, 1024, 256, 16384, 4096, 1024, 256, 16384, 4096, 1024, 256",
         ))
     lines.append("")
     return lines

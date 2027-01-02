@@ -155,7 +155,7 @@ for (let i = 0; i < N; i++) {
 if (!exact) throw new Error("Parity or exact fuel check failed");
 
 function medianMs(fn, reps = 11) {
-  for (let i = 0; i < 3; i++) fn();
+  for (let i = 0; i < 15; i++) fn();
   const ts = [];
   for (let i = 0; i < reps; i++) {
     const t0 = performance.now(); fn(); ts.push(performance.now() - t0);

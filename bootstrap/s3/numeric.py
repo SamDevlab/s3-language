@@ -52,6 +52,18 @@ def sqrt_f64(value: float | int) -> float:
     return math.sqrt(value)
 
 
+def checked_f64_trunc_i64(value: float | int) -> int:
+    """Checked IEEE-754 f64 truncation toward zero into signed i64."""
+
+    value = validate_f64(value)
+    if math.isnan(value) or math.isinf(value):
+        raise NumericError(f"f64_trunc_i64 requires a finite f64, got {value!r}")
+    truncated = math.trunc(value)
+    if not I64_MIN <= truncated <= I64_MAX:
+        raise NumericError(f"f64_trunc_i64 overflow: {value!r} outside signed i64")
+    return truncated
+
+
 def checked_i64_add(left: int, right: int) -> int:
     return validate_i64(validate_i64(left) + validate_i64(right))
 

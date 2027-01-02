@@ -191,7 +191,7 @@ DYNAMIC_BUILTIN_SIGNATURES.update(
     }
 )
 
-# Pure 64-bit inline bitwise intrinsics (lowered directly to scratch-only x86-64 ALU instructions).
+# Pure 64-bit inline bitwise & scalar-math intrinsics (lowered directly to scratch-only x86-64/WASM ops).
 BITWISE_INTRINSIC_SIGNATURES: dict[str, tuple[tuple[IRType, ...], tuple[IRType, ...]]] = {
     "i64_and": ((IRType.I64, IRType.I64), (IRType.I64,)),
     "i64_or": ((IRType.I64, IRType.I64), (IRType.I64,)),
@@ -200,6 +200,7 @@ BITWISE_INTRINSIC_SIGNATURES: dict[str, tuple[tuple[IRType, ...], tuple[IRType, 
     "i64_shl": ((IRType.I64, IRType.I64), (IRType.I64,)),
     "i64_shr": ((IRType.I64, IRType.I64), (IRType.I64,)),
     "i64_ctz": ((IRType.I64,), (IRType.I64,)),
+    "f64_trunc_i64": ((IRType.F64,), (IRType.I64,)),
 }
 
 
