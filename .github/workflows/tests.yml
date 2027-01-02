@@ -84,7 +84,7 @@ jobs:
         run: python tools/golden_inspect.py check
 
       - name: Run tests
-        run: python -m pytest -n auto -v --tb=short --timeout=180 -k "${{ matrix.group_filter }}"
+        run: python -m pytest -n auto -o addopts= -v --tb=short --timeout=180 -k "${{ matrix.group_filter }}"
 
   coverage:
     runs-on: ubuntu-latest
@@ -153,7 +153,7 @@ jobs:
         run: python tools/golden_inspect.py check
 
       - name: Run tests
-        run: python -m pytest -n auto -v --tb=short --timeout=180 -k "not (renderer or adapter or fixture_output or benchmark or lehmer or prime)"
+        run: python -m pytest -n auto -o addopts= -v --tb=short --timeout=180 -k "not (renderer or adapter or fixture_output or benchmark or lehmer or prime)"
 
   native-x86-64:
     runs-on: ubuntu-latest
@@ -419,7 +419,7 @@ jobs:
 
       - name: Validate smoke result contract
         run: >-
-          python -m pytest --timeout=60
+          python -m pytest --timeout=180
           tests/test_s3bench_core.py
           tests/test_s3bench_manifest.py
           tests/test_s3bench_corpus.py

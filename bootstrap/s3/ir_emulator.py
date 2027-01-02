@@ -93,6 +93,8 @@ class _Frame:
     function: IRFunction
     registers: dict[int, _Cell]
     memory: dict[int, list[_Cell]]
+    register_types: dict[int, IRType]
+    memory_types: dict[int, IRType]
     block: str = "entry"
     index: int = 0
 
@@ -238,7 +240,9 @@ def _execute_function(
         obj.index: [_Cell(mutable=obj.mutable) for _ in range(obj.length)]
         for obj in function.memory_objects
     }
-    frame = _Frame(function, registers, memory)
+    register_types = {r.index: r.type for r in function.registers}
+    memory_types = {obj.index: obj.element_type for obj in function.memory_objects}
+    frame = _Frame(function, registers, memory, register_types, memory_types)
     for parameter, value in zip(function.parameters, arguments, strict=True):
         frame.registers[parameter.register].value = value
         frame.registers[parameter.register].initialized = True
@@ -259,7 +263,7 @@ def _execute_function(
             src = _read(frame, instruction.operands[0])
             _write(frame, instruction.result, src)
         elif op is IROpcode.INVERT:
-            result_type = _register_type(function, instruction.result)
+            result_type = register_types[instruction.result]
             value = _read(frame, instruction.operands[0])
             if result_type is IRType.I64:
                 result = checked_i64_neg(value)
@@ -269,7 +273,7 @@ def _execute_function(
                 result = invert(value, _width(result_type))
             _write(frame, instruction.result, result)
         elif op in {IROpcode.ADD, IROpcode.NUMERIC_DIFFERENCE, IROpcode.MULTIPLY, IROpcode.DIVIDE}:
-            result_type = _register_type(function, instruction.result)
+            result_type = register_types[instruction.result]
             left = _read(frame, instruction.operands[0])
             right = _read(frame, instruction.operands[1])
             if result_type is IRType.I64:
@@ -307,8 +311,8 @@ def _execute_function(
             }[relation]
             _write(frame, instruction.result, -1 if truth else 0)
         elif op is IROpcode.CONVERT:
-            source_type = _register_type(function, instruction.operands[0])
-            result_type = _register_type(function, instruction.result)
+            source_type = register_types[instruction.operands[0]]
+            result_type = register_types[instruction.result]
             value = _read(frame, instruction.operands[0])
             if result_type is IRType.I64:
                 result = validate_i64(int(value))
@@ -321,9 +325,9 @@ def _execute_function(
             _write(frame, instruction.result, result)
         elif op in {IROpcode.MINIMUM, IROpcode.MAXIMUM}:
             fn = tritwise_min if op is IROpcode.MINIMUM else tritwise_max
-            _write(frame, instruction.result, fn(_read(frame, instruction.operands[0]), _read(frame, instruction.operands[1]), _width(_register_type(function, instruction.result))))
+            _write(frame, instruction.result, fn(_read(frame, instruction.operands[0]), _read(frame, instruction.operands[1]), _width(register_types[instruction.result])))
         elif op is IROpcode.COMPARE:
-            operand_type = _register_type(function, instruction.operands[0])
+            operand_type = register_types[instruction.operands[0]]
             left = _read(frame, instruction.operands[0])
             right = _read(frame, instruction.operands[1])
             if operand_type in {IRType.I64, IRType.F64}:
@@ -344,7 +348,7 @@ def _execute_function(
                 _read(frame, instruction.operands[0]),
             )
             if not cell.mutable and cell.initialized and not instruction.initialization: raise IRExecutionError("immutable memory write")
-            _store_value(cell, _read(frame, instruction.operands[1]), _memory_type(function, instruction.memory))
+            _store_value(cell, _read(frame, instruction.operands[1]), memory_types[instruction.memory])
         elif op is IROpcode.ADDRESS_OF:
             if instruction.memory is not None:
                 index = _read(frame, instruction.operands[0]) if instruction.operands else 0
@@ -575,7 +579,7 @@ def _read(frame, register):
 
 def _write(frame, register, value):
     cell = frame.registers[register]
-    _store_value(cell, value, _register_type(frame.function, register))
+    _store_value(cell, value, frame.register_types[register])
 
 
 def _memory_type(function, memory_index):
