@@ -59,10 +59,15 @@ jobs:
             test_paths: 'tests/test_[a-m]*.py'
             workers: 'auto'
           - python-version: "3.13"
-            group_name: selfhost-bootstrap
-            group_filter: 'test_ng_self_compiles_real_parser_module_with_field_assignment or test_ng_self_compiles_real_semantic_module or test_ng_self_compiles_dependency_closed_compiler_module_graph'
+            group_name: selfhost-parser-semantic
+            group_filter: 'test_ng_self_compiles_real_parser_module_with_field_assignment or test_ng_self_compiles_real_semantic_module'
             test_paths: 'tests/test_compiler_ng_ir_bridge.py'
-            workers: '3'
+            workers: '2'
+          - python-version: "3.13"
+            group_name: selfhost-graph
+            group_filter: 'test_ng_self_compiles_dependency_closed_compiler_module_graph'
+            test_paths: 'tests/test_compiler_ng_ir_bridge.py'
+            workers: '1'
           - python-version: "3.13"
             group_name: unit-n-z
             group_filter: 'not (renderer or adapter or fixture_output or benchmark or lehmer or prime)'
@@ -154,10 +159,15 @@ jobs:
             test_paths: "tests/test_[a-m]*.py"
             workers: "auto"
           - python-version: "3.11"
-            shard: "selfhost-bootstrap"
-            group_filter: 'test_ng_self_compiles_real_parser_module_with_field_assignment or test_ng_self_compiles_real_semantic_module or test_ng_self_compiles_dependency_closed_compiler_module_graph'
+            shard: "selfhost-parser-semantic"
+            group_filter: 'test_ng_self_compiles_real_parser_module_with_field_assignment or test_ng_self_compiles_real_semantic_module'
             test_paths: "tests/test_compiler_ng_ir_bridge.py"
-            workers: "3"
+            workers: "2"
+          - python-version: "3.11"
+            shard: "selfhost-graph"
+            group_filter: 'test_ng_self_compiles_dependency_closed_compiler_module_graph'
+            test_paths: "tests/test_compiler_ng_ir_bridge.py"
+            workers: "1"
           - python-version: "3.11"
             shard: "n-z"
             group_filter: 'not (renderer or adapter or fixture_output or benchmark or lehmer or prime)'
@@ -169,10 +179,15 @@ jobs:
             test_paths: "tests/test_[a-m]*.py"
             workers: "auto"
           - python-version: "3.12"
-            shard: "selfhost-bootstrap"
-            group_filter: 'test_ng_self_compiles_real_parser_module_with_field_assignment or test_ng_self_compiles_real_semantic_module or test_ng_self_compiles_dependency_closed_compiler_module_graph'
+            shard: "selfhost-parser-semantic"
+            group_filter: 'test_ng_self_compiles_real_parser_module_with_field_assignment or test_ng_self_compiles_real_semantic_module'
             test_paths: "tests/test_compiler_ng_ir_bridge.py"
-            workers: "3"
+            workers: "2"
+          - python-version: "3.12"
+            shard: "selfhost-graph"
+            group_filter: 'test_ng_self_compiles_dependency_closed_compiler_module_graph'
+            test_paths: "tests/test_compiler_ng_ir_bridge.py"
+            workers: "1"
           - python-version: "3.12"
             shard: "n-z"
             group_filter: 'not (renderer or adapter or fixture_output or benchmark or lehmer or prime)'
