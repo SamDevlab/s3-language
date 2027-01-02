@@ -42,6 +42,7 @@ def test_v180_movsxd_and_avx512_dispatch_in_assembly() -> None:
     assert "vpdpbusd" in asm
     assert "vmovdqu64" in asm
     assert "__s3_cpu_cap_avx512" in asm
+    assert "test ebx, 0x80000000" in asm  # AVX512VL guard for EVEX 256-bit reduction
     assert "vpmaddubsw" in asm  # AVX2 fallback remains
 
 

@@ -2,7 +2,7 @@
 
 Dispatched only after the existing AVX2 guards succeed. Requires:
   - OSXSAVE + AVX + AVX-512 state (XCR0 bits 1,2,5,6,7)
-  - CPUID AVX512F + AVX512BW
+  - CPUID AVX512F + AVX512BW + AVX512VL
   - optional AVX512_VNNI (vpdpbusd) when present
   - n_rows >= 4, 8 <= W <= 512, W % 8 == 0, |x_q| <= 364
 
@@ -48,6 +48,8 @@ def emit_avx512_cached_check(emitter, lbl_prefix: str, fallback_lbl: str) -> lis
         "    test ebx, 0x00010000",  # AVX512F
         f"    jz {fail_lbl}",
         "    test ebx, 0x40000000",  # AVX512BW
+        f"    jz {fail_lbl}",
+        "    test ebx, 0x80000000",  # AVX512VL (EVEX 256-bit vpaddd in _reduce_store_4zmm)
         f"    jz {fail_lbl}",
         "    test ecx, 0x00000800",  # AVX512_VNNI
         f"    jnz {vnni_lbl}",
