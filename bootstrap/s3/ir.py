@@ -201,6 +201,10 @@ BITWISE_INTRINSIC_SIGNATURES: dict[str, tuple[tuple[IRType, ...], tuple[IRType, 
     "i64_shr": ((IRType.I64, IRType.I64), (IRType.I64,)),
     "i64_ctz": ((IRType.I64,), (IRType.I64,)),
     "f64_trunc_i64": ((IRType.F64,), (IRType.I64,)),
+    "f64_abs": ((IRType.F64,), (IRType.F64,)),
+    "f64_min": ((IRType.F64, IRType.F64), (IRType.F64,)),
+    "f64_max": ((IRType.F64, IRType.F64), (IRType.F64,)),
+    "f64_copysign": ((IRType.F64, IRType.F64), (IRType.F64,)),
 }
 
 

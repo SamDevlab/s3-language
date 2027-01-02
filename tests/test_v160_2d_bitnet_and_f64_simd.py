@@ -229,7 +229,7 @@ def test_v160_f64_dot_and_axpy_simd_activation_and_overlap_guard(tmp_path: Path)
         instruction_budget_mode="loop-hybrid",
         selective_hp_cost_model=True,
     )
-    assert "vmulpd" in asm
+    assert "vfmadd231pd" in asm or "vmulpd" in asm
     assert "vbroadcastsd" in asm
 
     # 2. WASM SIMD emits f64x2.add (0xFD 0xF0 0x01) and f64x2.mul (0xFD 0xF2 0x01)
@@ -314,14 +314,14 @@ def test_v160_lm_structured_quantize_size_and_surfaces() -> None:
     art = compile_source_to_wasm(lm_src, OptimizationLevel.O1, allow_packed_slices=True, enable_simd=True)
     by_name = {fn.name: fn for fn in art.analyses}
     assert by_name["lm_quantize_tryte_off"].lowering == "nested-natural-loops"
-    assert len(art.module_bytes) < 33_000, f"expected compact LM .wasm (<33 KB), got {len(art.module_bytes)}"
+    assert len(art.module_bytes) < 36_000, f"expected compact LM .wasm (<36 KB), got {len(art.module_bytes)}"
 
     rel = (LAB_DIR / "RELATORIO_V160.md").read_text(encoding="utf-8")
     assert "11.843 tok/s" in rel
     assert "1.704 tok/s" in rel
     bitnet_html = (PLAYGROUND_DIR / "bitnet.html").read_text(encoding="utf-8")
-    assert "v1.6.0" in bitnet_html
-    assert "31 KB" in bitnet_html
+    assert "v1.7.0" in bitnet_html
+    assert "33 KB" in bitnet_html
 
 
 @pytest.mark.s3_native

@@ -1706,6 +1706,7 @@ def emit_bitnet2b_matvec_kernel(
     p = f".L__s3_bn2b2d_{seq}"
     emitter._ternary_simd_rodata_flags.add("bitnet2b")
     emitter._ternary_simd_rodata_flags.add("bitnet2b_2d")
+    emitter._ternary_simd_rodata_flags.add("bitnet2b_v170")
 
     inner = spec.inner
     live_xmms = _live_xmms_to_preserve(emitter, 15)
@@ -1713,12 +1714,23 @@ def emit_bitnet2b_matvec_kernel(
 
     lbl_gfail = f"{p}_gfail"
     lbl_sumx = f"{p}_sumx"
+    lbl_mul14_entry = f"{p}_mul14_entry"
     lbl_row4 = f"{p}_row4"
     lbl_k4 = f"{p}_k4"
     lbl_tail_chk = f"{p}_tail_chk"
     lbl_row1 = f"{p}_row1"
     lbl_k1 = f"{p}_k1"
     lbl_done = f"{p}_done"
+    lbl_tryte_path = f"{p}_tryte_path"
+    lbl_deint_i8 = f"{p}_deint_i8"
+    lbl_i8_row4 = f"{p}_i8_row4"
+    lbl_i8_bo = f"{p}_i8_bo"
+    lbl_i8_b = f"{p}_i8_b"
+    lbl_deint_tryte = f"{p}_deint_tryte"
+    lbl_tr_row4 = f"{p}_tr_row4"
+    lbl_tr_bo = f"{p}_tr_bo"
+    lbl_tr_b = f"{p}_tr_b"
+    lbl_vpm_exit = f"{p}_vpm_exit"
 
     lines: list[str] = []
     lines.extend(_emit_push_gprs())
@@ -1878,17 +1890,24 @@ def emit_bitnet2b_matvec_kernel(
         "    mov r13, rdx",                 # r13 = y_ptr
         "    mov r8, rcx",
         "    shl r8, 3",                    # r8 = row_stride_bytes = W * 8
-        # 2. Precompute sum_x = sum(x_q[0..32*W-1]) ONCE into r14
+        # 2. Precompute sum_x = sum(x_q[0..32*W-1]) AND max(|x_q|) ONCE
         "    vmovdqa ymm6, ymmword ptr [rip + __s3_bn2b_ones]",
         "    vpxor ymm7, ymm7, ymm7",
+        "    vpxor ymm12, ymm12, ymm12",
         "    mov rsi, r12",
         "    mov rax, rcx",
         "    .p2align 4, 0x90",
         f"{lbl_sumx}:",
-        "    vpmaddwd ymm0, ymm6, ymmword ptr [rsi]",
-        "    vpmaddwd ymm1, ymm6, ymmword ptr [rsi + 32]",
+        "    vmovdqu ymm2, ymmword ptr [rsi]",
+        "    vmovdqu ymm3, ymmword ptr [rsi + 32]",
+        "    vpmaddwd ymm0, ymm6, ymm2",
+        "    vpmaddwd ymm1, ymm6, ymm3",
+        "    vpabsw ymm2, ymm2",
+        "    vpabsw ymm3, ymm3",
         "    vpaddd ymm7, ymm7, ymm0",
         "    vpaddd ymm7, ymm7, ymm1",
+        "    vpmaxsw ymm12, ymm12, ymm2",
+        "    vpmaxsw ymm12, ymm12, ymm3",
         "    add rsi, 64",
         "    dec rax",
         f"    jnz {lbl_sumx}",
@@ -1902,6 +1921,294 @@ def emit_bitnet2b_matvec_kernel(
         "    movsxd r14, eax",              # r14 = sum_x (exact signed i64)
         "    vmovq xmm13, r14",
         "    vpbroadcastq ymm13, xmm13",    # ymm13 = [sum_x, sum_x, sum_x, sum_x]
+        # 2b. v1.7.0 Deinterleaved vpmaddubsw fast-path (32 bytes = 128 trits/load, 0 vpmullw, 0 vpshufb!)
+        # Activates when n_rows >= 4, 4 <= W <= 512 (cols in 128..16384), W % 4 == 0, and |x_q| <= 364.
+        "    cmp rbx, 4",
+        f"    jb {lbl_mul14_entry}",
+        "    cmp rcx, 4",
+        f"    jb {lbl_mul14_entry}",
+        "    cmp rcx, 512",
+        f"    ja {lbl_mul14_entry}",
+        "    test rcx, 3",
+        f"    jnz {lbl_mul14_entry}",
+        "    vpcmpgtw ymm0, ymm12, ymmword ptr [rip + __s3_bn2b_364_i16]",
+        "    vpmovmskb eax, ymm0",
+        "    test eax, eax",
+        f"    jnz {lbl_mul14_entry}",
+        # Allocate 32-byte aligned scratch: [0..255]=ah/al, [256..288]=saved state, [320..320+8*B)=xhi/xlo
+        "    mov rax, rsp",
+        "    mov rsi, r8",
+        "    shl rsi, 3",                   # 8 * B
+        "    lea r9, [rsi + 384]",
+        "    sub rsp, r9",
+        "    and rsp, -32",
+        "    mov qword ptr [rsp + 256], rax",
+        "    mov qword ptr [rsp + 264], r12",
+        "    mov qword ptr [rsp + 272], r13",
+        "    mov qword ptr [rsp + 280], rbx",
+        "    mov qword ptr [rsp + 288], rcx",
+        "    lea r12, [r8 + r8]",           # r12 = 2 * B
+        "    lea r13, [r12 + r8]",          # r13 = 3 * B
+        # Check if all |x_q| <= 127 -> single-pass vpmaddubsw (25+ Gtrits/s!), else 2-part tryte split!
+        "    vpcmpgtw ymm0, ymm12, ymmword ptr [rip + __s3_bn2b_127_i16]",
+        "    vpmovmskb eax, ymm0",
+        "    test eax, eax",
+        f"    jnz {lbl_tryte_path}",
+        # --- FAST PATH A: |x_q| <= 127 (100% bit-exact single vpmaddubsw, deferred i16 widen) ---
+        "    mov rsi, qword ptr [rsp + 264]",  # x_base
+        "    lea r9, [rsp + 320]",             # x8 stream 0
+        "    mov rcx, r8",                     # count = B
+        "    .p2align 4, 0x90",
+        f"{lbl_deint_i8}:",
+        "    movzx eax, byte ptr [rsi]",
+        "    mov byte ptr [r9], al",
+        "    movzx eax, byte ptr [rsi + 2]",
+        "    mov byte ptr [r9 + r8], al",
+        "    movzx eax, byte ptr [rsi + 4]",
+        "    mov byte ptr [r9 + r12], al",
+        "    movzx eax, byte ptr [rsi + 6]",
+        "    mov byte ptr [r9 + r13], al",
+        "    inc r9",
+        "    add rsi, 8",
+        "    dec rcx",
+        f"    jnz {lbl_deint_i8}",
+        "    vmovdqa ymm4, ymmword ptr [rip + __s3_bn2b_m3_u8]",
+        "    .p2align 5, 0x90",
+        f"{lbl_i8_row4}:",
+        "    lea r9, [rdi + r8]",
+        "    lea r10, [r9 + r8]",
+        "    lea r11, [r10 + r8]",
+        "    vpxor ymm9, ymm9, ymm9",
+        "    vpxor ymm10, ymm10, ymm10",
+        "    vpxor ymm11, ymm11, ymm11",
+        "    vpxor ymm12, ymm12, ymm12",
+        "    xor edx, edx",                 # b = 0
+        "    lea rsi, [rsp + 320]",         # x8 stream 0 + b
+        f"{lbl_i8_bo}:",
+        "    lea rcx, [rdx + 256]",         # bend = min(bo + 256, B)
+        "    cmp rcx, r8",
+        "    cmova rcx, r8",
+        "    vpxor ymm0, ymm0, ymm0",
+        "    vpxor ymm1, ymm1, ymm1",
+        "    vpxor ymm2, ymm2, ymm2",
+        "    vpxor ymm3, ymm3, ymm3",
+        "    .p2align 5, 0x90",
+        f"{lbl_i8_b}:",
+        "    vmovdqa ymm5, ymmword ptr [rsi]",
+        "    vmovdqa ymm6, ymmword ptr [rsi + r8]",
+        "    vmovdqa ymm7, ymmword ptr [rsi + r12]",
+        "    vmovdqa ymm8, ymmword ptr [rsi + r13]",
+        # Row 0..3 (32 bytes = 128 trits per row, 512 trits total per b step!)
+        *(
+            line
+            for rptr, sacc in (("rdi", "ymm0"), ("r9", "ymm1"), ("r10", "ymm2"), ("r11", "ymm3"))
+            for line in (
+                f"    vmovdqu ymm13, ymmword ptr [{rptr} + rdx]",
+                "    vpand ymm14, ymm13, ymm4",
+                "    vpmaddubsw ymm14, ymm14, ymm5",
+                "    vpsrlw ymm13, ymm13, 2",
+                "    vpand ymm15, ymm13, ymm4",
+                "    vpmaddubsw ymm15, ymm15, ymm6",
+                "    vpaddw ymm14, ymm14, ymm15",
+                "    vpsrlw ymm13, ymm13, 2",
+                "    vpand ymm15, ymm13, ymm4",
+                "    vpmaddubsw ymm15, ymm15, ymm7",
+                "    vpsrlw ymm13, ymm13, 2",
+                "    vpand ymm13, ymm13, ymm4",
+                "    vpmaddubsw ymm13, ymm13, ymm8",
+                "    vpaddw ymm15, ymm15, ymm13",
+                "    vpaddw ymm14, ymm14, ymm15",
+                f"    vpaddw {sacc}, {sacc}, ymm14",
+            )
+        ),
+        "    add rdx, 32",
+        "    add rsi, 32",
+        "    cmp rdx, rcx",
+        f"    jb {lbl_i8_b}",
+        # Widen 4 rows from i16 -> i32 once per 1024 trits!
+        "    vmovdqa ymm14, ymmword ptr [rip + __s3_bn2b_ones]",
+        "    vpmaddwd ymm0, ymm0, ymm14",
+        "    vpmaddwd ymm1, ymm1, ymm14",
+        "    vpmaddwd ymm2, ymm2, ymm14",
+        "    vpmaddwd ymm3, ymm3, ymm14",
+        "    vpaddd ymm9, ymm9, ymm0",
+        "    vpaddd ymm10, ymm10, ymm1",
+        "    vpaddd ymm11, ymm11, ymm2",
+        "    vpaddd ymm12, ymm12, ymm3",
+        "    cmp rdx, r8",
+        f"    jb {lbl_i8_bo}",
+        # Parallel 4-row reduction - sum_x -> single 32B store!
+        "    vmovq xmm13, r14",
+        "    vpbroadcastq ymm13, xmm13",
+        "    vphaddd ymm9, ymm9, ymm10",
+        "    vphaddd ymm11, ymm11, ymm12",
+        "    vphaddd ymm9, ymm9, ymm11",
+        "    vextracti128 xmm10, ymm9, 1",
+        "    vpaddd xmm9, xmm9, xmm10",
+        "    vpmovsxdq ymm9, xmm9",
+        "    vpsubq ymm9, ymm9, ymm13",
+        "    mov rax, qword ptr [rsp + 272]",
+        "    vmovdqu ymmword ptr [rax], ymm9",
+        "    add rax, 32",
+        "    mov qword ptr [rsp + 272], rax",
+        "    lea rdi, [r11 + r8]",
+        "    mov rax, qword ptr [rsp + 280]",
+        "    sub rax, 4",
+        "    mov qword ptr [rsp + 280], rax",
+        "    cmp rax, 4",
+        f"    jae {lbl_i8_row4}",
+        f"    jmp {lbl_vpm_exit}",
+        # --- FAST PATH B: Full tryte [-364, +364] 2-part split x = 4*(x>>2) + (x&3), 100% bit-exact ---
+        f"{lbl_tryte_path}:",
+        "    mov rsi, qword ptr [rsp + 264]",  # x_base
+        "    lea r9, [rsp + 320]",             # xhi stream 0
+        "    lea r10, [r9 + r8*4]",            # xlo stream 0 = rsp + 320 + 4*B
+        "    mov rcx, r8",                     # count = B
+        "    .p2align 4, 0x90",
+        f"{lbl_deint_tryte}:",
+        *(
+            line
+            for off_x, dst_off in ((0, ""), (2, " + r8"), (4, " + r12"), (6, " + r13"))
+            for line in (
+                f"    movsx eax, word ptr [rsi + {off_x}]" if off_x else "    movsx eax, word ptr [rsi]",
+                "    mov edx, eax",
+                "    sar eax, 2",
+                f"    mov byte ptr [r9{dst_off}], al",
+                "    and edx, 3",
+                f"    mov byte ptr [r10{dst_off}], dl",
+            )
+        ),
+        "    inc r9",
+        "    inc r10",
+        "    add rsi, 8",
+        "    dec rcx",
+        f"    jnz {lbl_deint_tryte}",
+        "    vmovdqa ymm8, ymmword ptr [rip + __s3_bn2b_m3_u8]",
+        "    .p2align 5, 0x90",
+        f"{lbl_tr_row4}:",
+        "    lea r9, [rdi + r8]",
+        "    lea r10, [r9 + r8]",
+        "    lea r11, [r10 + r8]",
+        # Zero ah0..3 ([rsp+0..127]) and al0..3 ([rsp+128..255])
+        "    vpxor ymm0, ymm0, ymm0",
+        "    vmovdqa ymmword ptr [rsp], ymm0",
+        "    vmovdqa ymmword ptr [rsp + 32], ymm0",
+        "    vmovdqa ymmword ptr [rsp + 64], ymm0",
+        "    vmovdqa ymmword ptr [rsp + 96], ymm0",
+        "    vmovdqa ymmword ptr [rsp + 128], ymm0",
+        "    vmovdqa ymmword ptr [rsp + 160], ymm0",
+        "    vmovdqa ymmword ptr [rsp + 192], ymm0",
+        "    vmovdqa ymmword ptr [rsp + 224], ymm0",
+        "    xor edx, edx",                 # b = 0
+        "    lea rsi, [rsp + 320]",         # xhi stream 0 + b
+        "    lea rax, [rsi + r8*4]",        # xlo stream 0 + b
+        f"{lbl_tr_bo}:",
+        "    lea rcx, [rdx + 256]",         # bend = min(bo + 256, B)
+        "    cmp rcx, r8",
+        "    cmova rcx, r8",
+        "    vpxor ymm0, ymm0, ymm0",       # sh0
+        "    vpxor ymm1, ymm1, ymm1",       # sh1
+        "    vpxor ymm2, ymm2, ymm2",       # sh2
+        "    vpxor ymm3, ymm3, ymm3",       # sh3
+        "    vpxor ymm4, ymm4, ymm4",       # sl0
+        "    vpxor ymm5, ymm5, ymm5",       # sl1
+        "    vpxor ymm6, ymm6, ymm6",       # sl2
+        "    vpxor ymm7, ymm7, ymm7",       # sl3
+        "    .p2align 5, 0x90",
+        f"{lbl_tr_b}:",
+        # Load 4 rows * 32 bytes (= 512 trits!) into ymm12..ymm15 ONCE
+        "    vmovdqu ymm12, ymmword ptr [rdi + rdx]",
+        "    vmovdqu ymm13, ymmword ptr [r9 + rdx]",
+        "    vmovdqu ymm14, ymmword ptr [r10 + rdx]",
+        "    vmovdqu ymm15, ymmword ptr [r11 + rdx]",
+        *(
+            line
+            for m_idx, soff in ((0, ""), (1, " + r8"), (2, " + r12"), (3, " + r13"))
+            for line in (
+                f"    vmovdqa ymm9, ymmword ptr [rsi{soff}]",
+                *(
+                    subline
+                    for ri, rymm, sh_y, sl_y in (
+                        (0, "ymm12", "ymm0", "ymm4"),
+                        (1, "ymm13", "ymm1", "ymm5"),
+                        (2, "ymm14", "ymm2", "ymm6"),
+                        (3, "ymm15", "ymm3", "ymm7"),
+                    )
+                    for subline in (
+                        *((f"    vpsrlw {rymm}, {rymm}, 2",) if m_idx > 0 else ()),
+                        f"    vpand ymm11, {rymm}, ymm8",
+                        "    vpmaddubsw ymm10, ymm11, ymm9",
+                        f"    vpaddw {sh_y}, {sh_y}, ymm10",
+                        f"    vpmaddubsw ymm11, ymm11, ymmword ptr [rax{soff}]",
+                        f"    vpaddw {sl_y}, {sl_y}, ymm11",
+                    )
+                ),
+            )
+        ),
+        "    add rdx, 32",
+        "    add rsi, 32",
+        "    add rax, 32",
+        "    cmp rdx, rcx",
+        f"    jb {lbl_tr_b}",
+        # Widen sh0..3 and sl0..3 to i32 once per 1024 trits!
+        "    vmovdqa ymm9, ymmword ptr [rip + __s3_bn2b_ones]",
+        *(
+            line
+            for ym, off_s in (
+                ("ymm0", 0), ("ymm1", 32), ("ymm2", 64), ("ymm3", 96),
+                ("ymm4", 128), ("ymm5", 160), ("ymm6", 192), ("ymm7", 224),
+            )
+            for line in (
+                f"    vpmaddwd {ym}, {ym}, ymm9",
+                f"    vpaddd {ym}, {ym}, ymmword ptr [rsp + {off_s}]" if off_s else f"    vpaddd {ym}, {ym}, ymmword ptr [rsp]",
+                f"    vmovdqa ymmword ptr [rsp + {off_s}], {ym}" if off_s else f"    vmovdqa ymmword ptr [rsp], {ym}",
+            )
+        ),
+        "    cmp rdx, r8",
+        f"    jb {lbl_tr_bo}",
+        # Combine a_i = (ah_i << 2) + al_i, parallel 4-row vphaddd - sum_x -> single 32B store!
+        "    vmovdqa ymm0, ymmword ptr [rsp]",
+        "    vmovdqa ymm1, ymmword ptr [rsp + 32]",
+        "    vmovdqa ymm2, ymmword ptr [rsp + 64]",
+        "    vmovdqa ymm3, ymmword ptr [rsp + 96]",
+        "    vpslld ymm0, ymm0, 2",
+        "    vpslld ymm1, ymm1, 2",
+        "    vpslld ymm2, ymm2, 2",
+        "    vpslld ymm3, ymm3, 2",
+        "    vpaddd ymm0, ymm0, ymmword ptr [rsp + 128]",
+        "    vpaddd ymm1, ymm1, ymmword ptr [rsp + 160]",
+        "    vpaddd ymm2, ymm2, ymmword ptr [rsp + 192]",
+        "    vpaddd ymm3, ymm3, ymmword ptr [rsp + 224]",
+        "    vmovq xmm13, r14",
+        "    vpbroadcastq ymm13, xmm13",
+        "    vphaddd ymm0, ymm0, ymm1",
+        "    vphaddd ymm2, ymm2, ymm3",
+        "    vphaddd ymm0, ymm0, ymm2",
+        "    vextracti128 xmm1, ymm0, 1",
+        "    vpaddd xmm0, xmm0, xmm1",
+        "    vpmovsxdq ymm0, xmm0",
+        "    vpsubq ymm0, ymm0, ymm13",
+        "    mov rdx, qword ptr [rsp + 272]",
+        "    vmovdqu ymmword ptr [rdx], ymm0",
+        "    add rdx, 32",
+        "    mov qword ptr [rsp + 272], rdx",
+        "    lea rdi, [r11 + r8]",
+        "    mov rdx, qword ptr [rsp + 280]",
+        "    sub rdx, 4",
+        "    mov qword ptr [rsp + 280], rdx",
+        "    cmp rdx, 4",
+        f"    jae {lbl_tr_row4}",
+        # Restore state & fall through to 1-row tail (0..3 rows)!
+        f"{lbl_vpm_exit}:",
+        "    mov r12, qword ptr [rsp + 264]",
+        "    mov r13, qword ptr [rsp + 272]",
+        "    mov rbx, qword ptr [rsp + 280]",
+        "    mov rcx, qword ptr [rsp + 288]",
+        "    mov rsp, qword ptr [rsp + 256]",
+        "    vmovdqa xmm4, xmmword ptr [rip + __s3_bn2b_shuf]",
+        "    vmovdqa ymm5, ymmword ptr [rip + __s3_bn2b_mul14]",
+        f"    jmp {lbl_tail_chk}",
+        f"{lbl_mul14_entry}:",
         # Load unpack constants ONCE for entire matrix (mul14 >> 14: ZERO vpand, ZERO vpsubw!)
         "    vmovdqa xmm4, xmmword ptr [rip + __s3_bn2b_shuf]",
         "    vmovdqa ymm5, ymmword ptr [rip + __s3_bn2b_mul14]",
@@ -2275,7 +2582,8 @@ def emit_f64_dot_kernel(
         for idx, xr in enumerate(live_xmms):
             off = idx * 16
             lines.append(f"    vmovdqu xmmword ptr [rsp + {off}], {xr}" if off else f"    vmovdqu xmmword ptr [rsp], {xr}")
-    lines.extend(_emit_avx2_cached_check(emitter, p, lbl_gfail))
+    from .vector_kernels_v170 import emit_fma_cached_check
+    lines.extend(emit_fma_cached_check(emitter, p, lbl_gfail))
 
     op_iv = _reg_location_operand(emitter, layout, spec.iv_reg, xmm_save_bytes=xmm_bytes)
     op_bnd = _reg_location_operand(emitter, layout, spec.bound_reg, xmm_save_bytes=xmm_bytes)
@@ -2352,11 +2660,9 @@ def emit_f64_dot_kernel(
         "    .p2align 4, 0x90",
         f"{lbl_v8}:",
         "    vmovupd ymm2, ymmword ptr [rdi]",
-        "    vmulpd ymm2, ymm2, ymmword ptr [rsi]",
-        "    vaddpd ymm0, ymm0, ymm2",
+        "    vfmadd231pd ymm0, ymm2, ymmword ptr [rsi]",
         "    vmovupd ymm3, ymmword ptr [rdi + 32]",
-        "    vmulpd ymm3, ymm3, ymmword ptr [rsi + 32]",
-        "    vaddpd ymm1, ymm1, ymm3",
+        "    vfmadd231pd ymm1, ymm3, ymmword ptr [rsi + 32]",
         "    add rdi, 64",
         "    add rsi, 64",
         "    sub rcx, 8",
@@ -2366,8 +2672,7 @@ def emit_f64_dot_kernel(
         "    cmp rcx, 4",
         f"    jb {lbl_red}",
         "    vmovupd ymm2, ymmword ptr [rdi]",
-        "    vmulpd ymm2, ymm2, ymmword ptr [rsi]",
-        "    vaddpd ymm0, ymm0, ymm2",
+        "    vfmadd231pd ymm0, ymm2, ymmword ptr [rsi]",
         "    add rdi, 32",
         "    add rsi, 32",
         "    sub rcx, 4",
@@ -2570,7 +2875,8 @@ def emit_f64_axpy_kernel(
         for idx, xr in enumerate(live_xmms):
             off = idx * 16
             lines.append(f"    vmovdqu xmmword ptr [rsp + {off}], {xr}" if off else f"    vmovdqu xmmword ptr [rsp], {xr}")
-    lines.extend(_emit_avx2_cached_check(emitter, p, lbl_gfail))
+    from .vector_kernels_v170 import emit_fma_cached_check
+    lines.extend(emit_fma_cached_check(emitter, p, lbl_gfail))
 
     op_iv = _reg_location_operand(emitter, layout, spec.iv_reg, xmm_save_bytes=xmm_bytes)
     op_bnd = _reg_location_operand(emitter, layout, spec.bound_reg, xmm_save_bytes=xmm_bytes)
@@ -2655,13 +2961,11 @@ def emit_f64_axpy_kernel(
         f"    jb {lbl_v4_chk}",
         "    .p2align 4, 0x90",
         f"{lbl_v8}:",
-        "    vmovupd ymm0, ymmword ptr [rsi]",
-        "    vmulpd ymm0, ymm0, ymm4",
-        "    vaddpd ymm0, ymm0, ymmword ptr [rdi]",
+        "    vmovupd ymm0, ymmword ptr [rdi]",
+        "    vfmadd231pd ymm0, ymm4, ymmword ptr [rsi]",
         "    vmovupd ymmword ptr [rdi], ymm0",
-        "    vmovupd ymm1, ymmword ptr [rsi + 32]",
-        "    vmulpd ymm1, ymm1, ymm4",
-        "    vaddpd ymm1, ymm1, ymmword ptr [rdi + 32]",
+        "    vmovupd ymm1, ymmword ptr [rdi + 32]",
+        "    vfmadd231pd ymm1, ymm4, ymmword ptr [rsi + 32]",
         "    vmovupd ymmword ptr [rdi + 32], ymm1",
         "    add rdi, 64",
         "    add rsi, 64",
@@ -2671,9 +2975,8 @@ def emit_f64_axpy_kernel(
         f"{lbl_v4_chk}:",
         "    cmp rcx, 4",
         f"    jb {lbl_tail_chk}",
-        "    vmovupd ymm0, ymmword ptr [rsi]",
-        "    vmulpd ymm0, ymm0, ymm4",
-        "    vaddpd ymm0, ymm0, ymmword ptr [rdi]",
+        "    vmovupd ymm0, ymmword ptr [rdi]",
+        "    vfmadd231pd ymm0, ymm4, ymmword ptr [rsi]",
         "    vmovupd ymmword ptr [rdi], ymm0",
         "    add rdi, 32",
         "    add rsi, 32",
@@ -2751,5 +3054,20 @@ def render_ternary_simd_rodata(flags: set[str]) -> list[str]:
             "__s3_bn2b_mul14:",
             "    .word 16384, 4096, 1024, 256, 16384, 4096, 1024, 256, 16384, 4096, 1024, 256, 16384, 4096, 1024, 256",
         ))
+    if "bitnet2b_v170" in flags:
+        lines.extend((
+            ".p2align 5",
+            "__s3_bn2b_m3_u8:",
+            "    .byte " + ", ".join(["3"] * 32),
+            ".p2align 5",
+            "__s3_bn2b_127_i16:",
+            "    .word " + ", ".join(["127"] * 16),
+            ".p2align 5",
+            "__s3_bn2b_364_i16:",
+            "    .word " + ", ".join(["364"] * 16),
+        ))
+    if "f64_v170" in flags:
+        from .vector_kernels_v170 import render_v170_simd_rodata
+        lines.extend(render_v170_simd_rodata(flags))
     lines.append("")
     return lines

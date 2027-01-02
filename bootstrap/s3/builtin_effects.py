@@ -15,6 +15,10 @@ class BuiltinEffect(str, Enum):
 _PURE = frozenset({
     "sqrt",
     "f64_trunc_i64",
+    "f64_abs",
+    "f64_min",
+    "f64_max",
+    "f64_copysign",
     "i64_and",
     "i64_or",
     "i64_xor",

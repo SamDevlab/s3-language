@@ -72,6 +72,10 @@ _PURE_BITWISE_INTRINSICS: dict[str, tuple[tuple[ast.DeclaredType, ...], ast.Type
     "i64_shr": ((ast.TypeName.I64, ast.TypeName.I64), ast.TypeName.I64),
     "i64_ctz": ((ast.TypeName.I64,), ast.TypeName.I64),
     "f64_trunc_i64": ((ast.TypeName.F64,), ast.TypeName.I64),
+    "f64_abs": ((ast.TypeName.F64,), ast.TypeName.F64),
+    "f64_min": ((ast.TypeName.F64, ast.TypeName.F64), ast.TypeName.F64),
+    "f64_max": ((ast.TypeName.F64, ast.TypeName.F64), ast.TypeName.F64),
+    "f64_copysign": ((ast.TypeName.F64, ast.TypeName.F64), ast.TypeName.F64),
 }
 
 _DYNAMIC_BUILTINS: dict[str, tuple[tuple[ast.DeclaredType, ...], ast.TypeName]] = {

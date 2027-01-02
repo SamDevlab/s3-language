@@ -74,12 +74,7 @@ export fn bitnet_quantize_tryte(x: &[f64], q_out: &mut [tryte], d: i64) -> f64:
     mut absmax: f64 = 0.0
     mut i: i64 = 0
     while i < d:
-        v: f64 = x[i]
-        mut av: f64 = v
-        if av < 0.0:
-            av = 0.0 - av
-        if av > absmax:
-            absmax = av
+        absmax = f64_max(absmax, f64_abs(x[i]))
         i = i + 1
     mut inv_scale: f64 = 0.0
     if absmax > 0.0:
@@ -87,16 +82,8 @@ export fn bitnet_quantize_tryte(x: &[f64], q_out: &mut [tryte], d: i64) -> f64:
     mut j: i64 = 0
     while j < d:
         s: f64 = x[j] * inv_scale
-        mut qi: i64 = 0
-        if s >= 0.0:
-            qi = f64_trunc_i64(s + 0.5)
-            if qi > 364:
-                qi = 364
-        else:
-            qi = f64_trunc_i64(s - 0.5)
-            if qi < -364:
-                qi = -364
-        q_out[j] = to_tryte(qi)
+        r: f64 = f64_min(f64_max(s + f64_copysign(0.5, s), -364.0), 364.0)
+        q_out[j] = to_tryte(f64_trunc_i64(r))
         j = j + 1
     return absmax / 364.0
 
@@ -124,12 +111,9 @@ export fn bitnet_linear_2b(w_packed: &[i64], x_q: &[tryte], y_acc: &mut [i64], r
 export fn bitnet_relu2_gate(gate_acc: &[i64], up_acc: &[i64], out: &mut [f64], d_ff: i64, scale_gate: f64, scale_up: f64) -> i64:
     mut j: i64 = 0
     while j < d_ff:
-        g: f64 = to_f64(gate_acc[j]) * scale_gate
-        if g > 0.0:
-            u: f64 = to_f64(up_acc[j]) * scale_up
-            out[j] = g * g * u
-        else:
-            out[j] = 0.0
+        g: f64 = f64_max(to_f64(gate_acc[j]) * scale_gate, 0.0)
+        u: f64 = to_f64(up_acc[j]) * scale_up
+        out[j] = g * g * u
         j = j + 1
     return 0
 

@@ -1,29 +1,26 @@
-# Complete BitNet b1.58 Causal Transformer Decoder Language Model in pure S3 (v1.6.0).
+# Complete BitNet b1.58 Causal Transformer Decoder Language Model in pure S3 (v1.7.0).
 #
 # Executes a full autoregressive token step with KV-Cache:
 #   1. Token + Positional Embedding lookup
 #   2. For each layer l in 0..n_layers:
-#      a. Pre-Attention RMSNorm (native hardware sqrt + SIMD f64 dot)
-#      b. Online AbsMax activation quantization to native S3 tryte ([-364, +364], native f64_trunc_i64)
-#      c. 2-bit packed BitNet Q, K, V projections (2D 4-row AVX2 / WASM SIMD v128 micro-kernel)
-#      d. Store K, V into layer KV-Cache at position `pos`
-#      e. Causal Multi-Head Scaled Dot-Product Attention (SIMD f64 dot + AXPY + unrolled exp/softmax)
-#      f. Online tryte quantization + 2-bit BitNet W_o output projection + Residual Add
-#      g. Pre-FFN RMSNorm + Online tryte quantization
-#      h. 2-bit BitNet W_gate & W_up + ReLU^2 Gating + Re-quant + 2-bit W_down + Residual Add
-#   3. Final RMSNorm + Tied Embedding LM Head (SIMD f64 dot) -> logits[0..vocab_size]
+#      a. Pre-Attention RMSNorm (hardware sqrt + SIMD f64 dot + SIMD f64 scale-mul)
+#      b. Branchless Online AbsMax quantization to native S3 tryte ([-364, +364], SIMD f64_abs/min/max/copysign)
+#      c. Fused 2-bit packed BitNet Q+K+V projections (deinterleaved vpmaddubsw AVX2 / WASM SIMD v128)
+#      d. Store K, V into layer KV-Cache at position `pos` (SIMD i64->f64 scale-store)
+#      e. Causal Multi-Head Scaled Dot-Product Attention (FMA3/SIMD f64 dot + AXPY + structured exp/softmax)
+#      f. Branchless tryte quant + 2-bit BitNet W_o projection + SIMD Residual Scale-Add
+#      g. Pre-FFN RMSNorm + Branchless tryte quantization
+#      h. Fused 2-bit BitNet Gate+Up + Branchless SIMD ReLU^2 Gating + Re-quant + 2-bit W_down + Residual Add
+#   3. Final RMSNorm + 2D 4-Row FMA3/SIMD Tied Embedding LM Head -> logits[0..vocab_size]
 #
-# Zero external C math libraries; compiles identically to Linux x86-64 AVX2 (.so)
-# and standalone W3C WebAssembly SIMD v128 (.wasm) for browser inference.
+# Zero external C math libraries; compiles identically to Linux x86-64 AVX2/FMA3 (.so)
+# and standalone W3C WebAssembly SIMD v128 (.wasm, 0 dispatchers) for browser inference.
 
 fn exp_nonpos(x: f64) -> f64:
-    # Deterministic exp(x) for x <= 0.0 (used in numerically stable softmax).
-    # Halving by 1024 keeps |r| <= 0.04 -> degree-6 Horner error < 3e-14; 10 squarings unrolled.
-    if x >= 0.0:
-        return 1.0
-    if x <= -40.0:
-        return 0.0
-    r: f64 = x / 1024.0
+    # Branchless deterministic exp(x) for x <= 0.0 (compiles as 'linear' in WASM: 0 dispatchers, 0 branches).
+    # Clamping to [-40.0, 0.0] keeps |r| <= 0.04 (error < 3e-14; exp(-40) = 4.25e-18 << eps_f64).
+    cx: f64 = f64_min(f64_max(x, -40.0), 0.0)
+    r: f64 = cx / 1024.0
     mut y: f64 = 1.0 + r * (1.0 + r * (0.5 + r * (0.16666666666666666 + r * (0.041666666666666664 + r * (0.008333333333333333 + r * 0.001388888888888889)))))
     y = y * y
     y = y * y
@@ -55,12 +52,7 @@ export fn lm_quantize_tryte_off(x: &[f64], x_off: i64, q_out: &mut [tryte], d: i
     mut absmax: f64 = 0.0
     mut i: i64 = 0
     while i < d:
-        v: f64 = x[x_off + i]
-        mut av: f64 = v
-        if av < 0.0:
-            av = 0.0 - av
-        if av > absmax:
-            absmax = av
+        absmax = f64_max(absmax, f64_abs(x[x_off + i]))
         i = i + 1
     mut inv_scale: f64 = 0.0
     if absmax > 0.0:
@@ -68,16 +60,8 @@ export fn lm_quantize_tryte_off(x: &[f64], x_off: i64, q_out: &mut [tryte], d: i
     mut j: i64 = 0
     while j < d:
         s: f64 = x[x_off + j] * inv_scale
-        mut qi: i64 = 0
-        if s >= 0.0:
-            qi = f64_trunc_i64(s + 0.5)
-            if qi > 364:
-                qi = 364
-        else:
-            qi = f64_trunc_i64(s - 0.5)
-            if qi < -364:
-                qi = -364
-        q_out[j] = to_tryte(qi)
+        r: f64 = f64_min(f64_max(s + f64_copysign(0.5, s), -364.0), 364.0)
+        q_out[j] = to_tryte(f64_trunc_i64(r))
         j = j + 1
     return absmax / 364.0
 
@@ -169,12 +153,9 @@ export fn lm_scale_add_off(acc: &[i64], acc_off: i64, scale: f64, dst: &mut [f64
 export fn lm_relu2_gate_off(acc: &[i64], u_off: i64, sg: f64, su: f64, out: &mut [f64], out_off: i64, d_ff: i64) -> i64:
     mut i: i64 = 0
     while i < d_ff:
-        gv: f64 = to_f64(acc[i]) * sg
-        if gv > 0.0:
-            uv: f64 = to_f64(acc[u_off + i]) * su
-            out[out_off + i] = gv * gv * uv
-        else:
-            out[out_off + i] = 0.0
+        gv: f64 = f64_max(to_f64(acc[i]) * sg, 0.0)
+        uv: f64 = to_f64(acc[u_off + i]) * su
+        out[out_off + i] = gv * gv * uv
         i = i + 1
     return 0
 
@@ -234,19 +215,26 @@ export fn bitnet_lm_forward_token(tok_emb: &[f64], pos_emb: &[f64], gammas: &[f6
         _r1: i64 = lm_rmsnorm_off(scratch_f64, off_x, gammas, (layer * 2) * d_model, scratch_f64, off_norm, d_model, eps)
         sc_a: f64 = lm_quantize_tryte_off(scratch_f64, off_norm, scratch_q, d_model)
 
-        # 2b. Q, K, V 2-bit BitNet projections
-        _q1: i64 = lm_linear_2b_off(w_2bit, l_wbase, scratch_q, scratch_acc, 0, d_model, d_model)
-        _k1: i64 = lm_linear_2b_off(w_2bit, l_wbase + w_dd, scratch_q, scratch_acc, d_ff, d_model, d_model)
+        # 2b. Q, K, V 2-bit BitNet projections (fused 3*d_model MatVec when scratch_acc holds 3*d_model)
         a_k_idx: i64 = l_abase + 1
+        a_v_idx: i64 = l_abase + 2
         sq: f64 = sc_a * alphas[l_abase]
         sk: f64 = sc_a * alphas[a_k_idx]
-        _qs: i64 = lm_scale_store_off(scratch_acc, 0, sq, scratch_f64, off_q, d_model)
-        _ks: i64 = lm_scale_store_off(scratch_acc, d_ff, sk, k_cache, kv_pos_off, d_model)
-
-        _v1: i64 = lm_linear_2b_off(w_2bit, l_wbase + 2 * w_dd, scratch_q, scratch_acc, 0, d_model, d_model)
-        a_v_idx: i64 = l_abase + 2
         sv: f64 = sc_a * alphas[a_v_idx]
-        _vs: i64 = lm_scale_store_off(scratch_acc, 0, sv, v_cache, kv_pos_off, d_model)
+        qkv_rows: i64 = 3 * d_model
+        gu_rows: i64 = 2 * d_ff
+        if qkv_rows <= gu_rows:
+            _qkv: i64 = lm_linear_2b_off(w_2bit, l_wbase, scratch_q, scratch_acc, 0, qkv_rows, d_model)
+            _qs: i64 = lm_scale_store_off(scratch_acc, 0, sq, scratch_f64, off_q, d_model)
+            _ks: i64 = lm_scale_store_off(scratch_acc, d_model, sk, k_cache, kv_pos_off, d_model)
+            _vs: i64 = lm_scale_store_off(scratch_acc, 2 * d_model, sv, v_cache, kv_pos_off, d_model)
+        else:
+            _q1: i64 = lm_linear_2b_off(w_2bit, l_wbase, scratch_q, scratch_acc, 0, d_model, d_model)
+            _k1: i64 = lm_linear_2b_off(w_2bit, l_wbase + w_dd, scratch_q, scratch_acc, d_ff, d_model, d_model)
+            _qs2: i64 = lm_scale_store_off(scratch_acc, 0, sq, scratch_f64, off_q, d_model)
+            _ks2: i64 = lm_scale_store_off(scratch_acc, d_ff, sk, k_cache, kv_pos_off, d_model)
+            _v1: i64 = lm_linear_2b_off(w_2bit, l_wbase + 2 * w_dd, scratch_q, scratch_acc, 0, d_model, d_model)
+            _vs2: i64 = lm_scale_store_off(scratch_acc, 0, sv, v_cache, kv_pos_off, d_model)
 
         # 2c. Causal Multi-Head Attention over KV-Cache [0..pos]
         _mha: i64 = lm_causal_mha_step(scratch_f64, off_q, k_cache, v_cache, l_kvbase, scratch_f64, off_attn, scratch_f64, off_scores, pos, d_model, n_heads)
@@ -262,9 +250,8 @@ export fn bitnet_lm_forward_token(tok_emb: &[f64], pos_emb: &[f64], gammas: &[f6
         _r2: i64 = lm_rmsnorm_off(scratch_f64, off_x, gammas, (layer * 2 + 1) * d_model, scratch_f64, off_norm, d_model, eps)
         sc_f: f64 = lm_quantize_tryte_off(scratch_f64, off_norm, scratch_q, d_model)
 
-        # 2f. Gate & Up 2-bit BitNet projections + ReLU^2 Gating
-        _g1: i64 = lm_linear_2b_off(w_2bit, l_wbase + 4 * w_dd, scratch_q, scratch_acc, 0, d_ff, d_model)
-        _u1: i64 = lm_linear_2b_off(w_2bit, l_wbase + 4 * w_dd + w_fd, scratch_q, scratch_acc, d_ff, d_ff, d_model)
+        # 2f. Fused Gate+Up 2-bit BitNet projection (2*d_ff rows in 1 call) + Branchless ReLU^2 Gating
+        _gu: i64 = lm_linear_2b_off(w_2bit, l_wbase + 4 * w_dd, scratch_q, scratch_acc, 0, 2 * d_ff, d_model)
         a_g_idx: i64 = l_abase + 4
         a_u_idx: i64 = l_abase + 5
         sg: f64 = sc_f * alphas[a_g_idx]

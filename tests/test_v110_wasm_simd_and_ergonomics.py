@@ -153,13 +153,13 @@ def test_playground_wasm_compilation_o0_o1_compare_and_ui_surfaces() -> None:
     assert "playground.compare_o0_o1" in index_html
     assert "Copiar link" in index_html
     assert "docs.html" in index_html
-    assert "S3 v1.6.0" in docs_html
+    assert "S3 v1.7.0" in docs_html
 
 
 @pytest.mark.s3_fast
 def test_slim_playground_wheel_includes_working_wasm_compiler(tmp_path: Path) -> None:
     whl = build_slim_wheel(tmp_path)
-    assert whl.stat().st_size < 245_000
+    assert whl.stat().st_size < 260_000
     script = (
         "import pathlib, sys; sys.path.insert(0, sys.argv[1]);"
         "from labs.wasm.backends.wasm_core import compile_source_to_wasm;"
