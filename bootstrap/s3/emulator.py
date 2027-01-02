@@ -54,6 +54,10 @@ from .ir_emulator import ReferenceValue, _execute_dynamic_builtin
 EmulatorError = AssemblyVerifierError
 
 
+class NumericEmulatorError(EmulatorError, NumericError):
+    """Structured EmulatorError that also preserves NumericError compatibility."""
+
+
 AssemblyValue = (
     int
     | float
@@ -584,12 +588,20 @@ class Emulator(AssemblyVerifier):
                     upper_bound=error.upper_bound,
                 ) from error
             except NumericError as error:
-                raise self._runtime_error(
+                base = self._runtime_error(
                     frame,
                     instruction,
                     str(error),
                     DiagnosticCategory.OVERFLOW,
                     DiagnosticCode.RUNTIME_OVERFLOW,
+                )
+                raise NumericEmulatorError(
+                    str(base),
+                    diagnostic_message=base.diagnostic_message,
+                    diagnostic_category=base.diagnostic_category,
+                    diagnostic_code=base.diagnostic_code,
+                    diagnostic_context=base.diagnostic_context,
+                    location=base.location,
                 ) from error
 
         raise EmulatorError(
