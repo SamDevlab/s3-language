@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import ctypes
 import faulthandler
+import json
 import os
 import pathlib
 import random
@@ -94,15 +95,21 @@ def built():
             text=True,
         )
         assert r.returncode == 0, r.stderr[:2000]
-        out[tag] = (c, res, ctypes.CDLL(str(d / f"{tag}.so")))
+        out[tag] = (c, res, str(d / f"{tag}.so"))
     return out
 
 
-def _call_c(lib, name, args):
-    """Run in a forked child; return ('ok', value) or ('trap', signal)."""
+_BATCH_CALL_HELPER = """
+import ctypes, faulthandler, json, os, signal, sys
+
+so_path = sys.argv[1]
+calls = json.loads(sys.stdin.read())
+lib = ctypes.CDLL(so_path)
+results = []
+for name, args in calls:
     r, w = os.pipe()
     pid = os.fork()
-    if pid == 0:  # child
+    if pid == 0:
         try:
             os.close(r)
             faulthandler.disable()
@@ -122,9 +129,26 @@ def _call_c(lib, name, args):
     data = os.read(r, 64)
     os.close(r)
     if os.WIFSIGNALED(status):
-        return ("trap", os.WTERMSIG(status))
-    assert os.WEXITSTATUS(status) == 0
-    return ("ok", int(data))
+        results.append(["trap", os.WTERMSIG(status)])
+    elif os.WEXITSTATUS(status) != 0:
+        results.append(["exit", os.WEXITSTATUS(status)])
+    else:
+        results.append(["ok", int(data)])
+print(json.dumps(results))
+"""
+
+
+def _call_c_batch(so_path: str, calls: list[tuple[str, tuple[int, ...]]]) -> list[tuple[str, int]]:
+    """Run calls inside a dedicated single-threaded subprocess to avoid fork-in-multithreaded deadlocks."""
+    proc = subprocess.run(
+        [sys.executable, "-c", _BATCH_CALL_HELPER, so_path],
+        input=json.dumps([[name, list(args)] for name, args in calls]),
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=True,
+    )
+    return [tuple(item) for item in json.loads(proc.stdout)]
 
 
 def _call_ir(c, name, args):
@@ -150,7 +174,7 @@ def test_predictive_c_comes_from_transformed_ir(built):
 
 @pytest.mark.parametrize("tag", ["conv", "pred"])
 def test_differential_vs_ir_emulator_edge_and_random(built, tag):
-    c, _, lib = built[tag]
+    c, _, so_path = built[tag]
     rng = random.Random(8)
     cases = []
     for n in (-5, -1, 0, 1, 2, 3, 15, 16, 17, 31, 64, 129, 1000):
@@ -161,22 +185,25 @@ def test_differential_vs_ir_emulator_edge_and_random(built, tag):
     for _ in range(25):
         n = rng.randint(-10, 300)
         cases.append(("sum_quasi_parity", (n,)))
-    for name, args in cases:
-        assert _call_c(lib, name, args) == _call_ir(c, name, args), (tag, name, args)
+    got_list = _call_c_batch(so_path, cases)
+    for (name, args), got in zip(cases, got_list):
+        assert got == _call_ir(c, name, args), (tag, name, args)
 
 
 @pytest.mark.parametrize("tag", ["conv", "pred"])
 def test_division_modulo_negative_and_limits(built, tag):
-    c, _, lib = built[tag]
+    c, _, so_path = built[tag]
     pairs = [(7, 2), (-7, 2), (7, -2), (-7, -2), (0, 5), (I64_MAX, 1), (I64_MAX, -1), (I64_MIN, 1), (I64_MIN, -1), (5, 0), (I64_MIN, 2)]
-    for a, b in pairs:
-        assert _call_c(lib, "arith", (a, b)) == _call_ir(c, "arith", (a, b)), (a, b)
+    calls = [("arith", (a, b)) for a, b in pairs]
+    got_list = _call_c_batch(so_path, calls)
+    for (a, b), got in zip(pairs, got_list):
+        assert got == _call_ir(c, "arith", (a, b)), (a, b)
 
 
 @pytest.mark.parametrize("tag", ["conv", "pred"])
 def test_overflow_traps_match_emulator(built, tag):
-    c, _, lib = built[tag]
-    for name, args in [
+    c, _, so_path = built[tag]
+    calls = [
         ("addo", (I64_MAX, 1)),
         ("addo", (I64_MIN, -1)),
         ("addo", (I64_MAX, 0)),
@@ -186,16 +213,19 @@ def test_overflow_traps_match_emulator(built, tag):
         ("mulo", (3037000499, 3037000499)),
         ("negate", (I64_MIN,)),
         ("negate", (I64_MAX,)),
-    ]:
-        got = _call_c(lib, name, args)
+    ]
+    got_list = _call_c_batch(so_path, calls)
+    for (name, args), got in zip(calls, got_list):
         assert got == _call_ir(c, name, args), (name, args, got)
 
 
 def test_predictive_guard_falls_back_and_traps_like_conventional(built):
     # n so large the closed form (and the loop) overflow i64: both must trap, never return garbage.
-    c, _, lib = built["pred"]
-    for n in (3_000_000_000, 10**12):
-        assert _call_c(lib, "sum_i2", (n,))[0] == "trap", n
+    c, _, so_path = built["pred"]
+    calls = [("sum_i2", (n,)) for n in (3_000_000_000, 10**12)]
+    got_list = _call_c_batch(so_path, calls)
+    for (_, (n,)), got in zip(calls, got_list):
+        assert got[0] == "trap", n
 
 
 def test_unsupported_f64_is_rejected_not_miscompiled():

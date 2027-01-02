@@ -150,7 +150,12 @@ def test_i64_index_executes_through_ir_assembly_and_native_lowering() -> None:
     assembly = generate_assembly(module)
     assert Emulator().execute(assembly) == 5
     native = generate_native_assembly(assembly)
-    assert "cmp rax, 3" in native
+    import re
+    assert re.search(
+        r"\bcmp\s+(?:rax|rcx|rdx|rbx|rsi|rdi|r(?:8|9|1[0-5])), 3\b",
+        native,
+    )
+    assert "jae .L__s3_failure_site_" in native
 
 
 def test_native_backend_rejects_unprintable_f64_entry_result() -> None:

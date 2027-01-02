@@ -42,15 +42,21 @@ fn main() -> i64:
 def test_static_array_index_uses_direct_constant_upper_bound_branch() -> None:
     native = _native(
         """
-fn main() -> i64:
+fn pick(index: i64) -> i64:
     values: i64[2] = [1, 2]
-    return values[1]
+    return values[index]
+fn main() -> i64:
+    return pick(1)
 """
     )
 
-    assert "cmp rax, 2" in native
-    assert "cmp rax, 0" not in native
-    assert "jge .L__s3_failure_site" not in native
+    body = native.split("s3_pick:\n", 1)[1].split("\n.globl", 1)[0]
+    assert re.search(
+        r"(?m)^    cmp r(?:ax|cx|dx|bx|si|di|8|9|1[0-5]), 2\n    jae \.L__s3_failure_site_\d+",
+        body,
+    )
+    assert "cmp rax, 0" not in body
+    assert "jge .L__s3_failure_site" not in body
 
 
 def test_mutable_slice_store_shares_the_compact_bounds_shape() -> None:

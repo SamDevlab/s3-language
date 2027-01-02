@@ -102,8 +102,9 @@ def test_rmsd_native_uses_sse2_runtime_helper(tmp_path) -> None:
     toolchain = NativeToolchain.detect()
     source = NATIVE_RMSD_SOURCE
     compilation = compile_source(source)
+    import re
     assembly = X8664Backend().generate(compilation.assembly)
-    assert "sqrtsd xmm0,xmm0" in assembly
+    assert re.search(r"\bsqrtsd\s+xmm\d+,\s*xmm\d+", assembly)
     executable = toolchain.build(assembly, tmp_path / "rmsd")
     completed = toolchain.run(executable)
     assert completed.returncode == 0

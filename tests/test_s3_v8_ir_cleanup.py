@@ -172,32 +172,9 @@ fn main() -> i64:
     user_asm = asm.split("__s3_tryte_max:")[0]
     assert "idiv" not in user_asm
     so = NativeToolchain.detect().build_shared(asm, tmp_path / "tdiv.so")
-    lib = ctypes.CDLL(str(so))
-
-    def _call_native(name: str, val: int):
-        r, w = os.pipe()
-        pid = os.fork()
-        if pid == 0:
-            try:
-                os.close(r)
-                faulthandler.disable()
-                devnull = os.open(os.devnull, os.O_WRONLY)
-                os.dup2(devnull, 2)
-                fn = getattr(lib, name)
-                fn.argtypes = [ctypes.c_int64]
-                fn.restype = ctypes.c_int64
-                out = fn(val)
-                os.write(w, str(out).encode())
-                os._exit(0)
-            finally:
-                os._exit(99)
-        os.close(w)
-        _, status = os.waitpid(pid, 0)
-        raw = os.read(r, 64)
-        os.close(r)
-        if os.WIFSIGNALED(status) or os.WEXITSTATUS(status) != 0:
-            return ("trap",)
-        return ("ok", int(raw))
+    import json
+    import subprocess
+    import sys
 
     rng = random.Random(20261114)
     vals = [
@@ -220,6 +197,47 @@ fn main() -> i64:
         (1 << 63) - 1,
         *[rng.randint(-(1 << 62), (1 << 62)) for _ in range(25)],
     ]
-    for v in vals:
-        for fn in ("div_const", "div_m1", "div_min", "cmp_mov_const"):
-            assert _call_native(fn, v) == _call_ir(res.ir, fn, (v,)), (fn, v)
+    calls = [(fn, v) for v in vals for fn in ("div_const", "div_m1", "div_min", "cmp_mov_const")]
+    helper = (
+        "import ctypes, faulthandler, json, os, sys\n"
+        "lib = ctypes.CDLL(sys.argv[1])\n"
+        "calls = json.loads(sys.stdin.read())\n"
+        "out = []\n"
+        "for name, val in calls:\n"
+        "    r, w = os.pipe()\n"
+        "    pid = os.fork()\n"
+        "    if pid == 0:\n"
+        "        try:\n"
+        "            os.close(r)\n"
+        "            faulthandler.disable()\n"
+        "            devnull = os.open(os.devnull, os.O_WRONLY)\n"
+        "            os.dup2(devnull, 2)\n"
+        "            fn = getattr(lib, name)\n"
+        "            fn.argtypes = [ctypes.c_int64]\n"
+        "            fn.restype = ctypes.c_int64\n"
+        "            res = fn(val)\n"
+        "            os.write(w, str(res).encode())\n"
+        "            os._exit(0)\n"
+        "        finally:\n"
+        "            os._exit(99)\n"
+        "    os.close(w)\n"
+        "    _, status = os.waitpid(pid, 0)\n"
+        "    raw = os.read(r, 64)\n"
+        "    os.close(r)\n"
+        "    if os.WIFSIGNALED(status) or os.WEXITSTATUS(status) != 0:\n"
+        "        out.append(['trap'])\n"
+        "    else:\n"
+        "        out.append(['ok', int(raw)])\n"
+        "print(json.dumps(out))\n"
+    )
+    proc = subprocess.run(
+        [sys.executable, "-c", helper, str(so)],
+        input=json.dumps(calls),
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=True,
+    )
+    native_results = [tuple(item) for item in json.loads(proc.stdout)]
+    for (fn, v), got in zip(calls, native_results):
+        assert got == _call_ir(res.ir, fn, (v,)), (fn, v)

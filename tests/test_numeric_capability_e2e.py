@@ -35,7 +35,17 @@ def test_i64_arithmetic_is_source_visible_end_to_end() -> None:
         assert IROpcode.NUMERIC_DIFFERENCE in opcodes
         assert IROpcode.MULTIPLY in opcodes
         assert IROpcode.DIVIDE in opcodes
-        assert IROpcode.COMPARE in opcodes
+        if optimization == "O0":
+            assert IROpcode.COMPARE in opcodes
+        else:
+            # At O1, leaf-inlining + constant-folding may fold main's comparison
+            # directly into a constant -1 return while preserving semantic parity.
+            main_fn = next(fn for fn in compilation.ir.functions if fn.name == "main")
+            main_opcodes = {ins.opcode for ins in main_fn.instructions}
+            assert IROpcode.COMPARE in opcodes or main_opcodes == {
+                IROpcode.CONST,
+                IROpcode.RETURN,
+            }
 
 
 def test_chained_i64_division_uses_the_contextual_domain() -> None:

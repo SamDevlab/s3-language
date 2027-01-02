@@ -97,6 +97,7 @@ def test_context_and_target_shapes_remain_narrow() -> None:
         "predictive_exact",
         "predictive_small_t_cutoff",
         "allow_fp_reassociation",
+        "enable_auto_vectorize",
     )
     assert tuple(field.name for field in fields(TargetSpec)) == (
         "name",
@@ -200,10 +201,14 @@ def test_pass_manager_contract_stays_private_and_function_major() -> None:
         "fold-relational-memory-diamonds",
         "remove-unreachable-blocks",
         "thread-empty-jumps",
+        "unroll-sroa-fold",
         "ssa-optimizations",
         "promote-scalar-memory",
         "fold-constants",
+        "merge-linear-blocks-post-fold",
+        "fold-constants-post-merge",
         "eliminate-dead-pure-instructions",
+        "deduplicate-entry-constants",
         "auto-vectorize-f64-avx2",
         "bounded-vector-bounds-elimination",
     )

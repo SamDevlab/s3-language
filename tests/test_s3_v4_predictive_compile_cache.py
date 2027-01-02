@@ -24,6 +24,7 @@ from bootstrap.s3.predictive_native_lowering import (
     PredictiveLoweringCache,
     apply_predictive_native_lowering,
     clear_all_predictive_caches,
+    get_default_lowering_cache,
 )
 from bootstrap.s3.predictive_proof_checker import (
     PredictiveVerificationCache,
@@ -410,17 +411,30 @@ def test_bitmask_dominator_verifier_preserves_negative_checks() -> None:
 
 
 def test_cold_and_warm_predictive_compilation_latency_under_budget() -> None:
-    clear_all_predictive_caches()
+    clear_all_predictive_caches(include_disk=True)
+    cache = get_default_lowering_cache()
+    before = cache.stats()
     t0 = time.perf_counter()
     c_cold = pipeline.compile_source(_REC_SRC, optimization="O1", predictive_exact=True)
     cold_s = time.perf_counter() - t0
     assert "lcg_mod" in c_cold.predictive_lowered_functions
     assert "fib_mod" in c_cold.predictive_lowered_functions
     assert cold_s < 1.5, f"cold predictive compile regressed: {cold_s:.3f}s"
+    cold_stats = cache.stats()
+    assert cold_stats["misses"] - before["misses"] >= 2
+    assert cold_stats["hits"] == before["hits"]
 
-    t1 = time.perf_counter()
-    c_warm = pipeline.compile_source(_REC_SRC, optimization="O1", predictive_exact=True)
-    warm_s = time.perf_counter() - t1
+    # Take the minimum of 3 warm runs so single-sample CPU preemption under
+    # parallel pytest (-n auto) does not flake while still enforcing warm < cold.
+    warm_times: list[float] = []
+    c_warm = None
+    for _ in range(3):
+        t1 = time.perf_counter()
+        c_warm = pipeline.compile_source(_REC_SRC, optimization="O1", predictive_exact=True)
+        warm_times.append(time.perf_counter() - t1)
+    assert c_warm is not None
     assert c_warm.predictive_lowered_functions == c_cold.predictive_lowered_functions
-    assert warm_s < cold_s
+    warm_stats = cache.stats()
+    assert warm_stats["hits"] - cold_stats["hits"] >= 6, f"expected warm predictive cache hits, got {warm_stats}"
+    assert min(warm_times) < cold_s, f"warm={warm_times} not faster than cold={cold_s:.4f}s"
 

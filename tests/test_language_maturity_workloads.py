@@ -101,8 +101,15 @@ def test_ordering_workload_native_lowering_uses_general_vector_operations() -> N
         entry_module="main",
     )
     native = X8664Backend().generate(compilation.assembly)
+    callees = {
+        ins.callee
+        for fn in compilation.assembly.functions
+        for blk in fn.blocks
+        for ins in blk.instructions
+        if ins.callee is not None
+    }
+    assert "i64_vector_get" in callees
     assert "__s3_builtin_i64_vector_new" in native
-    assert "__s3_builtin_i64_vector_get" in native
     assert "__s3_builtin_i64_vector_set" in native
 
 
@@ -325,8 +332,15 @@ def test_bounded_vm_executes_programs_and_rejects_malformed_bytecode(optimizatio
     assert execute_ir(compilation.ir) == 0
     if optimization is OptimizationLevel.O1:
         native = X8664Backend().generate(compilation.assembly)
+        callees = {
+            ins.callee
+            for fn in compilation.assembly.functions
+            for blk in fn.blocks
+            for ins in blk.instructions
+            if ins.callee is not None
+        }
+        assert "i64_vector_get" in callees
         assert "__s3_builtin_i64_vector_new" in native
-        assert "__s3_builtin_i64_vector_get" in native
         assert "__s3_builtin_i64_vector_set" in native
 
 

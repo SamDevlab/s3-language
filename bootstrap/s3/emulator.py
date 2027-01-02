@@ -85,6 +85,8 @@ class Frame:
     return_block: str | None = None
     return_instruction_index: int | None = None
     call_instruction: AssemblyInstruction | None = None
+    register_types: dict[int, AssemblyType] = field(default_factory=dict)
+    memory_definitions: dict[int, AssemblyMemoryObject] = field(default_factory=dict)
 
 
 @dataclass(slots=True)
@@ -693,6 +695,10 @@ class Emulator(AssemblyVerifier):
             return_block=return_block,
             return_instruction_index=return_instruction_index,
             call_instruction=call_instruction,
+            register_types=function.all_register_types,
+            memory_definitions={
+                memory.index: memory for memory in function.memory_objects
+            },
         )
 
     def _validate_memory_budget(self, function: AssemblyFunction) -> None:
@@ -713,6 +719,10 @@ class Emulator(AssemblyVerifier):
         memory_index: int | None,
         instruction: AssemblyInstruction,
     ) -> AssemblyMemoryObject:
+        if memory_index is not None:
+            cached = frame.memory_definitions.get(memory_index)
+            if cached is not None:
+                return cached
         for memory in frame.function.memory_objects:
             if memory.index == memory_index:
                 return memory
@@ -819,7 +829,9 @@ class Emulator(AssemblyVerifier):
         register: int,
         instruction: AssemblyInstruction,
     ) -> AssemblyType:
-        type_name = frame.function.type_of(register)
+        type_name = frame.register_types.get(register)
+        if type_name is None:
+            type_name = frame.function.type_of(register)
         if type_name is None:
             raise EmulatorError(
                 self._context(frame, instruction, f"invalid register r{register}")

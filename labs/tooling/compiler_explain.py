@@ -25,6 +25,7 @@ from bootstrap.s3.optimizer import (
     _o1_passes,
     _remove_unreachable,
     _thread_jumps,
+    optimize_ir,
     promote_scalar_memory_ir,
 )
 from bootstrap.s3.pipeline import OptimizationLevel, compile_source
@@ -247,8 +248,19 @@ def explain_compilation(
     o1_ir, o1_asm = comp_o1.require_ordinary_artifacts()
 
     # Probe opt-in predictive lowering independently of default compilation flags
+    pred_probe_ir = (
+        optimize_ir(
+            o0_ir,
+            OptimizationLevel.O1,
+            allow_fp_reassociation=allow_fp_reassociation,
+            unroll_small_loops=False,
+        )
+        if not comp_o0.semantic_model.contains_dynamic
+        else o1_ir
+    )
+    pred_probe_by_name = {fn.name: fn for fn in pred_probe_ir.functions}
     lowering = apply_predictive_native_lowering(
-        o1_ir,
+        pred_probe_ir,
         source_text=source,
         small_t_cutoff=predictive_small_t_cutoff,
         allow_fp_reassociation=allow_fp_reassociation,
@@ -296,7 +308,7 @@ def explain_compilation(
             allow_fp_reassociation=allow_fp_reassociation,
         )
         pred_info = _explain_function_predictive(
-            fn,
+            pred_probe_by_name.get(fn.name, fn),
             lowered_set=lowered_set,
             skipped_map=lowering.skipped_functions,
             certs_by_fn=certs_by_fn,

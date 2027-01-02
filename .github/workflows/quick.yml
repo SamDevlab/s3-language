@@ -39,3 +39,25 @@ jobs:
 
       - name: Run fast compiler checks
         run: python tools/check.py core
+
+      - name: Run SSA and differential correctness checks
+        run: >-
+          python -m pytest -q --timeout=60
+          tests/test_ssa_per_pass_verification.py
+          tests/test_differential_correctness_matrix.py
+          tests/test_deterministic_differential_generation.py
+          tests/test_differential_harness.py
+
+      - name: Run native SIMD and slim wheel checks
+        env:
+          S3_NATIVE_REQUIRED: "1"
+        run: >-
+          python -m pytest -q --timeout=60
+          tests/test_v105_trip_budget_and_ultra_compact.py
+          tests/test_v110_wasm_simd_and_ergonomics.py
+          tests/test_v130_ternary_perf_and_wasm.py
+          tests/test_v140_wasm_simd_and_bitnet_block.py
+          tests/test_v150_bitnet_lm_and_dx.py
+          tests/test_v160_2d_bitnet_and_f64_simd.py
+          tests/test_v170_hardware_limit_simd.py
+          tests/test_v180_avx512_and_honest_campaign.py

@@ -38,32 +38,49 @@ from .host_services import HostExecutionContext, SourceResourceRuntime
 from .ternary import add, compare, invert, tritwise_max, tritwise_min, TernaryRangeError, TernaryWidth, validate
 from .verifier import verify_ir
 from .numeric import (
+    I64_MAX, I64_MIN,
     NumericError, NumericValue, checked_i64_add, checked_i64_sub, checked_i64_mul,
     checked_i64_div, checked_i64_neg, checked_i64_to_tryte,
     checked_f64_trunc_i64, f64_abs, f64_min, f64_max, f64_copysign,
     sqrt_f64, validate_f64, validate_i64,
 )
 
+_ARITH_OPS = frozenset((IROpcode.ADD, IROpcode.NUMERIC_DIFFERENCE, IROpcode.MULTIPLY, IROpcode.DIVIDE))
+_MINMAX_OPS = frozenset((IROpcode.MINIMUM, IROpcode.MAXIMUM))
+_COMPARE_SCALAR_TYPES = frozenset((IRType.I64, IRType.F64))
+_VEC_CPU_OPS = frozenset((IROpcode.VEC_CPU_HAS_SSE2, IROpcode.VEC_CPU_HAS_AVX2, IROpcode.VEC_CPU_HAS_FMA))
+_VEC_LOAD_OPS = frozenset((IROpcode.VEC_LOAD_F64X2, IROpcode.VEC_LOAD_F64X4))
+_VEC_STORE_OPS = frozenset((IROpcode.VEC_STORE_F64X2, IROpcode.VEC_STORE_F64X4))
+_VEC_SPLAT_OPS = frozenset((IROpcode.VEC_SPLAT_F64X2, IROpcode.VEC_SPLAT_F64X4))
+_VEC_ADD_OPS = frozenset((IROpcode.VEC_ADD_F64X2, IROpcode.VEC_ADD_F64X4))
+_VEC_SUB_OPS = frozenset((IROpcode.VEC_SUB_F64X2, IROpcode.VEC_SUB_F64X4))
+_VEC_MUL_OPS = frozenset((IROpcode.VEC_MUL_F64X2, IROpcode.VEC_MUL_F64X4))
+_VEC_DIV_OPS = frozenset((IROpcode.VEC_DIV_F64X2, IROpcode.VEC_DIV_F64X4))
+_VEC_ORDERED_ADD_OPS = frozenset((IROpcode.VEC_ORDERED_ADD_F64X2, IROpcode.VEC_ORDERED_ADD_F64X4))
+_F64_VEC_TYPES = frozenset((IRType.F64X2, IRType.F64X4))
+_BUILTIN_NAME_CACHE: dict[str, bool] = {}
+_COMPOSITE_VEC_SPEC_CACHE: dict[str, tuple[str, tuple[str, ...], str, int]] = {}
+
 
 class IRExecutionError(RuntimeError):
     pass
 
 
-@dataclass
+@dataclass(slots=True)
 class _Cell:
     value: object = None
     initialized: bool = False
     mutable: bool = True
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class ReferenceValue:
     cell: _Cell
     offset: int
     mutable: bool
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class SliceValue:
     cells: tuple[_Cell, ...]
     offset: int
@@ -71,7 +88,7 @@ class SliceValue:
     mutable: bool
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class AggregateReferenceValue:
     """Read-only view of one nominal record's existing storage cells."""
 
@@ -88,11 +105,13 @@ class AggregateReferenceValue:
         )
 
 
-@dataclass
+@dataclass(slots=True)
 class _Frame:
     function: IRFunction
     registers: dict[int, _Cell]
     memory: dict[int, list[_Cell]]
+    register_types: dict[int, IRType]
+    memory_types: dict[int, IRType]
     block: str = "entry"
     index: int = 0
 
@@ -230,142 +249,372 @@ def _execute_function(
     static_strings,
     host_context,
     execution_observer=None,
+    _fn_cache=None,
 ):
     if execution_observer is not None:
         execution_observer.function_call(caller, function)
-    registers = {r.index: _Cell(mutable=True) for r in function.registers}
+    if _fn_cache is None:
+        _fn_cache = {}
+    fn_key = id(function)
+    cached = _fn_cache.get(fn_key)
+    if cached is None:
+        reg_indices = tuple(r.index for r in function.registers)
+        register_types = {r.index: r.type for r in function.registers}
+        mem_specs = tuple((obj.index, obj.length, obj.mutable) for obj in function.memory_objects)
+        memory_types = {obj.index: obj.element_type for obj in function.memory_objects}
+        param_regs = tuple(p.register for p in function.parameters)
+        blocks = {block.name: block.instructions for block in function.blocks}
+        cached = (reg_indices, register_types, mem_specs, memory_types, param_regs, blocks)
+        _fn_cache[fn_key] = cached
+    else:
+        reg_indices, register_types, mem_specs, memory_types, param_regs, blocks = cached
+
+    registers = {idx: _Cell(None, False, True) for idx in reg_indices}
     memory = {
-        obj.index: [_Cell(mutable=obj.mutable) for _ in range(obj.length)]
-        for obj in function.memory_objects
+        m_idx: [_Cell(None, False, m_mut) for _ in range(m_len)]
+        for m_idx, m_len, m_mut in mem_specs
     }
-    frame = _Frame(function, registers, memory)
-    for parameter, value in zip(function.parameters, arguments, strict=True):
-        frame.registers[parameter.register].value = value
-        frame.registers[parameter.register].initialized = True
-    blocks = {block.name: block for block in function.blocks}
+    frame = _Frame(function, registers, memory, register_types, memory_types)
+    if len(param_regs) != len(arguments):
+        raise ValueError("argument count mismatch")
+    for p_reg, value in zip(param_regs, arguments):
+        cell = registers[p_reg]
+        cell.value = value
+        cell.initialized = True
+    block_name = "entry"
+    idx = 0
+    block_insns = blocks[block_name]
+    obs_inst = execution_observer.instruction if execution_observer is not None else None
+    OP_CONST = IROpcode.CONST
+    OP_MOVE = IROpcode.MOVE
+    OP_JUMP = IROpcode.JUMP
+    OP_BRANCH3 = IROpcode.BRANCH3
+    OP_CALL = IROpcode.CALL
+    OP_RETURN = IROpcode.RETURN
+    OP_RELATE = IROpcode.RELATE
+    OP_ADD = IROpcode.ADD
+    OP_SUB = IROpcode.NUMERIC_DIFFERENCE
+    OP_MUL = IROpcode.MULTIPLY
+    OP_DIV = IROpcode.DIVIDE
+    OP_COMPARE = IROpcode.COMPARE
+    OP_LOAD = IROpcode.LOAD
+    OP_STORE = IROpcode.STORE
+    OP_ADDRESS_OF = IROpcode.ADDRESS_OF
+    OP_REFERENCE_LOAD = IROpcode.REFERENCE_LOAD
+    OP_REFERENCE_STORE = IROpcode.REFERENCE_STORE
+    OP_CONST_STR = IROpcode.CONST_STR
+    OP_INVERT = IROpcode.INVERT
+    OP_CONVERT = IROpcode.CONVERT
+    TYPE_I64 = IRType.I64
+    TYPE_F64 = IRType.F64
+    TYPE_TRIT = IRType.TRIT
+    builtin_cache = _BUILTIN_NAME_CACHE
+    i64_min = I64_MIN
+    i64_max = I64_MAX
     while True:
-        if execution_observer is not None:
-            execution_observer.instruction(function, frame.block, frame.index)
-        block = blocks[frame.block]
-        instruction = block.instructions[frame.index]
+        if obs_inst is not None:
+            obs_inst(function, block_name, idx)
+        instruction = block_insns[idx]
         op = instruction.opcode
-        if op is IROpcode.CONST:
-            frame.registers[instruction.result].value = instruction.immediate
-            frame.registers[instruction.result].initialized = True
-        elif op is IROpcode.CONST_STR:
-            frame.registers[instruction.result].value = static_strings[instruction.static_string]
-            frame.registers[instruction.result].initialized = True
-        elif op is IROpcode.MOVE:
-            src = _read(frame, instruction.operands[0])
-            _write(frame, instruction.result, src)
-        elif op is IROpcode.INVERT:
-            result_type = _register_type(function, instruction.result)
-            value = _read(frame, instruction.operands[0])
-            if result_type is IRType.I64:
-                result = checked_i64_neg(value)
-            elif result_type is IRType.F64:
-                result = validate_f64(-float(value))
+        if op is OP_CONST:
+            cell = registers[instruction.result]
+            cell.value = instruction.immediate
+            cell.initialized = True
+        elif op is OP_MOVE:
+            src_cell = registers[instruction.operands[0]]
+            if not src_cell.initialized:
+                raise IRExecutionError(f"uninitialized register r{instruction.operands[0]}")
+            res_reg = instruction.result
+            val = src_cell.value
+            if register_types[res_reg] is TYPE_I64 and type(val) is int and i64_min <= val <= i64_max:
+                dst = registers[res_reg]
+                dst.value = val
+                dst.initialized = True
             else:
-                result = invert(value, _width(result_type))
-            _write(frame, instruction.result, result)
-        elif op in {IROpcode.ADD, IROpcode.NUMERIC_DIFFERENCE, IROpcode.MULTIPLY, IROpcode.DIVIDE}:
-            result_type = _register_type(function, instruction.result)
-            left = _read(frame, instruction.operands[0])
-            right = _read(frame, instruction.operands[1])
-            if result_type is IRType.I64:
-                if op is IROpcode.ADD:
+                _store_value(registers[res_reg], val, register_types[res_reg])
+        elif op is OP_JUMP:
+            block_name = instruction.targets[0]
+            block_insns = blocks[block_name]
+            idx = 0
+            continue
+        elif op is OP_BRANCH3:
+            c0 = registers[instruction.operands[0]]
+            if not c0.initialized:
+                raise IRExecutionError(f"uninitialized register r{instruction.operands[0]}")
+            value = c0.value
+            if value == -1:
+                block_name = instruction.targets[0]
+            elif value == 0:
+                block_name = instruction.targets[1]
+            elif value == 1:
+                block_name = instruction.targets[2]
+            else:
+                raise KeyError(value)
+            block_insns = blocks[block_name]
+            idx = 0
+            continue
+        elif op is OP_CALL:
+            arg_list = []
+            for reg in instruction.operands:
+                ac = registers[reg]
+                if not ac.initialized:
+                    raise IRExecutionError(f"uninitialized register r{reg}")
+                arg_list.append(ac.value)
+            args = tuple(arg_list)
+            callee_name = instruction.callee or ""
+            is_builtin = builtin_cache.get(callee_name)
+            if is_builtin is None:
+                is_builtin = (
+                    callee_name in DYNAMIC_BUILTIN_SIGNATURES
+                    or callee_name in BITWISE_INTRINSIC_SIGNATURES
+                    or composite_vector_runtime_signature(callee_name) is not None
+                )
+                builtin_cache[callee_name] = is_builtin
+            if is_builtin:
+                result = _execute_dynamic_builtin(
+                    callee_name,
+                    args,
+                    runtime=host_context.resources,
+                )
+            else:
+                frame.block = block_name
+                frame.index = idx
+                callee = functions[callee_name]
+                result = _execute_function(
+                    functions,
+                    callee,
+                    args,
+                    frame,
+                    static_strings,
+                    host_context,
+                    execution_observer,
+                    _fn_cache,
+                )
+            res_regs = instruction.results
+            if res_regs:
+                if len(res_regs) == 1:
+                    r0 = res_regs[0]
+                    if register_types[r0] is TYPE_I64 and type(result) is int and i64_min <= result <= i64_max:
+                        dst = registers[r0]
+                        dst.value = result
+                        dst.initialized = True
+                    else:
+                        _store_value(registers[r0], result, register_types[r0])
+                else:
+                    values = result if isinstance(result, tuple) else (result,)
+                    if len(values) != len(res_regs):
+                        raise IRExecutionError("call result width does not match returned value width")
+                    for register, value in zip(res_regs, values, strict=True):
+                        if register_types[register] is TYPE_I64 and type(value) is int and i64_min <= value <= i64_max:
+                            dst = registers[register]
+                            dst.value = value
+                            dst.initialized = True
+                        else:
+                            _store_value(registers[register], value, register_types[register])
+        elif op is OP_RELATE:
+            ops = instruction.operands
+            c0 = registers[ops[0]]
+            c1 = registers[ops[1]]
+            if not c0.initialized:
+                raise IRExecutionError(f"uninitialized register r{ops[0]}")
+            if not c1.initialized:
+                raise IRExecutionError(f"uninitialized register r{ops[1]}")
+            left = c0.value
+            right = c1.value
+            relation = instruction.immediate
+            if relation == 0:
+                truth = left == right
+            elif relation == 1:
+                truth = left != right
+            elif relation == 2:
+                truth = left < right
+            elif relation == 3:
+                truth = left <= right
+            elif relation == 4:
+                truth = left > right
+            elif relation == 5:
+                truth = left >= right
+            else:
+                raise KeyError(relation)
+            res_reg = instruction.result
+            res_val = -1 if truth else 0
+            if register_types[res_reg] is TYPE_TRIT:
+                dst = registers[res_reg]
+                dst.value = res_val
+                dst.initialized = True
+            else:
+                _store_value(registers[res_reg], res_val, register_types[res_reg])
+        elif op is OP_RETURN:
+            ops = instruction.operands
+            if len(ops) == 1:
+                rc = registers[ops[0]]
+                if not rc.initialized:
+                    raise IRExecutionError(f"uninitialized register r{ops[0]}")
+                result = rc.value
+            else:
+                vals = []
+                for register in ops:
+                    rc = registers[register]
+                    if not rc.initialized:
+                        raise IRExecutionError(f"uninitialized register r{register}")
+                    vals.append(rc.value)
+                result = tuple(vals)
+            if execution_observer is not None:
+                execution_observer.function_return(caller, function, result)
+            return result
+        elif op in _ARITH_OPS:
+            res_reg = instruction.result
+            result_type = register_types[res_reg]
+            ops = instruction.operands
+            c0 = registers[ops[0]]
+            c1 = registers[ops[1]]
+            if not c0.initialized:
+                raise IRExecutionError(f"uninitialized register r{ops[0]}")
+            if not c1.initialized:
+                raise IRExecutionError(f"uninitialized register r{ops[1]}")
+            left = c0.value
+            right = c1.value
+            if result_type is TYPE_I64:
+                if op is OP_ADD:
+                    if type(left) is int and type(right) is int:
+                        r = left + right
+                        if i64_min <= r <= i64_max:
+                            dst = registers[res_reg]
+                            dst.value = r
+                            dst.initialized = True
+                            idx += 1
+                            continue
                     result = checked_i64_add(left, right)
-                elif op is IROpcode.NUMERIC_DIFFERENCE:
+                elif op is OP_SUB:
+                    if type(left) is int and type(right) is int:
+                        r = left - right
+                        if i64_min <= r <= i64_max:
+                            dst = registers[res_reg]
+                            dst.value = r
+                            dst.initialized = True
+                            idx += 1
+                            continue
                     result = checked_i64_sub(left, right)
-                elif op is IROpcode.MULTIPLY:
+                elif op is OP_MUL:
                     result = checked_i64_mul(left, right)
                 else:
                     result = checked_i64_div(left, right)
-            elif result_type is IRType.F64:
-                if op is IROpcode.ADD:
+                dst = registers[res_reg]
+                dst.value = result
+                dst.initialized = True
+                idx += 1
+                continue
+            elif result_type is TYPE_F64:
+                if op is OP_ADD:
                     result = validate_f64(float(left) + float(right))
-                elif op is IROpcode.NUMERIC_DIFFERENCE:
+                elif op is OP_SUB:
                     result = validate_f64(float(left) - float(right))
-                elif op is IROpcode.MULTIPLY:
+                elif op is OP_MUL:
                     result = validate_f64(float(left) * float(right))
                 else:
                     result = NumericValue.f64(float(left)).divide(NumericValue.f64(float(right))).value
             else:
                 result = add(left, right, _width(result_type))
-            _write(frame, instruction.result, result)
-        elif op is IROpcode.RELATE:
-            left = _read(frame, instruction.operands[0])
-            right = _read(frame, instruction.operands[1])
-            relation = instruction.immediate
-            truth = {
-                0: left == right,
-                1: left != right,
-                2: left < right,
-                3: left <= right,
-                4: left > right,
-                5: left >= right,
-            }[relation]
-            _write(frame, instruction.result, -1 if truth else 0)
-        elif op is IROpcode.CONVERT:
-            source_type = _register_type(function, instruction.operands[0])
-            result_type = _register_type(function, instruction.result)
-            value = _read(frame, instruction.operands[0])
-            if result_type is IRType.I64:
-                result = validate_i64(int(value))
-            elif result_type is IRType.F64:
-                result = validate_f64(value)
-            elif source_type is IRType.I64 and result_type is IRType.TRYTE:
-                result = checked_i64_to_tryte(value)
-            else:
-                raise IRExecutionError(f"unsupported conversion {source_type.value} -> {result_type.value}")
-            _write(frame, instruction.result, result)
-        elif op in {IROpcode.MINIMUM, IROpcode.MAXIMUM}:
-            fn = tritwise_min if op is IROpcode.MINIMUM else tritwise_max
-            _write(frame, instruction.result, fn(_read(frame, instruction.operands[0]), _read(frame, instruction.operands[1]), _width(_register_type(function, instruction.result))))
-        elif op is IROpcode.COMPARE:
-            operand_type = _register_type(function, instruction.operands[0])
-            left = _read(frame, instruction.operands[0])
-            right = _read(frame, instruction.operands[1])
-            if operand_type in {IRType.I64, IRType.F64}:
+            _store_value(registers[res_reg], result, result_type)
+        elif op is OP_COMPARE:
+            ops = instruction.operands
+            operand_type = register_types[ops[0]]
+            left = _read(frame, ops[0])
+            right = _read(frame, ops[1])
+            if operand_type in _COMPARE_SCALAR_TYPES:
                 result = -1 if left < right else 1 if left > right else 0
             else:
                 result = compare(left, right, _width(operand_type))
-            _write(frame, instruction.result, result)
-        elif op is IROpcode.LOAD:
+            _store_value(registers[instruction.result], result, register_types[instruction.result])
+        elif op is OP_LOAD:
             cell = _checked_memory_cell(
                 memory[instruction.memory],
                 _read(frame, instruction.operands[0]),
             )
-            if not cell.initialized: raise IRExecutionError("uninitialized memory load")
-            _write(frame, instruction.result, cell.value)
-        elif op is IROpcode.STORE:
+            if not cell.initialized:
+                raise IRExecutionError("uninitialized memory load")
+            _store_value(registers[instruction.result], cell.value, register_types[instruction.result])
+        elif op is OP_STORE:
             cell = _checked_memory_cell(
                 memory[instruction.memory],
                 _read(frame, instruction.operands[0]),
             )
-            if not cell.mutable and cell.initialized and not instruction.initialization: raise IRExecutionError("immutable memory write")
-            _store_value(cell, _read(frame, instruction.operands[1]), _memory_type(function, instruction.memory))
-        elif op is IROpcode.ADDRESS_OF:
+            if not cell.mutable and cell.initialized and not instruction.initialization:
+                raise IRExecutionError("immutable memory write")
+            _store_value(cell, _read(frame, instruction.operands[1]), memory_types[instruction.memory])
+        elif op is OP_ADDRESS_OF:
             if instruction.memory is not None:
                 index = _read(frame, instruction.operands[0]) if instruction.operands else 0
                 cells = memory[instruction.memory]
                 if not isinstance(index, int) or not 0 <= index < len(cells):
                     raise IRExecutionError("array reference index is out of bounds")
                 if instruction.reference_is_slice:
-                    _write(frame, instruction.result, SliceValue(tuple(cells), index, len(cells) - index, instruction.reference_mutable))
-                    frame.index += 1
+                    _store_value(
+                        registers[instruction.result],
+                        SliceValue(tuple(cells), index, len(cells) - index, instruction.reference_mutable),
+                        register_types[instruction.result],
+                    )
+                    idx += 1
                     continue
                 cell = cells[index]
             else:
-                cell = frame.registers[instruction.operands[0]]
-            _write(frame, instruction.result, ReferenceValue(cell, 0, instruction.reference_mutable))
+                cell = registers[instruction.operands[0]]
+            _store_value(
+                registers[instruction.result],
+                ReferenceValue(cell, 0, instruction.reference_mutable),
+                register_types[instruction.result],
+            )
+        elif op is OP_REFERENCE_LOAD:
+            ref = _read(frame, instruction.operands[0])
+            if not isinstance(ref, ReferenceValue) or not ref.cell.initialized:
+                raise IRExecutionError("invalid reference load")
+            _store_value(registers[instruction.result], ref.cell.value, register_types[instruction.result])
+        elif op is OP_REFERENCE_STORE:
+            ref = _read(frame, instruction.operands[0])
+            if not isinstance(ref, ReferenceValue) or not ref.mutable:
+                raise IRExecutionError("shared reference store")
+            _store_value(ref.cell, _read(frame, instruction.operands[1]), instruction.reference_target)
+        elif op is OP_CONST_STR:
+            cell = registers[instruction.result]
+            cell.value = static_strings[instruction.static_string]
+            cell.initialized = True
+        elif op is OP_INVERT:
+            result_type = register_types[instruction.result]
+            value = _read(frame, instruction.operands[0])
+            if result_type is TYPE_I64:
+                result = checked_i64_neg(value)
+            elif result_type is TYPE_F64:
+                result = validate_f64(-float(value))
+            else:
+                result = invert(value, _width(result_type))
+            _store_value(registers[instruction.result], result, result_type)
+        elif op is OP_CONVERT:
+            source_type = register_types[instruction.operands[0]]
+            result_type = register_types[instruction.result]
+            value = _read(frame, instruction.operands[0])
+            if result_type is TYPE_I64:
+                result = validate_i64(int(value))
+            elif result_type is TYPE_F64:
+                result = validate_f64(value)
+            elif source_type is TYPE_I64 and result_type is IRType.TRYTE:
+                result = checked_i64_to_tryte(value)
+            else:
+                raise IRExecutionError(f"unsupported conversion {source_type.value} -> {result_type.value}")
+            _store_value(registers[instruction.result], result, result_type)
+        elif op in _MINMAX_OPS:
+            fn = tritwise_min if op is IROpcode.MINIMUM else tritwise_max
+            _store_value(
+                registers[instruction.result],
+                fn(_read(frame, instruction.operands[0]), _read(frame, instruction.operands[1]), _width(register_types[instruction.result])),
+                register_types[instruction.result],
+            )
         elif op is IROpcode.AGGREGATE_ADDRESS_OF:
             if not instruction.reference_aggregate:
                 raise IRExecutionError("aggregate reference is missing its type identity")
             if len(instruction.operands) != len(instruction.aggregate_field_paths):
                 raise IRExecutionError("aggregate reference field layout is inconsistent")
             fields = tuple(
-                (path, frame.registers[register])
+                (path, registers[register])
                 for path, register in zip(
                     instruction.aggregate_field_paths,
                     instruction.operands,
@@ -399,14 +648,6 @@ def _execute_function(
                 instruction.result,
                 ReferenceValue(cell, 0, instruction.reference_mutable),
             )
-        elif op is IROpcode.REFERENCE_LOAD:
-            ref = _read(frame, instruction.operands[0])
-            if not isinstance(ref, ReferenceValue) or not ref.cell.initialized: raise IRExecutionError("invalid reference load")
-            _write(frame, instruction.result, ref.cell.value)
-        elif op is IROpcode.REFERENCE_STORE:
-            ref = _read(frame, instruction.operands[0])
-            if not isinstance(ref, ReferenceValue) or not ref.mutable: raise IRExecutionError("shared reference store")
-            _store_value(ref.cell, _read(frame, instruction.operands[1]), instruction.reference_target)
         elif op is IROpcode.SLICE_LENGTH:
             value = _read(frame, instruction.operands[0])
             if not isinstance(value, SliceValue):
@@ -439,11 +680,11 @@ def _execute_function(
             else:
                 disjoint = (left.offset + left_len <= right.offset) or (right.offset + right_len <= left.offset)
                 _write(frame, instruction.result, -1 if disjoint else 0)
-        elif op in {IROpcode.VEC_CPU_HAS_SSE2, IROpcode.VEC_CPU_HAS_AVX2, IROpcode.VEC_CPU_HAS_FMA}:
+        elif op in _VEC_CPU_OPS:
             _write(frame, instruction.result, -1)
         elif op is IROpcode.VEC_ZEROUPPER:
             pass
-        elif op in {IROpcode.VEC_LOAD_F64X2, IROpcode.VEC_LOAD_F64X4}:
+        elif op in _VEC_LOAD_OPS:
             lanes = 2 if op is IROpcode.VEC_LOAD_F64X2 else 4
             value = _read(frame, instruction.operands[0])
             index = _read(frame, instruction.operands[2])
@@ -453,7 +694,7 @@ def _execute_function(
             if any(not c.initialized for c in cells):
                 raise IRExecutionError(f"uninitialized {op.value}")
             _write(frame, instruction.result, tuple(float(c.value) for c in cells))
-        elif op in {IROpcode.VEC_STORE_F64X2, IROpcode.VEC_STORE_F64X4}:
+        elif op in _VEC_STORE_OPS:
             lanes = 2 if op is IROpcode.VEC_STORE_F64X2 else 4
             value = _read(frame, instruction.operands[0])
             index = _read(frame, instruction.operands[2])
@@ -461,24 +702,24 @@ def _execute_function(
             if not isinstance(value, SliceValue) or not value.mutable or not isinstance(index, int) or index < 0 or index + lanes - 1 >= value.length:
                 raise IRExecutionError(f"invalid {op.value}")
             for k in range(lanes):
-                _store_value(value.cells[value.offset + index + k], float(vec[k]), IRType.F64)
-        elif op in {IROpcode.VEC_SPLAT_F64X2, IROpcode.VEC_SPLAT_F64X4}:
+                _store_value(value.cells[value.offset + index + k], float(vec[k]), TYPE_F64)
+        elif op in _VEC_SPLAT_OPS:
             lanes = 2 if op is IROpcode.VEC_SPLAT_F64X2 else 4
             scalar = float(_read(frame, instruction.operands[0]))
             _write(frame, instruction.result, (scalar,) * lanes)
-        elif op in {IROpcode.VEC_ADD_F64X2, IROpcode.VEC_ADD_F64X4}:
+        elif op in _VEC_ADD_OPS:
             a = _read(frame, instruction.operands[0])
             b = _read(frame, instruction.operands[1])
             _write(frame, instruction.result, tuple(x + y for x, y in zip(a, b)))
-        elif op in {IROpcode.VEC_SUB_F64X2, IROpcode.VEC_SUB_F64X4}:
+        elif op in _VEC_SUB_OPS:
             a = _read(frame, instruction.operands[0])
             b = _read(frame, instruction.operands[1])
             _write(frame, instruction.result, tuple(x - y for x, y in zip(a, b)))
-        elif op in {IROpcode.VEC_MUL_F64X2, IROpcode.VEC_MUL_F64X4}:
+        elif op in _VEC_MUL_OPS:
             a = _read(frame, instruction.operands[0])
             b = _read(frame, instruction.operands[1])
             _write(frame, instruction.result, tuple(x * y for x, y in zip(a, b)))
-        elif op in {IROpcode.VEC_DIV_F64X2, IROpcode.VEC_DIV_F64X4}:
+        elif op in _VEC_DIV_OPS:
             a = _read(frame, instruction.operands[0])
             b = _read(frame, instruction.operands[1])
             try:
@@ -496,55 +737,15 @@ def _execute_function(
         elif op is IROpcode.VEC_REDUCE_ADD_F64X4:
             vec = _read(frame, instruction.operands[0])
             _write(frame, instruction.result, (vec[0] + vec[2]) + (vec[1] + vec[3]))
-        elif op in {IROpcode.VEC_ORDERED_ADD_F64X2, IROpcode.VEC_ORDERED_ADD_F64X4}:
+        elif op in _VEC_ORDERED_ADD_OPS:
             acc = float(_read(frame, instruction.operands[0]))
             vec = _read(frame, instruction.operands[1])
             for v in vec:
                 acc = acc + v
             _write(frame, instruction.result, acc)
-        elif op is IROpcode.CALL:
-            args = tuple(_read(frame, reg) for reg in instruction.operands)
-            signature = DYNAMIC_BUILTIN_SIGNATURES.get(instruction.callee or "")
-            if signature is None:
-                signature = BITWISE_INTRINSIC_SIGNATURES.get(instruction.callee or "")
-            if signature is None:
-                signature = composite_vector_runtime_signature(instruction.callee or "")
-            if signature is not None:
-                result = _execute_dynamic_builtin(
-                    instruction.callee,
-                    args,
-                    runtime=host_context.resources,
-                )
-            else:
-                callee = functions[instruction.callee]
-                result = _execute_function(
-                    functions,
-                    callee,
-                    args,
-                    frame,
-                    static_strings,
-                    host_context,
-                    execution_observer,
-                )
-            if instruction.results:
-                values = result if isinstance(result, tuple) and len(instruction.results) > 1 else (result,)
-                if len(values) != len(instruction.results):
-                    raise IRExecutionError("call result width does not match returned value width")
-                for register, value in zip(instruction.results, values, strict=True):
-                    _write(frame, register, value)
-        elif op is IROpcode.RETURN:
-            values = tuple(_read(frame, register) for register in instruction.operands)
-            result = values if len(values) > 1 else values[0]
-            if execution_observer is not None:
-                execution_observer.function_return(caller, function, result)
-            return result
-        elif op is IROpcode.JUMP:
-            frame.block, frame.index = instruction.targets[0], 0; continue
-        elif op is IROpcode.BRANCH3:
-            value = _read(frame, instruction.operands[0]); frame.block, frame.index = instruction.targets[{ -1: 0, 0: 1, 1: 2}[value]], 0; continue
         else:
             raise IRExecutionError(f"unsupported IR opcode {op}")
-        frame.index += 1
+        idx += 1
 
 
 def _ieee754_fma(a: float, b: float, c: float) -> float:
@@ -575,7 +776,7 @@ def _read(frame, register):
 
 def _write(frame, register, value):
     cell = frame.registers[register]
-    _store_value(cell, value, _register_type(frame.function, register))
+    _store_value(cell, value, frame.register_types[register])
 
 
 def _memory_type(function, memory_index):
@@ -619,7 +820,7 @@ def _store_value(cell, value, value_type):
             validate_f64(value)
         except (TypeError, ValueError) as error:
             raise IRExecutionError(f"invalid f64 value: {value!r}") from error
-    elif value_type in {IRType.F64X2, IRType.F64X4}:
+    elif value_type in _F64_VEC_TYPES:
         expected_len = 2 if value_type is IRType.F64X2 else 4
         if not isinstance(value, tuple) or len(value) != expected_len:
             raise IRExecutionError(f"invalid {value_type.value} value: {value!r}")
@@ -654,6 +855,20 @@ def _execute_dynamic_builtin(
     *,
     runtime: SourceResourceRuntime,
 ) -> object:
+    if name.startswith("__s3_composite_vector__"):
+        return _execute_composite_vector_builtin(name, args)
+    if name == "bytes_get":
+        return _reference_owner(args[0]).get(args[1])
+    if name == "bytes_len":
+        return _reference_owner(args[0]).length
+    if name == "bytes_set":
+        _reference_owner(args[0]).set(args[1], args[2])
+        return 0
+    if name == "bytes_push":
+        _reference_owner(args[0]).push(args[1])
+        return 0
+    if name.startswith("i64_vector_"):
+        return _execute_vector_builtin(name, args, "i64", i64_vector_new)
     resource_context = runtime
     if name == "i64_and":
         return _as_signed_i64(int(args[0]) & int(args[1]))
@@ -791,38 +1006,48 @@ def _execute_dynamic_builtin(
 
 
 def _execute_composite_vector_builtin(name: str, args: tuple[object, ...]) -> object:
-    prefix = "__s3_composite_vector__"
-    if composite_vector_runtime_signature(name) is None:
-        raise IRExecutionError("malformed composite vector builtin")
-    parts = name[len(prefix) :].split("__")
-    if len(parts) != 3:
-        raise IRExecutionError("malformed composite vector builtin")
-    encoded_type, encoded_cells, operation = parts
-    element_types = tuple(encoded_cells.split("-")) if encoded_cells != "empty" else ()
+    spec = _COMPOSITE_VEC_SPEC_CACHE.get(name)
+    if spec is None:
+        prefix = "__s3_composite_vector__"
+        if composite_vector_runtime_signature(name) is None:
+            raise IRExecutionError("malformed composite vector builtin")
+        parts = name[len(prefix) :].split("__")
+        if len(parts) != 3:
+            raise IRExecutionError("malformed composite vector builtin")
+        encoded_type, encoded_cells, operation = parts
+        element_types = tuple(encoded_cells.split("-")) if encoded_cells != "empty" else ()
+        spec = (encoded_type, element_types, operation, len(element_types))
+        _COMPOSITE_VEC_SPEC_CACHE[name] = spec
+    encoded_type, element_types, operation, width = spec
+    if operation == "get":
+        owner = _reference_owner(args[0])
+        if not isinstance(owner, DynamicCompositeVector):
+            raise IRExecutionError("invalid composite vector reference")
+        value = owner.get(args[1])
+        return value[0] if width == 1 else value
+    if operation == "len":
+        owner = _reference_owner(args[0])
+        if not isinstance(owner, DynamicCompositeVector):
+            raise IRExecutionError("invalid composite vector reference")
+        return owner.length
     if operation == "new":
         return DynamicCompositeVector(encoded_type, element_types, args[0])
     owner = _reference_owner(args[0])
     if not isinstance(owner, DynamicCompositeVector):
         raise IRExecutionError("invalid composite vector reference")
-    if operation == "len":
-        return owner.length
     if operation == "capacity":
         return owner.capacity
     if operation == "reserve":
         owner.reserve(args[1])
         return 0
-    width = len(element_types)
     if operation == "push":
-        owner.push(tuple(args[1 : 1 + width]))
+        owner.push(args[1 : 1 + width])
         return 0
     if operation == "pop":
         value = owner.pop()
         return value[0] if width == 1 else value
-    if operation == "get":
-        value = owner.get(args[1])
-        return value[0] if width == 1 else value
     if operation == "set":
-        owner.set(args[1], tuple(args[2 : 2 + width]))
+        owner.set(args[1], args[2 : 2 + width])
         return 0
     if operation == "clone":
         return owner.clone()

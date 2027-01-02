@@ -193,7 +193,8 @@ def test_postfix_locations_use_chain_start() -> None:
     ("expression", "message"),
     [
         ("a.", "expected member name after '.'"),
-        ("a..b", "expected member name after '.'"),
+        ("a..b", "found '..'"),
+        ("a. .b", "expected member name after '.'"),
         (".a", "expected expression"),
         ("a.(b)", "expected member name after '.'"),
         ("a.0", "expected member name after '.'"),

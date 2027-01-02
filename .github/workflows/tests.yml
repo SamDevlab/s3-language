@@ -18,6 +18,7 @@ concurrency:
 jobs:
   ssa-per-pass-verification:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
 
     steps:
       - name: Check out repository
@@ -37,12 +38,13 @@ jobs:
 
       - name: Verify SSA after each optimization pass
         run: >-
-          python -m pytest -q
+          python -m pytest -q --timeout=60
           tests/test_ssa_per_pass_verification.py
           tests/test_differential_correctness_matrix.py
 
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
@@ -52,14 +54,30 @@ jobs:
         # Supported Python versions: ["3.11", "3.12", "3.13"]
         include:
           - python-version: "3.13"
-            group_name: unit
+            group_name: unit-a-m
+            group_filter: 'not (renderer or adapter or fixture_output or benchmark or lehmer or prime or test_ng_self_compiles_real_parser_module_with_field_assignment or test_ng_self_compiles_real_semantic_module or test_ng_self_compiles_dependency_closed_compiler_module_graph)'
+            test_paths: 'tests/test_[a-m]*.py'
+            workers: 'auto'
+          - python-version: "3.13"
+            group_name: selfhost-bootstrap
+            group_filter: 'test_ng_self_compiles_real_parser_module_with_field_assignment or test_ng_self_compiles_real_semantic_module or test_ng_self_compiles_dependency_closed_compiler_module_graph'
+            test_paths: 'tests/test_compiler_ng_ir_bridge.py'
+            workers: '2'
+          - python-version: "3.13"
+            group_name: unit-n-z
             group_filter: 'not (renderer or adapter or fixture_output or benchmark or lehmer or prime)'
+            test_paths: 'tests/test_[n-z]*.py'
+            workers: 'auto'
           - python-version: "3.13"
             group_name: renderer
             group_filter: 'renderer or adapter or fixture_output'
+            test_paths: 'tests'
+            workers: 'auto'
           - python-version: "3.13"
             group_name: benchmark
             group_filter: 'benchmark or lehmer or prime'
+            test_paths: 'tests'
+            workers: 'auto'
 
     steps:
       - name: Check out repository
@@ -78,20 +96,88 @@ jobs:
           python -m pip install -e ".[dev]"
 
       - name: Check golden inspect artifacts
-        if: matrix.group_name == 'unit'
+        if: matrix.group_name == 'unit-a-m'
         run: python tools/golden_inspect.py check
 
       - name: Run tests
-        run: python -m pytest -n auto -v --tb=short -k "${{ matrix.group_filter }}"
+        run: python -m pytest -n ${{ matrix.workers }} --dist worksteal -o addopts= -v --tb=short --timeout=180 -k "${{ matrix.group_filter }}" ${{ matrix.test_paths }}
+
+  coverage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Install project
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]"
+
+      - name: Measure bootstrap/s3 coverage (core + differential)
+        env:
+          S3_NATIVE_REQUIRED: "1"
+        run: >-
+          python -m pytest -n auto --dist worksteal -q --timeout=180
+          --cov=bootstrap/s3 --cov-report=term-missing:skip-covered
+          --cov-report=json:coverage-core.json
+          -m "s3_fast or s3_contract or s3_differential"
+          tests
+
+      - name: Upload coverage report artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: s3-coverage-core-${{ github.sha }}
+          path: coverage-core.json
+          retention-days: 14
 
   compat:
     # Older interpreters: monthly schedule and manual runs only.
     if: github.event_name == 'workflow_dispatch' || github.event.schedule == '0 9 1 * *'
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.11", "3.12"]
+        include:
+          - python-version: "3.11"
+            shard: "a-m"
+            group_filter: 'not (renderer or adapter or fixture_output or benchmark or lehmer or prime or test_ng_self_compiles_real_parser_module_with_field_assignment or test_ng_self_compiles_real_semantic_module or test_ng_self_compiles_dependency_closed_compiler_module_graph)'
+            test_paths: "tests/test_[a-m]*.py"
+            workers: "auto"
+          - python-version: "3.11"
+            shard: "selfhost-bootstrap"
+            group_filter: 'test_ng_self_compiles_real_parser_module_with_field_assignment or test_ng_self_compiles_real_semantic_module or test_ng_self_compiles_dependency_closed_compiler_module_graph'
+            test_paths: "tests/test_compiler_ng_ir_bridge.py"
+            workers: "2"
+          - python-version: "3.11"
+            shard: "n-z"
+            group_filter: 'not (renderer or adapter or fixture_output or benchmark or lehmer or prime)'
+            test_paths: "tests/test_[n-z]*.py"
+            workers: "auto"
+          - python-version: "3.12"
+            shard: "a-m"
+            group_filter: 'not (renderer or adapter or fixture_output or benchmark or lehmer or prime or test_ng_self_compiles_real_parser_module_with_field_assignment or test_ng_self_compiles_real_semantic_module or test_ng_self_compiles_dependency_closed_compiler_module_graph)'
+            test_paths: "tests/test_[a-m]*.py"
+            workers: "auto"
+          - python-version: "3.12"
+            shard: "selfhost-bootstrap"
+            group_filter: 'test_ng_self_compiles_real_parser_module_with_field_assignment or test_ng_self_compiles_real_semantic_module or test_ng_self_compiles_dependency_closed_compiler_module_graph'
+            test_paths: "tests/test_compiler_ng_ir_bridge.py"
+            workers: "2"
+          - python-version: "3.12"
+            shard: "n-z"
+            group_filter: 'not (renderer or adapter or fixture_output or benchmark or lehmer or prime)'
+            test_paths: "tests/test_[n-z]*.py"
+            workers: "auto"
 
     steps:
       - name: Check out repository
@@ -110,13 +196,15 @@ jobs:
           python -m pip install -e ".[dev]"
 
       - name: Check golden inspect artifacts
+        if: matrix.shard == 'a-m'
         run: python tools/golden_inspect.py check
 
       - name: Run tests
-        run: python -m pytest -n auto -v --tb=short -k "not (renderer or adapter or fixture_output or benchmark or lehmer or prime)"
+        run: python -m pytest -n ${{ matrix.workers }} --dist worksteal -o addopts= -v --tb=short --timeout=180 -k "${{ matrix.group_filter }}" ${{ matrix.test_paths }}
 
   native-x86-64:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
 
     steps:
       - name: Check out repository
@@ -147,13 +235,20 @@ jobs:
         env:
           S3_NATIVE_REQUIRED: "1"
         run: >-
-          python -m pytest
+          python -m pytest --timeout=60
           tests/test_native_x86_64_integration.py
           tests/test_instruction_limit_e3.py
           tests/test_external_jsmn_native.py
+          tests/test_v130_ternary_perf_and_wasm.py
+          tests/test_v140_wasm_simd_and_bitnet_block.py
+          tests/test_v150_bitnet_lm_and_dx.py
+          tests/test_v160_2d_bitnet_and_f64_simd.py
+          tests/test_v170_hardware_limit_simd.py
+          tests/test_v180_avx512_and_honest_campaign.py
 
   numeric-domain-closure:
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
 
     steps:
       - name: Check out repository
@@ -182,7 +277,7 @@ jobs:
         env:
           S3_NATIVE_REQUIRED: "1"
         run: >-
-          python -m pytest -q
+          python -m pytest -q --timeout=60
           tests/test_numeric_domains.py
           tests/test_numeric_closure.py
           tests/test_numeric_source_parser.py
@@ -191,6 +286,7 @@ jobs:
 
   differential-generated:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
 
     steps:
       - name: Check out repository
@@ -210,12 +306,13 @@ jobs:
 
       - name: Run deterministic differential gate
         run: >-
-          python -m pytest -q
+          python -m pytest -q --timeout=60
           tests/test_deterministic_differential_generation.py
           tests/test_differential_harness.py
 
   qbe-oracle-linux:
     runs-on: ubuntu-24.04
+    timeout-minutes: 25
     env:
       QBE_SOURCE_URL: git://c9x.me/qbe.git
       QBE_REVISION: c0818978acec60ebb6167fade60fb7012cbf20ca
@@ -271,10 +368,11 @@ jobs:
       - name: Run required real-QBE native differential corpus
         env:
           S3_QBE_NATIVE_REQUIRED: "1"
-        run: python -m pytest -v --tb=short tests/test_qbe_oracle.py
+        run: python -m pytest -v --tb=short --timeout=120 tests/test_qbe_oracle.py
 
   qbe-oracle-arm64-native:
     runs-on: ubuntu-24.04-arm
+    timeout-minutes: 25
     env:
       QBE_SOURCE_URL: git://c9x.me/qbe.git
       QBE_REVISION: c0818978acec60ebb6167fade60fb7012cbf20ca
@@ -331,11 +429,12 @@ jobs:
         env:
           S3_QBE_ARM64_NATIVE_REQUIRED: "1"
         run: >-
-          python -m pytest -v --tb=short tests/test_qbe_oracle.py
+          python -m pytest -v --tb=short --timeout=120 tests/test_qbe_oracle.py
           -k qbe_native_arm64_program_differential
 
   benchmark-smoke:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
 
     steps:
       - name: Check out repository
@@ -367,7 +466,7 @@ jobs:
 
       - name: Validate smoke result contract
         run: >-
-          python -m pytest
+          python -m pytest --timeout=180
           tests/test_s3bench_core.py
           tests/test_s3bench_manifest.py
           tests/test_s3bench_corpus.py

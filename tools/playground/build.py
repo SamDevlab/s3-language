@@ -49,7 +49,12 @@ _SLIM_EXCLUDED_PREFIXES = (
 )
 _SLIM_EXCLUDED_FILES = frozenset({
     "bootstrap/s3/_demo_bitnet.py",
+    "bootstrap/s3/async_frontend.py",
+    "bootstrap/s3/async_ir.py",
+    "bootstrap/s3/async_language.py",
     "bootstrap/s3/async_modules.py",
+    "bootstrap/s3/async_specialization.py",
+    "bootstrap/s3/async_validation.py",
     "bootstrap/s3/auto_vectorize.py",
     "bootstrap/s3/c_backend.py",
     "bootstrap/s3/cli.py",

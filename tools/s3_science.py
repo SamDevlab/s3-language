@@ -2352,8 +2352,12 @@ export fn main() -> i64:
         comp_conv = compile_source(small_src, optimization="O1", predictive_exact=False)
         comp_pred = compile_source(small_src, optimization="O1", predictive_exact=True)
         assert comp_conv.ir is not None and comp_pred.ir is not None
-        report = apply_predictive_native_lowering(comp_conv.ir, source_text=small_src)
-        sel = predictive_select(source_or_module=comp_conv.ir, function_name="sum_small", steps=10).to_dict()
+        from bootstrap.s3.optimizer import optimize_ir as _opt_ir
+        comp_o0 = compile_source(small_src, optimization="O0", predictive_exact=False)
+        assert comp_o0.ir is not None
+        pred_probe_ir = _opt_ir(comp_o0.ir, OptimizationLevel.O1, unroll_small_loops=False)
+        report = apply_predictive_native_lowering(pred_probe_ir, source_text=small_src)
+        sel = predictive_select(source_or_module=pred_probe_ir, function_name="sum_small", steps=10).to_dict()
         conv_val = execute_ir(comp_conv.ir, entry="sum_small", arguments=[])
         pred_val = execute_ir(comp_pred.ir, entry="sum_small", arguments=[])
         return {

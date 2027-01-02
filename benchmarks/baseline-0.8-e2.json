@@ -70,17 +70,17 @@
         "ir": {
           "function_count": 1,
           "block_count": 1,
-          "instruction_count": 22
+          "instruction_count": 2
         },
         "s3_assembly": {
           "function_count": 1,
           "block_count": 1,
-          "opcode_count": 22,
-          "textual_size_bytes": 1378,
-          "sha256": "53a0306c83c156a24944185dc252ed5cf3bf8d3033303d2530cc9a9c93ca43ad"
+          "opcode_count": 2,
+          "textual_size_bytes": 147,
+          "sha256": "286d837384204e68fa436313d2bd04699d0b9a0ba6cfb74fb38341e7fa4bafe9"
         },
         "execution": {
-          "executed_s3_opcodes": 22,
+          "executed_s3_opcodes": 2,
           "maximum_frame_depth_observed": 1,
           "function_call_count": 0
         }
@@ -112,17 +112,17 @@
         "ir": {
           "function_count": 2,
           "block_count": 9,
-          "instruction_count": 47
+          "instruction_count": 34
         },
         "s3_assembly": {
           "function_count": 2,
           "block_count": 9,
-          "opcode_count": 47,
-          "textual_size_bytes": 3079,
-          "sha256": "39e09386df3cf5a1e1b0a402d41ecf9c142b7fbc9bab4af16aeb40a5cda21f8d"
+          "opcode_count": 34,
+          "textual_size_bytes": 2220,
+          "sha256": "8a35dbb66217131ec923ee9cad42a4503b2710519e77791e6361bd102ec961b9"
         },
         "execution": {
-          "executed_s3_opcodes": 48,
+          "executed_s3_opcodes": 34,
           "maximum_frame_depth_observed": 2,
           "function_call_count": 2
         }
@@ -153,20 +153,20 @@
         "expected_return": 10,
         "ir": {
           "function_count": 6,
-          "block_count": 6,
-          "instruction_count": 22
+          "block_count": 7,
+          "instruction_count": 21
         },
         "s3_assembly": {
           "function_count": 6,
-          "block_count": 6,
-          "opcode_count": 22,
-          "textual_size_bytes": 1415,
-          "sha256": "ff6daea0aa56e6342c3b7659208da115885be15ee17bedde30be90c0a6448859"
+          "block_count": 7,
+          "opcode_count": 21,
+          "textual_size_bytes": 1355,
+          "sha256": "998e5a678f6a534cfc293b1287366b1e0af2561f5f5fdd10f82c5d6032900781"
         },
         "execution": {
-          "executed_s3_opcodes": 40,
-          "maximum_frame_depth_observed": 6,
-          "function_call_count": 10
+          "executed_s3_opcodes": 34,
+          "maximum_frame_depth_observed": 5,
+          "function_call_count": 8
         }
       }
     },
@@ -238,17 +238,17 @@
         "ir": {
           "function_count": 1,
           "block_count": 1,
-          "instruction_count": 25
+          "instruction_count": 2
         },
         "s3_assembly": {
           "function_count": 1,
           "block_count": 1,
-          "opcode_count": 25,
-          "textual_size_bytes": 1515,
-          "sha256": "5340549ff99c26895ce03a926b5ccef61a2f069b8df820aca3393cd8355bafb5"
+          "opcode_count": 2,
+          "textual_size_bytes": 147,
+          "sha256": "f88a263b20f2c5bf3634b5b888846c29f1cd5345fdbea423cfba007707c4c3cb"
         },
         "execution": {
-          "executed_s3_opcodes": 25,
+          "executed_s3_opcodes": 2,
           "maximum_frame_depth_observed": 1,
           "function_call_count": 0
         }
@@ -280,17 +280,17 @@
         "ir": {
           "function_count": 1,
           "block_count": 1,
-          "instruction_count": 18
+          "instruction_count": 2
         },
         "s3_assembly": {
           "function_count": 1,
           "block_count": 1,
-          "opcode_count": 18,
-          "textual_size_bytes": 1151,
-          "sha256": "3d92c9bb89b0f12917a4e93316433d4ad5bf18f3fe430db2ffcc52f4febcb341"
+          "opcode_count": 2,
+          "textual_size_bytes": 146,
+          "sha256": "a320148a1422fdda6ad30b4ce2cbb5080a8bb9da9335c4cf8968d7092fae6897"
         },
         "execution": {
-          "executed_s3_opcodes": 18,
+          "executed_s3_opcodes": 2,
           "maximum_frame_depth_observed": 1,
           "function_call_count": 0
         }

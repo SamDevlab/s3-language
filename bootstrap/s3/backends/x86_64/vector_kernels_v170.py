@@ -1736,13 +1736,22 @@ def emit_i64_scale_linear_kernel(
     ))
     fast_cvt, slow_cvt = _emit_4xi64_to_f64_checked("rsi", "ymm0", "xmm1", "xmm2", f"{p}_slow4", f"{p}_cont4")
     lines.extend(fast_cvt)
+    use_fma = bool(getattr(emitter.program, "allow_fp_reassociation", False))
     if is_add:
-        lines.extend((
-            "    vmovupd ymm1, ymmword ptr [r9]",
-            "    vfmadd231pd ymm1, ymm0, ymm4",
-            "    vmovupd ymmword ptr [rdi], ymm1",
-            "    add r9, 32",
-        ))
+        if use_fma:
+            lines.extend((
+                "    vmovupd ymm1, ymmword ptr [r9]",
+                "    vfmadd231pd ymm1, ymm0, ymm4",
+                "    vmovupd ymmword ptr [rdi], ymm1",
+                "    add r9, 32",
+            ))
+        else:
+            lines.extend((
+                "    vmulpd ymm0, ymm0, ymm4",
+                "    vaddpd ymm1, ymm0, ymmword ptr [r9]",
+                "    vmovupd ymmword ptr [rdi], ymm1",
+                "    add r9, 32",
+            ))
     else:
         lines.extend((
             "    vmulpd ymm0, ymm0, ymm4",
@@ -1761,10 +1770,19 @@ def emit_i64_scale_linear_kernel(
         "    vcvtsi2sd xmm0, xmm0, qword ptr [rsi]",
         *(
             (
-                "    vmovsd xmm1, qword ptr [r9]",
-                "    vfmadd231sd xmm1, xmm0, xmm4",
-                "    vmovsd qword ptr [rdi], xmm1",
-                "    add r9, 8",
+                (
+                    "    vmovsd xmm1, qword ptr [r9]",
+                    "    vfmadd231sd xmm1, xmm0, xmm4",
+                    "    vmovsd qword ptr [rdi], xmm1",
+                    "    add r9, 8",
+                )
+                if use_fma
+                else (
+                    "    vmulsd xmm0, xmm0, xmm4",
+                    "    vaddsd xmm1, xmm0, qword ptr [r9]",
+                    "    vmovsd qword ptr [rdi], xmm1",
+                    "    add r9, 8",
+                )
             )
             if is_add
             else (

@@ -159,7 +159,7 @@ def test_playground_wasm_compilation_o0_o1_compare_and_ui_surfaces() -> None:
 @pytest.mark.s3_fast
 def test_slim_playground_wheel_includes_working_wasm_compiler(tmp_path: Path) -> None:
     whl = build_slim_wheel(tmp_path)
-    assert whl.stat().st_size < 260_000
+    assert whl.stat().st_size < 235_000
     script = (
         "import pathlib, sys; sys.path.insert(0, sys.argv[1]);"
         "from labs.wasm.backends.wasm_core import compile_source_to_wasm;"

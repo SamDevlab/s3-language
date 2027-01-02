@@ -367,6 +367,7 @@ class AssemblyProgram:
     functions: tuple[AssemblyFunction, ...]
     version: str = ASSEMBLY_FORMAT_VERSION
     static_strings: tuple[AssemblyStaticString, ...] = ()
+    allow_fp_reassociation: bool = False
 
     def render(self) -> str:
         from .assembly_program_text_adapter import render_supported_program

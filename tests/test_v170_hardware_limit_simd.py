@@ -291,7 +291,18 @@ def test_v170_lm_zero_dispatchers_and_all_6_wasm_simd_kernels(tmp_path: Path) ->
 @pytest.mark.s3_fast
 def test_v170_x86_64_vpmaddubsw_fma3_and_6_vector_kernels_asm() -> None:
     lm_src = LM_SOURCE.read_text(encoding="utf-8")
-    compiled = compile_source(lm_src, optimization=OptimizationLevel.O1)
+    strict_compiled = compile_source(lm_src, optimization=OptimizationLevel.O1)
+    assert strict_compiled.assembly is not None
+    strict_asm = generate_ffi_assembly(
+        strict_compiled.assembly,
+        instruction_budget_mode="loop-hybrid",
+        selective_hp_cost_model=True,
+    )
+    assert "vfmadd" not in strict_asm, "strict IEEE-754 mode must not emit FMA3 vfmadd"
+    for instr in ("vpmaddubsw", "vcvttpd2dq", "vpackssdw", "vcvtdq2pd", "vmaxpd"):
+        assert instr in strict_asm, f"expected v1.7.0 AVX2 instruction {instr!r} in strict LM assembly"
+
+    compiled = compile_source(lm_src, optimization=OptimizationLevel.O1, allow_fp_reassociation=True)
     assert compiled.assembly is not None
     asm = generate_ffi_assembly(
         compiled.assembly,
